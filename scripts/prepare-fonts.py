@@ -50,6 +50,10 @@ FONTS = {
     'jua': (f'{GF}/jua/OFL.txt', [(400, f'{GF}/jua/Jua-Regular.ttf', 'Jua-Regular.woff2')], False),
     'gaegu': (f'{GF}/gaegu/OFL.txt', [(400, f'{GF}/gaegu/Gaegu-Regular.ttf', 'Gaegu-Regular.woff2'), (700, f'{GF}/gaegu/Gaegu-Bold.ttf', 'Gaegu-Bold.woff2')], False),
     'dongle': (f'{GF}/dongle/OFL.txt', [(400, f'{GF}/dongle/Dongle-Regular.ttf', 'Dongle-Regular.woff2'), (700, f'{GF}/dongle/Dongle-Bold.ttf', 'Dongle-Bold.woff2')], False),
+    'himelody': (f'{GF}/himelody/OFL.txt', [(400, f'{GF}/himelody/HiMelody-Regular.ttf', 'HiMelody-Regular.woff2')], False),
+    'gamjaflower': (f'{GF}/gamjaflower/OFL.txt', [(400, f'{GF}/gamjaflower/GamjaFlower-Regular.ttf', 'GamjaFlower-Regular.woff2')], False),
+    'poorstory': (f'{GF}/poorstory/OFL.txt', [(400, f'{GF}/poorstory/PoorStory-Regular.ttf', 'PoorStory-Regular.woff2')], False),
+    'singleday': (f'{GF}/singleday/OFL.txt', [(400, f'{GF}/singleday/SingleDay-Regular.ttf', 'SingleDay-Regular.woff2')], False),
 }
 
 # Latin, punctuation, arrows, enclosed numbers, shapes, symbols (★♥♪), CJK punctuation, jamo, syllables, fullwidth.

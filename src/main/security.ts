@@ -1,6 +1,7 @@
 import { validOutput } from '../shared/output'
 import type { SaveRequest } from '../shared/model'
 import { validTurn } from '../shared/turn'
+import { MAX_OUTPUT_BYTES } from './images'
 const validCropShape = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 4
   && ['x', 'y', 'width', 'height'].every(key => Number.isInteger((value as Record<string, unknown>)[key]))
 export function trustedSender(senderId: number, expectedId: number, isMainFrame: boolean, url: string, allowedUrl: string) {
@@ -39,4 +40,7 @@ export function validSaveRequest(value: unknown): value is SaveRequest {
   if ('turn' in request && (request.turn === undefined || !validTurn(request.turn))) return false
   return keys.includes('photoId') && keys.includes('png') && keys.includes('output') && typeof request.photoId === 'string'
     && request.photoId.length === 36 && request.png instanceof Uint8Array && validOutput(request.output)
+}
+export function validCopyImageRequest(value: unknown): value is Uint8Array {
+  return value instanceof Uint8Array && value.byteLength > 0 && value.byteLength <= MAX_OUTPUT_BYTES
 }

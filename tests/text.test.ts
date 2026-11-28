@@ -112,7 +112,12 @@ describe('글자 장면 편집', () => {
 describe('내장 글꼴 배포 파일', () => {
   const root = join(__dirname, '..', 'src', 'renderer', 'public', 'fonts')
   it('목록의 모든 글꼴 파일과 OFL 원문이 함께 있고 목록에 없는 파일은 없다', () => {
-    expect(BUNDLED_FONTS.length).toBeGreaterThanOrEqual(15)
+    expect(BUNDLED_FONTS.length).toBeGreaterThanOrEqual(19)
+    for (const id of ['himelody', 'gamjaflower', 'poorstory', 'singleday']) {
+      const font = BUNDLED_FONTS.find(item => item.id === id)
+      expect(font?.category).toBe('hand')
+      expect(validFontRef(id)).toBe(true)
+    }
     expect(new Set(BUNDLED_FONTS.map(font => font.id)).size).toBe(BUNDLED_FONTS.length)
     for (const font of BUNDLED_FONTS) {
       const license = readFileSync(join(root, font.id, 'OFL.txt'), 'utf8')

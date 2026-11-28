@@ -72,7 +72,7 @@ export function StickerMaker({ active, outputFolder, onSaved, onLibrary, onStatu
   const [tab, setTab] = useState<Tab>('design')
   const [gallery, setGallery] = useState<Gallery>(() => designById(state.design)?.kind ?? 'notice')
   const [backdrop, setBackdrop] = useState<'checker' | 'white' | 'dark'>('white')
-  const [work, setWork] = useState<'save' | 'library' | null>(null)
+  const [work, setWork] = useState<'save' | 'library' | 'copy' | null>(null)
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
   const [renderError, setRenderError] = useState('')
   const [systemFonts, setSystemFonts] = useState<string[] | null>(null)
@@ -120,10 +120,10 @@ export function StickerMaker({ active, outputFolder, onSaved, onLibrary, onStatu
       contents: { ...current.contents, [phrase.kind]: phraseContent(phrase) } }))
   }
 
-  const act = useCallback(async (kindOfWork: 'save' | 'library', action: () => Promise<void>) => {
+  const act = useCallback(async (kindOfWork: 'save' | 'library' | 'copy', action: () => Promise<void>) => {
     setWork(kindOfWork); onError('')
     try { await action() }
-    catch (error) { onError(error instanceof Error ? error.message : '스티커를 저장하지 못했습니다.') }
+    catch (error) { onError(error instanceof Error ? error.message : kindOfWork === 'copy' ? '클립보드에 복사하지 못했습니다.' : '스티커를 저장하지 못했습니다.') }
     finally { setWork(null) }
   }, [onError])
   const makeItems = async (specs: { spec: StickerSpec; name: string }[]): Promise<MakerItem[]> => {
@@ -153,6 +153,14 @@ export function StickerMaker({ active, outputFolder, onSaved, onLibrary, onStatu
   })
   const current = [{ spec, name: stickerName(spec) }]
   const saveCurrent = () => { if (!busy && size) void saveFiles(current) }
+  const copyCurrent = () => {
+    if (busy || !size) return
+    void act('copy', async () => {
+      const [item] = await makeItems(current)
+      unwrap(await api.copyImage(item.png))
+      onStatus('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
+    })
+  }
   const saveShortcut = useRef(saveCurrent)
   saveShortcut.current = saveCurrent
   useEffect(() => {
@@ -279,7 +287,10 @@ export function StickerMaker({ active, outputFolder, onSaved, onLibrary, onStatu
       </section>}
       <div className="maker-footer">
         <div className="gif-output"><span>출력 폴더</span><span className="folder-name" title={outputFolder ?? undefined}>{outputFolder ?? '미지정 · 저장 시 선택'}</span></div>
-        <button className="primary maker-save" disabled={busy || !size} onClick={saveCurrent} title="투명 PNG로 출력 폴더에 저장 (Ctrl+S)">{work === 'save' ? '저장 중…' : 'PNG로 저장'}</button>
+        <div className="maker-primary-actions">
+          <button className="primary maker-save" disabled={busy || !size} onClick={saveCurrent} title="투명 PNG로 출력 폴더에 저장 (Ctrl+S)">{work === 'save' ? '저장 중…' : 'PNG로 저장'}</button>
+          <button className="maker-save" disabled={busy || !size} onClick={copyCurrent} title="투명 PNG를 클립보드에 복사 (Ctrl+V로 붙여넣기)">{work === 'copy' ? '복사 중…' : '클립보드 복사'}</button>
+        </div>
         <div className="maker-actions">
           <button disabled={busy || !size} onClick={() => void addToLibrary(current)} title={`스티커 라이브러리의 '${KIND_CATEGORIES[kind]}' 분류에 추가`}>{work === 'library' ? '추가 중…' : '라이브러리에 추가'}</button>
           <button disabled={busy} onClick={openBatch} title="지금 디자인으로 여러 문구를 한 번에 만듭니다">여러 문구 한 번에…</button>

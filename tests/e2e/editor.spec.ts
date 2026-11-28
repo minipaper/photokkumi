@@ -214,7 +214,7 @@ test('안전한 창 설정·IPC 거부·잘못된 이미지 거부', async () =>
     return { sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration }
   })
   expect(prefs).toEqual({ sandbox: true, contextIsolation: true, nodeIntegration: false })
-  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addMakerStickers', 'backupLibrary', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'createGif', 'deleteSticker', 'downloadUpdate', 'exportMp4', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listStickers', 'loadVideo', 'locateGifTool', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveMakerStickers', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateOutputSettings', 'updateSticker', 'useSticker'])
+  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addMakerStickers', 'backupLibrary', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'copyImage', 'createGif', 'deleteSticker', 'downloadUpdate', 'exportMp4', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listStickers', 'loadVideo', 'locateGifTool', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveMakerStickers', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateOutputSettings', 'updateSticker', 'useSticker'])
   expect(await page.evaluate(() => typeof (window as unknown as { require?: unknown }).require)).toBe('undefined')
   const invalid = await page.evaluate(() => window.photokkumi.saveImage({ photoId: '../../anything', png: new Uint8Array(), output: { format: 'png', resizeEnabled: false, resizeBasis: 'width', landscapeSize: 1600, portraitSize: 900, preventUpscale: true, quality: 100 } }))
   expect(invalid.ok).toBe(false)
@@ -226,6 +226,12 @@ test('안전한 창 설정·IPC 거부·잘못된 이미지 거부', async () =>
   expect((await page.evaluate(() => window.photokkumi.saveMakerStickers({ items: [{ name: '../x', png: [1, 2] as unknown as Uint8Array }], category: '' }))).ok).toBe(false)
   expect((await page.evaluate(() => window.photokkumi.addMakerStickers({ items: [{ name: 'x', png: new TextEncoder().encode('<svg/>') }], category: '공정위' }))).ok).toBe(false)
   expect((await page.evaluate(() => window.photokkumi.saveMakerStickers({ items: [{ name: 'x', png: new Uint8Array([0xff, 0xd8, 0xff, 0xe0]) }], category: '' }))).ok).toBe(false)
+  // Clipboard copy: empty, wrong type, SVG, JPEG, and corrupt PNG payloads are refused.
+  expect((await page.evaluate(() => window.photokkumi.copyImage(new Uint8Array()))).ok).toBe(false)
+  expect((await page.evaluate(() => window.photokkumi.copyImage('png' as unknown as Uint8Array))).ok).toBe(false)
+  expect((await page.evaluate(() => window.photokkumi.copyImage(new TextEncoder().encode('<svg/>')))).ok).toBe(false)
+  expect((await page.evaluate(() => window.photokkumi.copyImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])))).ok).toBe(false)
+  expect((await page.evaluate(() => window.photokkumi.copyImage(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0])))).ok).toBe(false)
   // Auto-update is off outside a packaged Windows build; the version label stays, actions are refused.
   const version = (JSON.parse(await readFile(resolve('package.json'), 'utf8')) as { version: string }).version
   await expect(page.getByRole('button', { name: `v${version}`, exact: true })).toBeDisabled()
@@ -1646,6 +1652,17 @@ test('썸네일: 템플릿·편집 중 사진 배경·제목 유지 템플릿 �
   // The main process accepts only 1080×1080 images.
   const bad = await page.evaluate(async bytes => window.photokkumi.saveThumbnail({ photoId: null, png: new Uint8Array(bytes), format: 'png' }), [...makePng(10, 10, () => [0, 0, 0, 255])])
   expect(bad).toEqual({ ok: false, error: '썸네일 크기가 1080×1080이 아닙니다.' })
+  await page.getByRole('button', { name: '클립보드 복사' }).click()
+  await expect(page.getByRole('status')).toContainText('클립보드에 복사했습니다')
+  const thumbClip = await app.evaluate(async ({ clipboard }) => {
+    const items = await clipboard.read()
+    const item = items.find(entry => entry.types.includes('image/png'))
+    if (!item) return null
+    return Array.from(new Uint8Array(await (await item.getType('image/png')).arrayBuffer()))
+  })
+  expect(thumbClip).not.toBeNull()
+  const thumbClipPng = PNG.sync.read(Buffer.from(thumbClip!))
+  expect([thumbClipPng.width, thumbClipPng.height]).toEqual([1080, 1080])
 
   await page.getByRole('tab', { name: '템플릿' }).click()
   await page.getByRole('radio', { name: '내 템플릿' }).click()
@@ -2280,6 +2297,19 @@ test('스티커 만들기: 문구·내용·색 고르기, 투명 PNG 저장·이
   expect(pinkLabel).toBeGreaterThan(500)
   expect(darkText).toBeGreaterThan(200)
   expect(pinkText).toBeGreaterThan(30)
+  // Copy to clipboard: main clipboard receives a transparent PNG of the exact sticker size.
+  await page.getByRole('button', { name: '클립보드 복사' }).click()
+  await expect(page.getByRole('status')).toContainText('클립보드에 복사했습니다')
+  const clipBytes = await app.evaluate(async ({ clipboard }) => {
+    const items = await clipboard.read()
+    const item = items.find(entry => entry.types.includes('image/png'))
+    if (!item) return null
+    return Array.from(new Uint8Array(await (await item.getType('image/png')).arrayBuffer()))
+  })
+  expect(clipBytes).not.toBeNull()
+  const clipPng = PNG.sync.read(Buffer.from(clipBytes!))
+  expect([clipPng.width, clipPng.height]).toEqual([width, height])
+  expect(clipPng.data[3]).toBe(0)
   // Add to the library: the sticker lands in the 공정위 category and is usable in the photo editor.
   await page.getByRole('button', { name: '라이브러리에 추가' }).click()
   await expect(page.getByRole('status')).toContainText("'공정위' 분류에 추가했습니다")

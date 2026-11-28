@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, screen, session } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, protocol, screen, session } from 'electron'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { mkdtemp, open, readFile, realpath, rm, stat, lstat, unlink, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path'
@@ -10,7 +10,7 @@ import { inspectImage, MAX_OUTPUT_BYTES, MAX_PIXELS } from './images'
 import { decodeHeicInWorker, fitPixels, withIccProfile } from './heic'
 import heicWorker from './heic-worker?modulePath'
 import { publishUnique, saveUnique, SaveCleanupError } from './files'
-import { SCRIPT_CSP, allowedPermission, bundleFileType, trustedSender, validSaveRequest } from './security'
+import { SCRIPT_CSP, allowedPermission, bundleFileType, trustedSender, validCopyImageRequest, validSaveRequest } from './security'
 import { StickerLibrary, readBounded } from './library'
 import { seedDefaultStickers } from './defaults'
 import { OutputStore } from './settings'
@@ -444,6 +444,27 @@ async function saveMakerStickers(request: MakerRequest): Promise<MakerSaveReceip
   return { names, folderLabel: target }
 }
 
+/** Validates, decodes, re-encodes, and writes a PNG image to the system clipboard. */
+async function copyImage(png: Uint8Array): Promise<null> {
+  if (!validCopyImageRequest(png)) throw new Error('유효하지 않은 클립보드 이미지입니다.')
+  const info = inspectImage(png, 'photo', true)
+  const decoded = nativeImage.createFromBuffer(Buffer.from(png))
+  const size = decoded.getSize()
+  if (decoded.isEmpty() || size.width !== info.width || size.height !== info.height) throw new Error('복사할 이미지가 손상되었습니다.')
+  // Re-encode decoded pixels so no incoming PNG chunks/metadata are copied.
+  const clean = decoded.toPNG()
+  if (!clean.length || clean.length > MAX_OUTPUT_BYTES) throw new Error('복사할 이미지가 너무 큽니다.')
+  const bytes = new Uint8Array(clean)
+  const entry: Record<string, Blob> = { 'image/png': new Blob([bytes], { type: 'image/png' }) }
+  // On Windows, also provide the registered "PNG" clipboard format atomically alongside 'image/png'
+  // so Chromium-based paste targets (e.g. Naver blog editor) preserve transparency.
+  if (process.platform === 'win32') {
+    entry['electron application/osclipboard;format="PNG"'] = new Blob([bytes], { type: 'application/octet-stream' })
+  }
+  await clipboard.write([new ClipboardItem(entry)])
+  return null
+}
+
 /** Restore the last window placement only while it is still mostly on a connected display. */
 function visibleBounds(bounds: WindowBounds | null): WindowBounds | null {
   if (!bounds) return null
@@ -538,14 +559,15 @@ app.whenReady().then(() => {
     !!win && webContents?.id === win.webContents.id && allowedPermission(permission, origin, pageUrl))
   for (const [channel, action] of [
     ['photo:choose', choosePhotos], ['photo:folder', choosePhotoFolder], ['output:folder', chooseOutputFolder], ['photo:save', save], ['photo:read', (id: string) => photos.read(id)],
-    ['photo:drop', dropFiles], ['photo:remove', removePhoto], ['thumb:save', saveThumbnail], ['collage:save', saveCollage]
+    ['photo:drop', dropFiles], ['photo:remove', removePhoto], ['thumb:save', saveThumbnail], ['collage:save', saveCollage], ['clipboard:copy-image', copyImage]
   ] as const) {
     ipcMain.handle(channel, async (event, ...args: unknown[]): Promise<Result<unknown>> => {
       if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) {
         return { ok: false, error: '허용되지 않은 요청입니다.' }
       }
       if (busy) return { ok: false, error: '현재 작업이 끝난 뒤 다시 시도하세요.' }
-      if (!['photo:save', 'photo:read', 'photo:drop', 'photo:remove', 'thumb:save', 'collage:save'].includes(channel) && args.length) return { ok: false, error: '유효하지 않은 요청입니다.' }
+      if (!['photo:save', 'photo:read', 'photo:drop', 'photo:remove', 'thumb:save', 'collage:save', 'clipboard:copy-image'].includes(channel) && args.length) return { ok: false, error: '유효하지 않은 요청입니다.' }
+      if (channel === 'clipboard:copy-image' && (args.length !== 1 || !validCopyImageRequest(args[0]))) return { ok: false, error: '유효하지 않은 클립보드 이미지입니다.' }
       if (channel === 'thumb:save' && (args.length !== 1 || !validThumbSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }
       if (channel === 'collage:save' && (args.length !== 1 || !validCollageSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }
       if (channel === 'photo:save' && (args.length !== 1 || !validSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }

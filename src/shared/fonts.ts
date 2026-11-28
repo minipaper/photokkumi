@@ -16,7 +16,11 @@ export const BUNDLED_FONTS: readonly BundledFont[] = [
   { id: 'dongle', name: '동글', category: 'display', files: { 400: 'Dongle-Regular.woff2', 700: 'Dongle-Bold.woff2' } },
   { id: 'nanumpen', name: '나눔손글씨 펜', category: 'hand', files: { 400: 'NanumPenScript-Regular.ttf' } },
   { id: 'nanumbrush', name: '나눔손글씨 붓', category: 'hand', files: { 400: 'NanumBrushScript-Regular.ttf' } },
-  { id: 'gaegu', name: '개구', category: 'hand', files: { 400: 'Gaegu-Regular.woff2', 700: 'Gaegu-Bold.woff2' } }
+  { id: 'gaegu', name: '개구', category: 'hand', files: { 400: 'Gaegu-Regular.woff2', 700: 'Gaegu-Bold.woff2' } },
+  { id: 'himelody', name: '하이멜로디', category: 'hand', files: { 400: 'HiMelody-Regular.woff2' } },
+  { id: 'gamjaflower', name: '감자꽃', category: 'hand', files: { 400: 'GamjaFlower-Regular.woff2' } },
+  { id: 'poorstory', name: '푸어스토리', category: 'hand', files: { 400: 'PoorStory-Regular.woff2' } },
+  { id: 'singleday', name: '싱글데이', category: 'hand', files: { 400: 'SingleDay-Regular.woff2' } }
 ]
 export const CATEGORY_LABELS: Record<FontCategory, string> = { sans: '고딕', serif: '명조', display: '제목·강조', hand: '손글씨' }
 export const DEFAULT_FONT = 'pretendard'

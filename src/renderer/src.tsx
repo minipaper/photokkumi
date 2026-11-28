@@ -1034,6 +1034,23 @@ function App() {
     return true
   }
   const saveThumb = () => run(async () => { await saveThumbCurrent() })
+  async function copyThumbCurrent(): Promise<void> {
+    if (activeId.current === THUMB) commitLive()
+    const session = sessions.current.get(THUMB)
+    if (!session) return
+    const present = session.history.present, back = present.background ?? DEFAULT_BACKGROUND
+    setStatus('복사 중…')
+    try {
+      const base = renderBackground(back, await thumbPhotoSource(back.photoId))
+      let png: Uint8Array
+      try { png = await composePng(base, present.stickers, assets.current, { ...DEFAULT_OUTPUT, format: 'png' }, [], NEUTRAL_ADJUSTMENTS, present.texts, present.shapes) }
+      finally { base.close() }
+      const result = await window.photokkumi.copyImage(png)
+      if (!result.ok) throw new Error(result.error)
+      setStatus('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
+    } catch (error) { setStatus(''); throw error }
+  }
+  const copyThumb = () => run(async () => { await copyThumbCurrent() })
 
   let outputError = '', outputLabel = ''
   try {
@@ -1170,6 +1187,7 @@ function App() {
             <option value="jpg">JPG</option><option value="png">PNG</option>
           </select>
         </label>
+        <button onClick={copyThumb} disabled={busy || !photo} title="1080×1080 이미지를 클립보드에 복사 (Ctrl+V로 붙여넣기)">클립보드 복사</button>
         <button className="primary" onClick={saveThumb} disabled={busy || !photo} title="1080×1080으로 출력 폴더에 저장 (Ctrl+S)">{busy ? '처리 중…' : '썸네일 저장'}</button>
       </div>
       <div className="photo-tools" hidden={mode !== 'photo'}>

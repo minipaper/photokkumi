@@ -92,6 +92,8 @@ export interface PhotoApi {
   saveMakerStickers(request: MakerRequest): Promise<Result<MakerSaveReceipt | null>>
   /** Sticker maker: adds the PNGs to the sticker library under `category`. */
   addMakerStickers(request: MakerRequest): Promise<Result<LibraryImportResult>>
+  /** Copies a PNG image to the system clipboard. */
+  copyImage(png: Uint8Array): Promise<Result<null>>
 }
 export function fitScale(width: number, height: number, availableWidth: number, availableHeight: number): number {
   return Math.min(1, Math.max(1, availableWidth) / width, Math.max(1, availableHeight) / height)

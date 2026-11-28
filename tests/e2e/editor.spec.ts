@@ -2402,6 +2402,16 @@ test('스티커 만들기 구분선·캐릭터 문구: 가운데 글자 대칭 �
   expect(count(line, 280, 440, [74, 46, 27])).toBeGreaterThan(150)
   await page.getByRole('button', { name: '라이브러리에 추가' }).click()
   await expect(page.getByRole('status')).toContainText("'구분선' 분류에 추가했습니다")
+  await page.getByRole('button', { name: '클립보드 복사' }).click()
+  await expect(page.getByRole('status')).toContainText('클립보드에 복사했습니다')
+  const dividerClip = await app.evaluate(async ({ clipboard }) => {
+    const item = (await clipboard.read()).find(entry => entry.types.includes('image/png'))
+    return item ? [...new Uint8Array(await (await item.getType('image/png')).arrayBuffer())] : null
+  })
+  expect(dividerClip).not.toBeNull()
+  const dividerClipPng = PNG.sync.read(Buffer.from(dividerClip!))
+  expect([dividerClipPng.width, dividerClipPng.height]).toEqual([720, 92])
+  expect(at(dividerClipPng, 0, 0)[3]).toBe(0)
 
   // 캐릭터 문구: the library character with a white die-cut border and a 둥근 뱃지 caption at the bottom.
   await page.getByRole('radio', { name: '캐릭터 문구', exact: true }).click()

@@ -195,13 +195,21 @@ export const MAX_MAKER_ITEMS = 40
 export const MAX_MAKER_PNG_BYTES = 24 * 1024 * 1024
 /** Library categories the maker may add to (text designs, 구분선, 캐릭터 문구). */
 export const MAKER_CATEGORIES: readonly string[] = [...Object.values(KIND_CATEGORIES), ...Object.values(EXTRA_CATEGORIES)]
+function validMakerItems(items: unknown): items is MakerItem[] {
+  return Array.isArray(items) && items.length >= 1 && items.length <= MAX_MAKER_ITEMS
+    && items.every(item => !!item && typeof item === 'object' && Object.keys(item).sort().join(',') === 'name,png'
+      && line(item.name, 60) && (item.name as string).trim().length > 0
+      && item.png instanceof Uint8Array && item.png.byteLength > 0 && item.png.byteLength <= MAX_MAKER_PNG_BYTES)
+}
 export function validMakerRequest(value: unknown): value is MakerRequest {
   if (!value || typeof value !== 'object') return false
   const v = value as Record<string, unknown>
-  return Object.keys(v).sort().join(',') === 'category,items' && typeof v.category === 'string' && MAKER_CATEGORIES.includes(v.category) && Array.isArray(v.items)
-    && v.items.length >= 1 && v.items.length <= MAX_MAKER_ITEMS
-    && v.items.every(item => !!item && typeof item === 'object' && Object.keys(item).sort().join(',') === 'name,png'
-      && line(item.name, 60) && (item.name as string).trim().length > 0
-      && item.png instanceof Uint8Array && item.png.byteLength > 0 && item.png.byteLength <= MAX_MAKER_PNG_BYTES)
+  return Object.keys(v).sort().join(',') === 'category,items' && typeof v.category === 'string' && MAKER_CATEGORIES.includes(v.category) && validMakerItems(v.items)
+}
+/** Library additions come from both 스티커 만들기 and 그림 가져오기 (user-chosen or new category up to 40 chars). */
+export function validMakerLibraryRequest(value: unknown): value is MakerRequest {
+  if (!value || typeof value !== 'object') return false
+  const v = value as Record<string, unknown>
+  return Object.keys(v).sort().join(',') === 'category,items' && line(v.category, 40) && validMakerItems(v.items)
 }
 export interface MakerSaveReceipt { names: string[]; folderLabel: string }

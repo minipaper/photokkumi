@@ -5,7 +5,7 @@ import {
   dividerLayout, dividerMargin, dividerName, migrateCaption, migrateDivider, parseExtraState, validCaption, validCaptionText, validDivider, validMyExtra,
   type DividerSpec
 } from '../src/shared/maker-extra'
-import { DEFAULT_MAKER, MAKER_CATEGORIES, validMakerRequest, validMyStickers } from '../src/shared/sticker-maker'
+import { DEFAULT_MAKER, MAKER_CATEGORIES, validMakerLibraryRequest, validMakerRequest, validMyStickers } from '../src/shared/sticker-maker'
 import { drawDivider, drawDividerIcon } from '../src/renderer/maker-extra-draw'
 import type { Ctx } from '../src/renderer/sticker-draw'
 
@@ -150,4 +150,10 @@ it('main 요청 검증: 새 분류(구분선·캐릭터 문구)는 받고 모르
   for (const category of MAKER_CATEGORIES) expect(validMakerRequest({ items: [{ name: '구분선 하트', png }], category }), category).toBe(true)
   expect(validMakerRequest({ items: [{ name: 'a', png }], category: '기타' })).toBe(false)
   expect(validMakerRequest({ items: [{ name: 'a', png }], category: 7 })).toBe(false)
+  // 그림 가져오기 uses maker:library with user-chosen / new / empty categories (library category rules: ≤40 chars, no control chars).
+  expect(validMakerLibraryRequest({ items: [{ name: '토끼_1', png }], category: '' })).toBe(true)
+  expect(validMakerLibraryRequest({ items: [{ name: '토끼_1', png }], category: '캐릭터' })).toBe(true)
+  expect(validMakerLibraryRequest({ items: [{ name: '토끼_1', png }], category: '가'.repeat(41) })).toBe(false)
+  expect(validMakerLibraryRequest({ items: [{ name: '토끼_1', png }], category: 'a\u0000' })).toBe(false)
+  expect(validMakerLibraryRequest({ items: [{ name: '토끼_1', png }], category: 7 })).toBe(false)
 })

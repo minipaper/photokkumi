@@ -30,7 +30,7 @@ import { autoUpdater } from 'electron-updater'
 import { UpdateController } from './updater'
 import { PrefsStore, type WindowBounds } from './prefs'
 import { MAX_BACKUP_BYTES, validAssetId, validMetadata } from '../shared/library'
-import { validMakerRequest, type MakerRequest, type MakerSaveReceipt } from '../shared/sticker-maker'
+import { validMakerLibraryRequest, validMakerRequest, type MakerRequest, type MakerSaveReceipt } from '../shared/sticker-maker'
 import { COLLAGE_JPEG_QUALITY, validCollageSaveRequest, type CollageSaveRequest } from '../shared/collage'
 
 const profile = app.commandLine.getSwitchValue('user-data-dir')
@@ -685,7 +685,8 @@ app.whenReady().then(() => {
   for (const [channel, action] of Object.entries(makerActions)) {
     ipcMain.handle(channel, async (event, ...args: unknown[]): Promise<Result<unknown>> => {
       if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) return { ok: false, error: '허용되지 않은 요청입니다.' }
-      if (args.length !== 1 || !validMakerRequest(args[0])) return { ok: false, error: '유효하지 않은 스티커 요청입니다.' }
+      const validator = channel === 'maker:library' ? validMakerLibraryRequest : validMakerRequest
+      if (args.length !== 1 || !validator(args[0])) return { ok: false, error: '유효하지 않은 스티커 요청입니다.' }
       if (busy) return { ok: false, error: '현재 작업이 끝난 뒤 다시 시도하세요.' }
       busy = true
       try { return { ok: true, value: await action(args[0]) } }

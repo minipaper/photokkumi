@@ -1201,8 +1201,8 @@ function App() {
             <option value="jpg">JPG</option><option value="png">PNG</option>
           </select>
         </label>
-        <button onClick={copyThumb} disabled={busy || !photo} title="1080×1080 이미지를 클립보드에 복사 (Ctrl+V로 붙여넣기)">클립보드 복사</button>
-        <button className="primary" onClick={saveThumb} disabled={busy || !photo} title="1080×1080으로 출력 폴더에 저장 (Ctrl+S)">{busy ? '처리 중…' : '썸네일 저장'}</button>
+        <button className="thumb-copy" aria-label="클립보드 복사" onClick={copyThumb} disabled={busy || !photo} title="1080×1080 이미지를 클립보드에 복사 (Ctrl+V로 붙여넣기)"><span className="label">클립보드 복사</span><span className="label-short">복사</span></button>
+        <button className="primary thumb-save" aria-label={busy ? '처리 중…' : '썸네일 저장'} onClick={saveThumb} disabled={busy || !photo} title="1080×1080으로 출력 폴더에 저장 (Ctrl+S)">{busy ? '처리 중…' : <><span className="label">썸네일 저장</span><span className="label-short">저장</span></>}</button>
       </div>
       <div className="photo-tools" hidden={mode !== 'photo'}>
       <nav aria-label="파일 작업" className="toolbar-group">

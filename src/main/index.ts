@@ -3,10 +3,10 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { mkdtemp, open, readFile, realpath, rm, stat, lstat, unlink, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { ImageAsset, Result, SaveRequest, SaveReceipt } from '../shared/model'
+import type { ImageAsset, PictureFile, Result, SaveRequest, SaveReceipt } from '../shared/model'
 import { imageSize } from 'image-size'
 import { orientThumbnail } from '../shared/thumbnail'
-import { inspectImage, MAX_OUTPUT_BYTES, MAX_PIXELS } from './images'
+import { inspectImage, MAX_FILE_BYTES, MAX_OUTPUT_BYTES, MAX_PIXELS } from './images'
 import { decodeHeicInWorker, fitPixels, withIccProfile } from './heic'
 import heicWorker from './heic-worker?modulePath'
 import { publishUnique, saveUnique, SaveCleanupError } from './files'
@@ -624,6 +624,18 @@ app.whenReady().then(() => {
       const selected = await dialog.showOpenDialog(win!, { title: '라이브러리 백업 폴더', properties: ['openDirectory', 'createDirectory'] })
       if (selected.canceled || !selected.filePaths[0]) return null
       return basename(await saveUnique(selected.filePaths[0], 'PhotoKkumi-library', bytes, '.zip'))
+    },
+    // 그림 가져오기: the chosen JPG/PNG goes to the renderer as bytes only (no path), after the photo input checks.
+    'library:picture': async () => {
+      const selected = await dialog.showOpenDialog(win!, { title: '그림 가져오기 (흰 배경 JPG·PNG)', properties: ['openFile'], filters: [{ name: 'JPG·PNG', extensions: ['jpg', 'jpeg', 'png'] }] })
+      if (selected.canceled || !selected.filePaths[0]) return null
+      const path = selected.filePaths[0]
+      if (!['.jpg', '.jpeg', '.png'].includes(extname(path).toLowerCase())) throw new Error('JPG 또는 PNG 그림만 가져올 수 있습니다.')
+      const bytes = await readBounded(path, MAX_FILE_BYTES)
+      const info = inspectImage(bytes, 'photo')
+      if (nativeImage.createFromBuffer(bytes).isEmpty()) throw new Error('그림을 읽을 수 없습니다. 손상되었거나 지원하지 않는 형식입니다.')
+      const picture: PictureFile = { name: basename(path, extname(path)).slice(0, 80), width: info.width, height: info.height, mime: info.mime, bytes }
+      return picture
     },
     'library:restore': async () => {
       const selected = await dialog.showOpenDialog(win!, { title: '라이브러리 ZIP 복원', properties: ['openFile'], filters: [{ name: 'ZIP', extensions: ['zip'] }] })

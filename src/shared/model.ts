@@ -19,6 +19,8 @@ export interface ImageAsset {
   mime: 'image/png' | 'image/jpeg'
   bytes: Uint8Array
 }
+/** 그림 가져오기: a drawing chosen in the main-process dialog (checked like a photo input), sent without its path. */
+export interface PictureFile { name: string; width: number; height: number; mime: 'image/png' | 'image/jpeg'; bytes: Uint8Array }
 export interface PhotoInfo extends Omit<ImageAsset, 'bytes'> { thumbnail: string }
 export interface Placement {
   x: number
@@ -52,6 +54,8 @@ export interface PhotoApi {
   deleteSticker(id: string): Promise<Result<LibrarySticker[]>>
   backupLibrary(): Promise<Result<string | null>>
   restoreLibrary(): Promise<Result<LibrarySticker[] | null>>
+  /** 그림 가져오기: opens a JPG/PNG (≤32 MiB, ≤16 MP); null when cancelled. Pieces are added with addMakerStickers. */
+  choosePicture(): Promise<Result<PictureFile | null>>
   choosePhotos(): Promise<Result<PhotoInfo[] | null>>
   readPhoto(id: string): Promise<Result<ImageAsset>>
   choosePhotoFolder(): Promise<Result<PhotoBatch | null>>

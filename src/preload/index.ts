@@ -24,6 +24,7 @@ const api: PhotoApi = {
   deleteSticker: id => ipcRenderer.invoke('library:delete', id),
   backupLibrary: () => ipcRenderer.invoke('library:backup'),
   restoreLibrary: () => ipcRenderer.invoke('library:restore'),
+  choosePicture: () => ipcRenderer.invoke('library:picture'),
   choosePhotos: () => ipcRenderer.invoke('photo:choose'),
   readPhoto: id => ipcRenderer.invoke('photo:read', id),
   choosePhotoFolder: () => ipcRenderer.invoke('photo:folder'),

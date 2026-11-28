@@ -9,6 +9,8 @@ interface Props {
   onUpdate(id: string, metadata: StickerMetadata): Promise<boolean>
   onDelete(id: string): Promise<boolean>
   onManage?(): void
+  /** 그림 가져오기 (manage mode): white-background drawings or sticker sheets → transparent stickers. */
+  onPicture?(): void
 }
 export function LibraryPanel(props: Props) {
   const [category, setCategory] = useState('')
@@ -24,6 +26,7 @@ export function LibraryPanel(props: Props) {
     </div>
     {props.mode === 'manage' && <div className="library-tools">
       <button disabled={props.disabled} onClick={props.onImport}>PNG 등록</button>
+      {props.onPicture && <button disabled={props.disabled} title="흰 배경 JPG·PNG 그림이나 여러 장이 모인 시트를 투명 스티커로 바꿔 넣습니다" onClick={props.onPicture}>그림 가져오기</button>}
       <button disabled={props.disabled || !props.items.length} onClick={props.onBackup}>백업</button>
       <button disabled={props.disabled} onClick={props.onRestore}>복원</button>
     </div>}

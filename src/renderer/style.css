@@ -554,3 +554,46 @@ dialog.maker-batch { width: min(440px, 92vw); }
 .gif-track .motion-span { position: absolute; bottom: 0; height: 4px; background: var(--accent); opacity: .75; pointer-events: none; }
 .gif-track .motion-key { position: absolute; bottom: 0; width: 7px; height: 7px; margin-left: -3.5px; background: var(--accent); border: 1px solid var(--surface); transform: rotate(45deg); pointer-events: none; }
 .video-region-panel .face-auto { width: 100%; }
+
+/* 그림 가져오기 (inside the sticker manager): preview with numbered boxes on the left, options on the right. */
+.library-notice { margin-top: 10px; padding: 8px 10px; border-radius: var(--radius); background: var(--accent-soft); color: var(--accent); }
+.picture-import { display: flex; flex-direction: column; gap: 10px; }
+.picture-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.picture-head h3 { margin: 0; font-size: 14px; }
+.picture-head small { color: var(--muted); font-weight: 400; margin-left: 6px; }
+.picture-head-actions { display: flex; gap: 6px; }
+.picture-import .segmented { grid-template-columns: repeat(3, 1fr); }
+.picture-modes { max-width: 360px; }
+.picture-body { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 12px; align-items: start; }
+.picture-preview { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.picture-preview > .segmented { max-width: 220px; }
+.picture-sheet { position: relative; align-self: flex-start; max-width: 100%; line-height: 0; background: repeating-conic-gradient(#fff 0% 25%, #e8eaee 0% 50%) 50% / 16px 16px; border: 1px solid var(--line); }
+.picture-sheet canvas { display: block; max-width: 100%; height: auto; }
+.picture-box, .picture-box[aria-pressed=true] { position: absolute; height: auto; padding: 0; border: 2px solid var(--accent); border-radius: 2px; background: #5b45c90d; }
+.picture-box:hover:not(:disabled) { background: #5b45c926; border-color: var(--accent); }
+.picture-box:disabled { opacity: 1; cursor: default; }
+.picture-box[aria-pressed=false] { border-style: dashed; border-color: #8a90a0; background: #23272f55; }
+.picture-box span { position: absolute; left: 2px; top: 2px; min-width: 18px; padding: 2px 4px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 11px; line-height: 14px; }
+.picture-box[aria-pressed=false] span { background: #6b7280; }
+.picture-pieces { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); }
+.picture-pieces.checker { background: repeating-conic-gradient(#fff 0% 25%, #e8eaee 0% 50%) 50% / 16px 16px; }
+.picture-pieces.white { background: #fff; }
+.picture-pieces.dark { background: #2b2f38; }
+.picture-pieces figure { margin: 0; position: relative; width: 76px; height: 76px; display: grid; place-items: center; }
+.picture-pieces figure.off { opacity: .25; }
+.picture-pieces img { max-width: 76px; max-height: 76px; }
+.picture-pieces figcaption { position: absolute; left: 0; top: 0; padding: 0 4px; border-radius: 4px; background: #23272fb0; color: #fff; font-size: 10px; }
+.picture-pieces .empty { font-size: 11px; color: var(--muted); }
+.picture-options { display: flex; flex-direction: column; gap: 10px; }
+.picture-options fieldset { display: grid; gap: 6px; padding: 8px 10px; background: var(--surface-2); border-radius: var(--radius); }
+.picture-options legend { float: left; width: 100%; font-weight: 600; margin-bottom: 2px; }
+.picture-options label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.picture-options label.checkbox { justify-content: flex-start; }
+.picture-options input[type=range] { width: 110px; }
+.picture-options input[type=number] { width: 60px; }
+.picture-options input:not([type]), .picture-options select { width: 140px; }
+.picture-options small { color: var(--muted); font-size: 11px; }
+.picture-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.picture-presets button { height: 26px; padding: 0 8px; font-size: 12px; }
+.picture-presets button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+@media (max-width: 860px) { .picture-body { grid-template-columns: minmax(0, 1fr) 230px; } }

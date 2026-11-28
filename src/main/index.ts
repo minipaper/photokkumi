@@ -693,6 +693,17 @@ app.whenReady().then(() => {
       finally { busy = false }
     })
   }
+  // 캐릭터 문구 draws a library sticker without an open photo; only ids in the library are read (no paths).
+  ipcMain.handle('maker:sticker', async (event, ...args: unknown[]): Promise<Result<ImageAsset>> => {
+    if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) return { ok: false, error: '허용되지 않은 요청입니다.' }
+    if (args.length !== 1 || !validAssetId(args[0])) return { ok: false, error: '유효하지 않은 스티커 요청입니다.' }
+    try {
+      await loadedLibrary
+      const asset = library.list().find(item => item.id === args[0])
+      if (!asset) return { ok: false, error: '라이브러리에서 스티커를 찾지 못했습니다. 지워졌다면 다른 스티커를 고르세요.' }
+      return { ok: true, value: { id: asset.id, name: asset.name, width: asset.width, height: asset.height, mime: 'image/png', bytes: await library.read(asset.id) } }
+    } catch { return { ok: false, error: '스티커를 읽지 못했습니다.' } }
+  })
   ipcMain.handle('editor:references', (event, photoId: unknown, ids: unknown): Result<null> => {
     if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) return { ok: false, error: '허용되지 않은 요청입니다.' }
     if (typeof photoId !== 'string' || (photoId !== THUMB_SESSION_ID && !photos.list().some(item => item.id === photoId)) || !Array.isArray(ids) || ids.length > 100 || new Set(ids).size !== ids.length

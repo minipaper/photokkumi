@@ -98,6 +98,8 @@ export interface PhotoApi {
   addMakerStickers(request: MakerRequest): Promise<Result<LibraryImportResult>>
   /** Copies a PNG image to the system clipboard. */
   copyImage(png: Uint8Array): Promise<Result<null>>
+  /** Sticker maker (캐릭터 문구): reads a library sticker to draw on; works without an open photo. */
+  readMakerSticker(id: string): Promise<Result<ImageAsset>>
 }
 export function fitScale(width: number, height: number, availableWidth: number, availableHeight: number): number {
   return Math.min(1, Math.max(1, availableWidth) / width, Math.max(1, availableHeight) / height)

@@ -1,4 +1,5 @@
 import { validFontRef, type FontRef } from './fonts'
+import { EXTRA_CATEGORIES } from './maker-extra'
 import { stickerIcon } from './sticker-icons'
 
 /**
@@ -192,10 +193,12 @@ export interface MakerItem { name: string; png: Uint8Array }
 export interface MakerRequest { items: MakerItem[]; category: string }
 export const MAX_MAKER_ITEMS = 40
 export const MAX_MAKER_PNG_BYTES = 24 * 1024 * 1024
+/** Library categories the maker may add to (text designs, 구분선, 캐릭터 문구). */
+export const MAKER_CATEGORIES: readonly string[] = [...Object.values(KIND_CATEGORIES), ...Object.values(EXTRA_CATEGORIES)]
 export function validMakerRequest(value: unknown): value is MakerRequest {
   if (!value || typeof value !== 'object') return false
   const v = value as Record<string, unknown>
-  return Object.keys(v).sort().join(',') === 'category,items' && line(v.category, 40) && Array.isArray(v.items)
+  return Object.keys(v).sort().join(',') === 'category,items' && typeof v.category === 'string' && MAKER_CATEGORIES.includes(v.category) && Array.isArray(v.items)
     && v.items.length >= 1 && v.items.length <= MAX_MAKER_ITEMS
     && v.items.every(item => !!item && typeof item === 'object' && Object.keys(item).sort().join(',') === 'name,png'
       && line(item.name, 60) && (item.name as string).trim().length > 0

@@ -1225,7 +1225,7 @@ function App() {
         onSaved={receipt => setOutputFolder(receipt.folderLabel)} onStatus={showStatus} onError={showError} />
     </div>
     <div className="gif-host" hidden={mode !== 'maker'}>
-      <StickerMaker active={mode === 'maker'} outputFolder={outputFolder} onBusyChange={setMakerBusy} onSaved={setOutputFolder}
+      <StickerMaker active={mode === 'maker'} outputFolder={outputFolder} library={libraryItems} onBusyChange={setMakerBusy} onSaved={setOutputFolder}
         onLibrary={setLibraryItems} onStatus={showStatus} onError={showError} />
     </div>
     <div className="gif-host" hidden={mode !== 'collage'}>

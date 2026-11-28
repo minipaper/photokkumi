@@ -92,6 +92,8 @@ export interface PhotoApi {
   saveMakerStickers(request: MakerRequest): Promise<Result<MakerSaveReceipt | null>>
   /** Sticker maker: adds the PNGs to the sticker library under `category`. */
   addMakerStickers(request: MakerRequest): Promise<Result<LibraryImportResult>>
+  /** Sticker maker (캐릭터 문구): reads a library sticker to draw on; works without an open photo. */
+  readMakerSticker(id: string): Promise<Result<ImageAsset>>
 }
 export function fitScale(width: number, height: number, availableWidth: number, availableHeight: number): number {
   return Math.min(1, Math.max(1, availableWidth) / width, Math.max(1, availableHeight) / height)

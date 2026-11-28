@@ -76,6 +76,7 @@ const api: PhotoApi = {
   saveThumbnail: request => ipcRenderer.invoke('thumb:save', request),
   saveCollage: request => ipcRenderer.invoke('collage:save', request),
   saveMakerStickers: request => ipcRenderer.invoke('maker:save', request),
-  addMakerStickers: request => ipcRenderer.invoke('maker:library', request)
+  addMakerStickers: request => ipcRenderer.invoke('maker:library', request),
+  readMakerSticker: id => ipcRenderer.invoke('maker:sticker', id)
 }
 contextBridge.exposeInMainWorld('photokkumi', api)

@@ -214,7 +214,7 @@ test('안전한 창 설정·IPC 거부·잘못된 이미지 거부', async () =>
     return { sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration }
   })
   expect(prefs).toEqual({ sandbox: true, contextIsolation: true, nodeIntegration: false })
-  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addMakerStickers', 'backupLibrary', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'createGif', 'deleteSticker', 'downloadUpdate', 'exportMp4', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listStickers', 'loadVideo', 'locateGifTool', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveMakerStickers', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateOutputSettings', 'updateSticker', 'useSticker'])
+  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addMakerStickers', 'backupLibrary', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'createGif', 'deleteSticker', 'downloadUpdate', 'exportMp4', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listStickers', 'loadVideo', 'locateGifTool', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'readMakerSticker', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveMakerStickers', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateOutputSettings', 'updateSticker', 'useSticker'])
   expect(await page.evaluate(() => typeof (window as unknown as { require?: unknown }).require)).toBe('undefined')
   const invalid = await page.evaluate(() => window.photokkumi.saveImage({ photoId: '../../anything', png: new Uint8Array(), output: { format: 'png', resizeEnabled: false, resizeBasis: 'width', landscapeSize: 1600, portraitSize: 900, preventUpscale: true, quality: 100 } }))
   expect(invalid.ok).toBe(false)
@@ -2328,4 +2328,107 @@ test('스티커 만들기: 문구·내용·색 고르기, 투명 PNG 저장·이
   await page.getByRole('tab', { name: '사진 편집' }).click()
   await select(source); await page.getByRole('button', { name: '사진 열기', exact: true }).click()
   await expect(page.getByRole('button', { name: '원고료 지원 배치', exact: true })).toBeVisible()
+})
+
+test('스티커 만들기 구분선·캐릭터 문구: 가운데 글자 대칭 구분선, 라이브러리 캐릭터 + 말풍선 문구, 파일 저장·라이브러리 분류·재실행 유지·760px', async () => {
+  // A synthetic character: a red disc on a transparent square.
+  const characterPath = join(directory, '캐릭터.png')
+  await writeFile(characterPath, makePng(200, 200, (x, y) => (x - 100) ** 2 + (y - 100) ** 2 < 70 ** 2 ? [220, 30, 30, 255] : [0, 0, 0, 0]))
+  await page.getByRole('tab', { name: '스티커 만들기', exact: true }).click()
+  // An empty library shows a hint instead of the character list.
+  await page.getByRole('radio', { name: '캐릭터 문구', exact: true }).click()
+  await expect(page.getByText('스티커 라이브러리가 비어 있어요.', { exact: false })).toBeVisible()
+  await page.getByRole('tab', { name: '사진 편집' }).click()
+  await register(characterPath)
+  await page.getByRole('tab', { name: '스티커 만들기', exact: true }).click()
+
+  // 구분선 with center text: hearts in two mirrored groups around it.
+  await page.getByRole('radio', { name: '구분선', exact: true }).click()
+  await expect(page.getByTestId('maker-size')).toContainText('720 × 92 px')
+  await page.getByRole('button', { name: '구분선 프리셋: 하트 · 오늘의 레시피' }).click()
+  await expect(page.getByRole('button', { name: '구분선 프리셋: 하트 · 오늘의 레시피' })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('tab', { name: '글자', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: '구분선 가운데 글자' })).toHaveValue('오늘의 레시피')
+  const out = join(directory, '구분선 결과')
+  await mkdir(out)
+  await select(out)
+  await page.getByRole('button', { name: 'PNG로 저장' }).click()
+  await expect(page.getByRole('status')).toContainText('스티커 저장 완료 · 구분선 오늘의 레시피.png')
+  const line = PNG.sync.read(await readFile(join(out, '구분선 오늘의 레시피.png')))
+  expect([line.width, line.height]).toEqual([720, 92])
+  const at = (image: PNG, x: number, y: number) => [...image.data.subarray((y * image.width + x) * 4, (y * image.width + x) * 4 + 4)]
+  for (const [x, y] of [[0, 0], [719, 0], [0, 91], [719, 91]]) expect(at(line, x, y)[3]).toBe(0)
+  const near = (pixel: number[], rgb: number[], tolerance = 12) => pixel[3] > 240 && rgb.every((value, index) => Math.abs(pixel[index] - value) <= tolerance)
+  const count = (image: PNG, from: number, to: number, rgb: number[], top = 0, bottom = image.height, tolerance = 12) => {
+    let total = 0
+    for (let y = top; y < bottom; y++) for (let x = from; x < to; x++) if (near(at(image, x, y), rgb, tolerance)) total++
+    return total
+  }
+  // Pink hearts on both sides in equal amounts, the brown text only in the middle.
+  const leftPink = count(line, 0, 300, [247, 169, 184]), rightPink = count(line, 420, 720, [247, 169, 184])
+  expect(leftPink).toBeGreaterThan(600)
+  expect(Math.abs(leftPink - rightPink) / leftPink).toBeLessThan(0.05)
+  expect(count(line, 300, 420, [247, 169, 184])).toBe(0)
+  expect(count(line, 280, 440, [74, 46, 27])).toBeGreaterThan(150)
+  await page.getByRole('button', { name: '라이브러리에 추가' }).click()
+  await expect(page.getByRole('status')).toContainText("'구분선' 분류에 추가했습니다")
+
+  // 캐릭터 문구: the library character with a white die-cut border and a 둥근 뱃지 caption at the bottom.
+  await page.getByRole('radio', { name: '캐릭터 문구', exact: true }).click()
+  await page.getByRole('radio', { name: '캐릭터: 캐릭터', exact: true }).click()
+  await page.getByRole('checkbox', { name: '흰 테두리(칼선)' }).check()
+  await expect(page.getByTestId('maker-size')).toContainText('600 × 600 px')
+  await page.getByRole('tab', { name: '글자', exact: true }).click()
+  await page.getByRole('textbox', { name: '캐릭터 문구', exact: true }).fill('고마워요')
+  await page.getByRole('radio', { name: '둥근 뱃지' }).click()
+  await page.getByRole('button', { name: '하단', exact: true }).click()
+  await expect(page.getByRole('button', { name: '하단', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  // Dragging the text on the preview moves it (the quick position is no longer exact); 하단 puts it back.
+  const box = (await page.locator('[data-testid=maker-preview] canvas').boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.86)
+  await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height * 0.6, { steps: 4 }); await page.mouse.up()
+  await expect(page.getByRole('button', { name: '하단', exact: true })).toHaveAttribute('aria-pressed', 'false')
+  await page.getByRole('button', { name: '하단', exact: true }).click()
+  await page.getByRole('button', { name: 'PNG로 저장' }).click()
+  await expect(page.getByRole('status')).toContainText('스티커 저장 완료 · 고마워요.png')
+  const card = PNG.sync.read(await readFile(join(out, '고마워요.png')))
+  expect([card.width, card.height]).toEqual([600, 600])
+  for (const [x, y] of [[0, 0], [599, 0], [0, 599], [599, 599]]) expect(at(card, x, y)[3]).toBe(0)
+  // Character drawn large (red), its white border just outside, the pink badge in the lower part.
+  expect(count(card, 0, 600, [220, 30, 30])).toBeGreaterThan(60_000)
+  expect(count(card, 0, 600, [255, 255, 255], 0, 400, 3)).toBeGreaterThan(2000)
+  expect(count(card, 0, 600, [255, 227, 232], 450, 600, 4)).toBeGreaterThan(3000)
+  await page.getByRole('button', { name: '라이브러리에 추가' }).click()
+  await expect(page.getByRole('status')).toContainText("'캐릭터 문구' 분류에 추가했습니다")
+  const listed = await page.evaluate(async () => { const result = await window.photokkumi.listStickers(); return result.ok ? result.value.map(item => `${item.name}/${item.category}`).sort() : [] })
+  expect(listed).toEqual(['고마워요/캐릭터 문구', '구분선 오늘의 레시피/구분선', '캐릭터/'].sort())
+  // Saved to 내 스티커, then everything is back after a restart.
+  await page.getByRole('tab', { name: '내 스티커', exact: true }).click()
+  await page.getByRole('button', { name: /지금 스티커 저장/ }).click()
+  await expect(page.getByRole('button', { name: '내 스티커 1: 고마워요' })).toBeVisible()
+  expect((await page.evaluate(() => window.photokkumi.readMakerSticker('../../etc/passwd'))).ok).toBe(false)
+  expect((await page.evaluate(() => window.photokkumi.readMakerSticker('0f8fad5b-d9cb-469f-a165-70867728950e'))).ok).toBe(false)
+  // Fits 760×580: no horizontal overflow on any of the new panels.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(760, 580))
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(760)
+  const overflow = () => page.evaluate(() => [document.documentElement, ...document.querySelectorAll('.maker-side, .maker-panel')].filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className))
+  for (const [kind, tabs] of [['구분선', ['모양', '글자', '내 스티커']], ['캐릭터 문구', ['캐릭터', '글자', '내 스티커']]] as const) {
+    await page.getByRole('radio', { name: kind, exact: true }).click()
+    for (const name of tabs) { await page.getByRole('tab', { name, exact: true }).click(); expect(await overflow(), `${kind} ${name}`).toEqual([]) }
+  }
+  await restartWithLibrary()
+  await page.getByRole('tab', { name: '스티커 만들기', exact: true }).click()
+  await expect(page.getByRole('radio', { name: '캐릭터 문구', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByTestId('maker-size')).toContainText('600 × 600 px')
+  await page.getByRole('tab', { name: '글자', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: '캐릭터 문구', exact: true })).toHaveValue('고마워요')
+  await page.getByRole('radio', { name: '구분선', exact: true }).click()
+  await page.getByRole('tab', { name: '글자', exact: true }).click()
+  await expect(page.getByRole('textbox', { name: '구분선 가운데 글자' })).toHaveValue('오늘의 레시피')
+  await page.getByRole('tab', { name: '내 스티커', exact: true }).click()
+  await page.getByRole('button', { name: '내 스티커 1: 고마워요' }).click()
+  await expect(page.getByRole('radio', { name: '캐릭터 문구', exact: true })).toHaveAttribute('aria-checked', 'true')
+  // The text designs are still there as before.
+  await page.getByRole('radio', { name: '블로그 문구', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^디자인: / })).toHaveCount(10)
 })

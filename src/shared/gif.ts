@@ -59,6 +59,17 @@ export function previewArgs(input: string, fps: number, color: VideoColor = 'sdr
   return ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', input, '-an', '-sn', '-dn',
     '-vf', chain(`fps=${fps},scale=640:-2`, toneMapFilter(color)), '-frames:v', String(MAX_PREVIEW_FRAMES), '-q:v', '6', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1']
 }
+/** Frames of the chosen range for 얼굴 따라가기, sampled like the preview (640px wide, SDR) from `start`. */
+export interface TrackFrames { start: number; fps: number; frames: Uint8Array[] }
+export function validTrackRange(start: unknown, end: unknown, duration = Infinity): boolean {
+  return typeof start === 'number' && typeof end === 'number' && Number.isFinite(start) && Number.isFinite(end)
+    && start >= 0 && end - start >= 0.1 && end - start <= 600 && end <= duration + 0.05
+}
+/** Frame k is the source at start + k / fps (`-ss` before `-i` starts the clip at 0). */
+export function trackArgs(input: string, start: number, end: number, fps: number, color: VideoColor = 'sdr'): string[] {
+  return ['-hide_banner', '-nostdin', '-loglevel', 'error', '-ss', seconds(start), '-t', seconds(end - start), '-i', input, '-an', '-sn', '-dn',
+    '-vf', chain(`fps=${fps}`, 'scale=640:-2', toneMapFilter(color)), '-frames:v', String(Math.ceil((end - start) * fps) + 1), '-q:v', '4', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1']
+}
 /**
  * The frame part of the filter graph, from [0:v] to the end of a chain the caller continues (`…,split` or `…[vout]`).
  * Without overlays: crop → frame rate → scale → HDR→SDR → tail (cheapest: tone mapping runs on the small frames).
@@ -68,7 +79,7 @@ export function frameGraph(source: VideoSource, crop: VideoCrop | undefined, rat
   if (!overlays) return { graph: `[0:v]${chain(...cropFilter(crop), ...rate, scale, toneMapFilter(source.color), ...tail)}`, inputs: [] as string[] }
   const inputs = overlayInputs(overlays)
   return {
-    graph: `[0:v]${chain(...rate, toneMapFilter(source.color), 'format=rgb24')}[ov_0];${overlayGraph(overlays.regions, source, inputs, 'ov_0', 'ov_out')};[ov_out]${chain(...cropFilter(crop), scale, ...tail)}`,
+    graph: `[0:v]${chain(...rate, toneMapFilter(source.color), 'format=rgb24')}[ov_0];${overlayGraph(overlays.regions, source, inputs, 'ov_0', 'ov_out', { start: overlays.start ?? 0, stickers: (overlays.stickers ?? []).map(item => item.motion) })};[ov_out]${chain(...cropFilter(crop), scale, ...tail)}`,
     inputs: inputs.args
   }
 }

@@ -214,7 +214,7 @@ test('안전한 창 설정·IPC 거부·잘못된 이미지 거부', async () =>
     return { sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration }
   })
   expect(prefs).toEqual({ sandbox: true, contextIsolation: true, nodeIntegration: false })
-  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addMakerStickers', 'backupLibrary', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'createGif', 'deleteSticker', 'downloadUpdate', 'exportMp4', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listStickers', 'loadVideo', 'locateGifTool', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveMakerStickers', 'saveThumbnail', 'setStickerReferences', 'updateOutputSettings', 'updateSticker', 'useSticker'])
+  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addMakerStickers', 'backupLibrary', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'createGif', 'deleteSticker', 'downloadUpdate', 'exportMp4', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listStickers', 'loadVideo', 'locateGifTool', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveMakerStickers', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateOutputSettings', 'updateSticker', 'useSticker'])
   expect(await page.evaluate(() => typeof (window as unknown as { require?: unknown }).require)).toBe('undefined')
   const invalid = await page.evaluate(() => window.photokkumi.saveImage({ photoId: '../../anything', png: new Uint8Array(), output: { format: 'png', resizeEnabled: false, resizeBasis: 'width', landscapeSize: 1600, portraitSize: 900, preventUpscale: true, quality: 100 } }))
   expect(invalid.ok).toBe(false)
@@ -243,13 +243,21 @@ test('안전한 창 설정·IPC 거부·잘못된 이미지 거부', async () =>
   await expect(page.getByRole('button', { name: '다시 시작해서 설치', exact: true })).toBeVisible()
   expect((await page.evaluate(() => window.photokkumi.loadVideo('../../etc/passwd'))).ok).toBe(false)
   expect((await page.evaluate(() => window.photokkumi.loadVideo('00000000-0000-4000-8000-000000000000'))).ok).toBe(false)
+  // Analysis frames: numbers only, at most 600 s; unknown videos are refused.
+  for (const range of [[0, 1e9], [-1, 2], [2, 1], [0, Number.NaN]]) expect(await page.evaluate(([start, end]) => window.photokkumi.trackFrames('00000000-0000-4000-8000-000000000000', start, end), range)).toEqual({ ok: false, error: '유효하지 않은 GIF 요청입니다.' })
+  expect((await page.evaluate(() => window.photokkumi.trackFrames('00000000-0000-4000-8000-000000000000', 0, 1))).ok).toBe(false)
   expect((await page.evaluate(() => window.photokkumi.createGif('00000000-0000-4000-8000-000000000000', { start: 0, end: 1, width: 480, fps: 12 }, null))).ok).toBe(false)
   expect((await page.evaluate(() => window.photokkumi.createGif('00000000-0000-4000-8000-000000000000', { start: 0, end: 1, width: 4800, fps: 12 }, null))).ok).toBe(false)
   // Overlays: masks must match the regions, PNGs stay within limits; checked before the video ID is even looked up.
   expect(await page.evaluate(() => window.photokkumi.exportMp4('00000000-0000-4000-8000-000000000000', { start: 0, end: 1, width: 0, audio: true },
-    { regions: [{ x: 10, y: 10, width: 20, height: 20, rotation: 0, style: 'blur', strength: 50, shape: 'ellipse' }], masks: [], layer: null }))).toEqual({ ok: false, error: '유효하지 않은 GIF 요청입니다.' })
+    { regions: [{ x: 10, y: 10, width: 20, height: 20, rotation: 0, style: 'blur', strength: 50, shape: 'ellipse' }], masks: [], layer: null, stickers: [] }))).toEqual({ ok: false, error: '유효하지 않은 GIF 요청입니다.' })
   expect(await page.evaluate(() => window.photokkumi.exportMp4('00000000-0000-4000-8000-000000000000', { start: 0, end: 1, width: 0, audio: true },
-    { regions: [], masks: [], layer: new Uint8Array(65 * 1024 * 1024) }))).toEqual({ ok: false, error: '유효하지 않은 GIF 요청입니다.' })
+    { regions: [], masks: [], layer: new Uint8Array(65 * 1024 * 1024), stickers: [] }))).toEqual({ ok: false, error: '유효하지 않은 GIF 요청입니다.' })
+  // Moving stickers: at most 16, each an image and a motion only.
+  expect(await page.evaluate(() => window.photokkumi.exportMp4('00000000-0000-4000-8000-000000000000', { start: 0, end: 1, width: 0, audio: true },
+    { regions: [], masks: [], layer: null, stickers: Array.from({ length: 17 }, () => ({ image: new Uint8Array(8), motion: { keys: [{ t: 0, x: 1, y: 1, width: 1, height: 1, rotation: 0 }], from: 0, to: 1 } })) }))).toEqual({ ok: false, error: '유효하지 않은 GIF 요청입니다.' })
+  expect(await page.evaluate(() => window.photokkumi.exportMp4('00000000-0000-4000-8000-000000000000', { start: 0, end: 1, width: 0, audio: true },
+    { regions: [], masks: [], layer: null, stickers: [{ image: new Uint8Array(8), motion: { keys: [] as never[], from: 0, to: 1 }, path: '/etc/passwd' } as never] }))).toEqual({ ok: false, error: '유효하지 않은 GIF 요청입니다.' })
   expect((await page.evaluate(() => window.photokkumi.removePhoto('00000000-0000-4000-8000-000000000000'))).ok).toBe(false)
   const corrupt = join(directory, 'corrupt.png'); await writeFile(corrupt, '<svg/>')
   await select(corrupt); await page.getByRole('button', { name: '사진 열기', exact: true }).click()
@@ -2121,7 +2129,7 @@ test('동영상 가리기·스티커: 영상 위에 모자이크 영역 그리�
   await page.getByRole('button', { name: '투명 스티커 배치', exact: true }).click()
   await expect(page.getByRole('tab', { name: /스티커1/ })).toBeVisible()
   await page.getByRole('tab', { name: /^저장/ }).click()
-  await expect(page.getByTestId('video-placed')).toHaveText('가림 1개 · 스티커 1개를 영상 전체에 넣어 저장합니다.')
+  await expect(page.getByTestId('video-placed')).toHaveText('가림 1개 · 스티커 1개를 넣어 저장합니다.')
   await expect(page.getByTestId('video-overlay-preview')).toBeVisible()
 
   await select(directory)
@@ -2141,6 +2149,92 @@ test('동영상 가리기·스티커: 영상 위에 모자이크 영역 그리�
     expect(rgb[0], `${time}s sticker ${[...rgb]}`).toBeGreaterThan(180); expect(rgb[1]).toBeLessThan(80)
   }
   expect((await readdir(directory)).filter(name => name.endsWith('.tmp'))).toEqual([])
+  expect(errors).toEqual([])
+})
+
+test('동영상 따라가기: 움직이는 그린 얼굴을 찾아 모자이크가 따라가고, 스티커가 얼굴을 따라다니며, 직접 움직이기 지점 기록·삭제·되돌리기', async () => {
+  const ffmpeg = findFfmpeg()
+  test.skip(!ffmpeg, 'ffmpeg가 설치되지 않은 환경')
+  const { spawnSync } = process.getBuiltinModule('node:child_process') as typeof import('node:child_process')
+  test.skip(!/^\s*V\S*\s+(libx264|h264_mf|h264_videotoolbox)\s/m.test(spawnSync(ffmpeg!, ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout), 'H.264 인코더가 없는 ffmpeg')
+  await register(stickerPath)
+  // 2 s at 10 fps, 640×360: one drawn face (r 50) walking right from x 140 to 500 at y 140.
+  const frames = join(directory, '얼굴 프레임'); await mkdir(frames, { recursive: true })
+  const faceX = (k: number) => 140 + 360 * k / 19
+  for (let k = 0; k < 20; k++) await writeFile(join(frames, `f${String(k).padStart(2, '0')}.png`), drawnFaces(640, 360, [{ cx: faceX(k), cy: 140, r: 50 }]))
+  const clip = join(directory, '얼굴 영상.mp4')
+  expect(spawnSync(ffmpeg!, ['-hide_banner', '-loglevel', 'error', '-framerate', '10', '-i', join(frames, 'f%02d.png'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '12', clip]).status).toBe(0)
+  const original = createHash('sha256').update(await readFile(clip)).digest('hex')
+  await drop([clip])
+  await expect(page.getByTestId('gif-frame')).toBeVisible({ timeout: 20_000 })
+  await page.getByRole('radio', { name: 'MP4 · 동영상' }).click()
+
+  await page.getByRole('tab', { name: '가리기', exact: true }).click()
+  await page.getByRole('radio', { name: '모자이크' }).click()
+  await page.getByRole('button', { name: '☺ 얼굴 따라 가리기', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('얼굴 1개를 모자이크로 따라가며 가립니다', { timeout: 60_000 })
+  await expect(page.getByTestId('video-region-count')).toHaveText('1')
+  // Pressing again finds the same face under its region.
+  await page.getByRole('button', { name: '☺ 얼굴 따라 가리기', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('이미 가려져 있습니다')
+  await expect(page.getByTestId('video-region-count')).toHaveText('1')
+
+  // Sticker at 1.0 s (face at x ≈ 330): placed at the centre (320, 180), then told to ride the face.
+  const track = (await page.getByTestId('gif-track').boundingBox())!
+  const seek = async (time: number) => { await page.mouse.click(track.x + track.width * (time + 0.02) / 2, track.y + track.height / 2); await expect(page.getByTestId('gif-playhead')).toHaveText(`${time.toFixed(1)}s`) }
+  await page.getByRole('tab', { name: '스티커', exact: true }).click()
+  await seek(1)
+  await page.getByRole('button', { name: '투명 스티커 배치', exact: true }).click()
+  await page.getByRole('button', { name: '☺ 얼굴 따라가기', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('스티커가 얼굴을 따라갑니다')
+  await expect(page.getByTestId('motion-span')).toBeVisible()
+
+  // A second sticker moved by hand: a point at 1.0 s, another at 1.9 s; deleting the second and undoing it.
+  await page.getByRole('button', { name: '투명 스티커 배치', exact: true }).click()
+  await page.getByRole('button', { name: '↝ 움직이기', exact: true }).click()
+  await expect(page.locator('.motion-key')).toHaveCount(1)
+  await seek(1.9)
+  const frame = (await page.getByTestId('canvas-frame').boundingBox())!, k = frame.width / 640
+  await page.mouse.move(frame.x + 322 * k, frame.y + 192 * k); await page.mouse.down()
+  await page.mouse.move(frame.x + 522 * k, frame.y + 312 * k, { steps: 8 }); await page.mouse.up()
+  await expect(page.locator('.motion-key')).toHaveCount(2)
+  await page.getByRole('button', { name: '◆ 지점 삭제', exact: true }).click()
+  await expect(page.locator('.motion-key')).toHaveCount(1)
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(page.locator('.motion-key')).toHaveCount(2)
+  await page.screenshot({ path: test.info().outputPath('video-follow.png') })
+
+  await page.getByRole('tab', { name: /^저장/ }).click()
+  await expect(page.getByTestId('video-placed')).toHaveText('가림 1개 · 스티커 2개를 넣어 저장합니다. 그중 3개는 움직입니다.')
+  await select(directory)
+  await page.getByRole('button', { name: 'MP4로 저장' }).click()
+  await expect(page.getByRole('status')).toContainText('MP4 저장 완료 · 얼굴 영상_kkumi.mp4', { timeout: 90_000 })
+  const out = join(directory, '얼굴 영상_kkumi.mp4')
+  const rgbAt = (time: number) => {
+    const rgb = spawnSync(ffmpeg!, ['-hide_banner', '-loglevel', 'error', '-ss', String(time), '-i', out, '-frames:v', '1', '-vf', 'format=rgb24', '-f', 'rawvideo', 'pipe:1'], { maxBuffer: 16 << 20 }).stdout
+    return (x: number, y: number) => [0, 1, 2].map(c => rgb[(Math.round(y) * 640 + Math.round(x)) * 3 + c])
+  }
+  const darkest = (pixel: ReturnType<typeof rgbAt>, cx: number, cy: number) => {
+    let low = 255
+    for (let y = cy - 6; y <= cy + 6; y++) for (let x = cx - 6; x <= cx + 6; x++) low = Math.min(low, ...pixel(x, y))
+    return low
+  }
+  const red = (rgb: number[]) => rgb[0] > 170 && rgb[1] < 90
+  for (const [time, index] of [[0.3, 3], [1.7, 17]]) {
+    const pixel = rgbAt(time), cx = faceX(index)
+    // Both pupils (dark, ~4 px) are averaged into the mosaic blocks wherever the face is.
+    for (const side of [-1, 1]) expect(darkest(pixel, Math.round(cx + side * 15), 136), `${time}s pupil ${side}`).toBeGreaterThan(80)
+    // The riding sticker keeps its offset from the face: about (−10, +40), red left half 40 px wide.
+    expect(red(pixel(cx - 30, 180)), `${time}s sticker`).toBe(true)
+    expect(pixel(620, 20)[2], `${time}s background`).toBeGreaterThan(170)
+  }
+  // At 1.7 s the place the face had at 0.3 s is plain background again, without the sticker.
+  const late = rgbAt(1.7)
+  expect(red(late(faceX(3) - 30, 180))).toBe(false)
+  // The hand-moved sticker: held at its 1.0 s point at 0.3 s, near its 1.9 s point at 1.85 s.
+  expect(red(rgbAt(0.3)(312, 192))).toBe(true)
+  expect(red(rgbAt(1.85)(503, 304))).toBe(true)
+  expect(createHash('sha256').update(await readFile(clip)).digest('hex')).toBe(original)
   expect(errors).toEqual([])
 })
 

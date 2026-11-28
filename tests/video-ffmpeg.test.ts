@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { chain, gifArgs, parseProbe } from '../src/shared/gif'
 import { parseColor, toneMapFilter, type VideoColor } from '../src/shared/hdr'
 import { mp4Args, pickH264Encoder } from '../src/shared/video'
-import { maskBounds, type VideoRegion } from '../src/shared/video-overlay'
+import { graphFromFile, maskBounds, maskSize, type VideoRegion } from '../src/shared/video-overlay'
+import type { Motion } from '../src/shared/motion'
 import { PNG } from 'pngjs'
 import { writeFile } from 'node:fs/promises'
 
@@ -142,6 +143,49 @@ describe.skipIf(!ffmpeg)('실제 ffmpeg로 동영상 색·자르기·소리 확�
         const red = run(['-ss', String(time), '-i', out, '-frames:v', '1', '-vf', 'crop=2:2:270:40,scale=1:1,format=rgb24', '-f', 'rawvideo', 'pipe:1'])
         expect(red[0]).toBeGreaterThan(180); expect(red[1]).toBeLessThan(60)
       }
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  }, 60_000)
+
+  it('따라가기: 모자이크와 스티커가 키를 따라 움직이고 커지며, 보이는 구간 밖에서는 사라진다', async () => {
+    const encoder = pickH264Encoder(spawnSync(ffmpeg!, ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout)
+    if (!encoder) return
+    const dir = await mkdtemp(join(tmpdir(), 'pk-motion-'))
+    try {
+      const clip = join(dir, 'clip.mp4'), video = { width: 320, height: 240 }
+      run(['-f', 'lavfi', '-i', 'color=c=white:s=320x240:r=10:d=3,geq=lum=\'if(mod(floor(X/2),2),235,16)\':cb=128:cr=128', '-c:v', 'libx264', '-crf', '0', '-pix_fmt', 'yuv444p', '-y', clip])
+      // Source seconds: the area moves right from x 60 to 260 between 1 s and 2 s and is shown 0.8–2.3 s.
+      const path: Motion = { keys: [{ t: 1, x: 60, y: 140, width: 40, height: 40, rotation: 0 }, { t: 2, x: 260, y: 140, width: 80, height: 60, rotation: 0 }], from: 0.8, to: 2.3 }
+      const region: VideoRegion = { x: 0, y: 0, width: 40, height: 40, rotation: 0, style: 'mosaic', strength: 60, shape: 'rect', motion: path }
+      const size = maskSize(region, video)
+      const mask = new PNG({ width: size.width, height: size.height }); mask.data.fill(255)
+      // A red square sticker riding above it, twice as big at the end.
+      const ride: Motion = { ...path, keys: path.keys.map(key => ({ ...key, y: 50, width: key.width / 2, height: key.width / 2 })) }
+      const red = new PNG({ width: 40, height: 40 })
+      for (let i = 0; i < 1600; i++) red.data.set([220, 20, 40, 255], i * 4)
+      const files = { regions: [region], layer: null, masks: [join(dir, 'mask 100%.png')], stickers: [{ path: join(dir, 's.png'), motion: ride }], start: 0.5 }
+      await writeFile(files.masks[0], PNG.sync.write(mask)); await writeFile(files.stickers[0].path, PNG.sync.write(red))
+      const out = join(dir, 'o.mp4'), version = spawnSync(ffmpeg!, ['-version'], { encoding: 'utf8' }).stdout.split('\n')[0]
+      const moved = graphFromFile(mp4Args(clip, out, { start: 0.5, end: 2.5, width: 0, audio: false }, { ...video, color: 'sdr' }, encoder, files), join(dir, 'graph.txt'), version)
+      await writeFile(join(dir, 'graph.txt'), moved.graph)
+      exec(moved.args)
+      expect(parseProbe(probe(out)).duration).toBeCloseTo(2, 0)
+      // Output time = source time − 0.5.
+      const frame = (source: number) => run(['-ss', String(source - 0.5), '-i', out, '-frames:v', '1', '-vf', 'format=rgb24', '-f', 'rawvideo', 'pipe:1'])
+      const flat = (rgb: Buffer, x: number, y: number) => { const row = [0, 1, 2, 3].map(i => rgb[((y * 320) + x + i) * 3]); return Math.max(...row) - Math.min(...row) < 40 }
+      const isRed = (rgb: Buffer, x: number, y: number) => rgb[(y * 320 + x) * 3] > 170 && rgb[(y * 320 + x) * 3 + 1] < 90
+      // 1.5 s: halfway, the area is at x 160 (60 wide) and the sticker at x 160 (30 wide).
+      let rgb = frame(1.5)
+      expect(flat(rgb, 158, 140)).toBe(true); expect(flat(rgb, 60, 140)).toBe(false); expect(flat(rgb, 230, 140)).toBe(false)
+      expect(isRed(rgb, 160, 50)).toBe(true); expect(isRed(rgb, 160 + 13, 50)).toBe(true); expect(isRed(rgb, 160 + 19, 50)).toBe(false); expect(isRed(rgb, 60, 50)).toBe(false)
+      // 2.2 s: held at the last key (x 260), still shown.
+      rgb = frame(2.2)
+      expect(flat(rgb, 258, 140)).toBe(true); expect(flat(rgb, 160, 140)).toBe(false); expect(isRed(rgb, 260 + 18, 50)).toBe(true)
+      // 2.45 s: after `to`, nothing is drawn.
+      rgb = frame(2.45)
+      expect(flat(rgb, 258, 140)).toBe(false); expect(isRed(rgb, 260, 50)).toBe(false)
+      // 0.6 s: before `from`.
+      rgb = frame(0.6)
+      expect(flat(rgb, 58, 140)).toBe(false); expect(isRed(rgb, 60, 50)).toBe(false)
     } finally { await rm(dir, { recursive: true, force: true }) }
   }, 60_000)
 })

@@ -1,5 +1,5 @@
 import type { OutputSettings } from './output'
-import type { GifOptions, GifReceipt, ToolStatus, VideoInfo, VideoRef } from './gif'
+import type { GifOptions, GifReceipt, ToolStatus, TrackFrames, VideoInfo, VideoRef } from './gif'
 import type { Mp4Options } from './video'
 import type { VideoOverlayRequest } from './video-overlay'
 import type { LibrarySticker, StickerMetadata, LibraryImportResult } from './library'
@@ -9,6 +9,7 @@ import type { CropRect } from './crop'
 import type { Turn } from './turn'
 import type { MakerRequest, MakerSaveReceipt } from './sticker-maker'
 import type { CollageSaveRequest } from './collage'
+import type { Motion } from './motion'
 export type AssetKind = 'photo' | 'sticker'
 export interface ImageAsset {
   id: string
@@ -26,12 +27,13 @@ export interface Placement {
   height: number
   rotation: number
 }
-export interface StickerInstance extends Placement { id: string; assetId: string; zOrder: number }
+/** `motion` is used only on a video (따라가기·움직이기): the item then moves by its keys (shared/motion.ts). */
+export interface StickerInstance extends Placement { id: string; assetId: string; zOrder: number; motion?: Motion }
 export type RegionStyle = 'blur' | 'mosaic'
 /** Elliptical blur/mosaic area in logical photo pixels; (x, y) is the center, rotation in degrees. */
 export type RegionShape = 'ellipse' | 'rect'
 /** A hidden area of the photo. `shape` defaults to 'ellipse'; width/height are the shape's full extent before rotation. */
-export interface BlurRegion extends Placement { id: string; style: RegionStyle; strength: number; shape?: RegionShape }
+export interface BlurRegion extends Placement { id: string; style: RegionStyle; strength: number; shape?: RegionShape; motion?: Motion }
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string }
 export interface PhotoBatch { photos: PhotoInfo[]; rejected: string[] }
 export interface DropBatch extends PhotoBatch { videos: VideoRef[] }
@@ -69,6 +71,8 @@ export interface PhotoApi {
   chooseGifTool(): Promise<Result<ToolStatus | null>>
   openVideo(): Promise<Result<VideoRef | null>>
   loadVideo(id: string): Promise<Result<VideoInfo>>
+  /** 얼굴 따라가기: frames of start–end (seconds) sampled for face finding; main picks the rate (at most 1200 frames). */
+  trackFrames(id: string, start: number, end: number): Promise<Result<TrackFrames>>
   createGif(id: string, options: GifOptions, overlays: VideoOverlayRequest | null): Promise<Result<GifReceipt | null>>
   exportMp4(id: string, options: Mp4Options, overlays: VideoOverlayRequest | null): Promise<Result<GifReceipt | null>>
   cancelGif(): Promise<Result<null>>

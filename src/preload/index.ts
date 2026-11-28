@@ -59,6 +59,7 @@ const api: PhotoApi = {
   chooseGifTool: () => ipcRenderer.invoke('gif:tool-choose'),
   openVideo: () => ipcRenderer.invoke('gif:open-video'),
   loadVideo: id => ipcRenderer.invoke('gif:load-video', id),
+  trackFrames: (id, start, end) => ipcRenderer.invoke('video:track-frames', id, start, end),
   createGif: (id, options, overlays) => ipcRenderer.invoke('gif:create', id, options, overlays),
   exportMp4: (id, options, overlays) => ipcRenderer.invoke('video:export-mp4', id, options, overlays),
   cancelGif: () => ipcRenderer.invoke('gif:cancel'),

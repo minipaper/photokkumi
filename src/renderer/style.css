@@ -549,3 +549,8 @@ dialog.maker-batch { width: min(440px, 92vw); }
 }
 .collage-host .view-tools .hint { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .collage-host .view-tools .maker-size { flex: none; }
+
+/* 동영상 따라가기: the selected moving item's shown span and recorded points on the timeline. */
+.gif-track .motion-span { position: absolute; bottom: 0; height: 4px; background: var(--accent); opacity: .75; pointer-events: none; }
+.gif-track .motion-key { position: absolute; bottom: 0; width: 7px; height: 7px; margin-left: -3.5px; background: var(--accent); border: 1px solid var(--surface); transform: rotate(45deg); pointer-events: none; }
+.video-region-panel .face-auto { width: 100%; }

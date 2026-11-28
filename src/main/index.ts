@@ -20,8 +20,10 @@ import { turnedSize } from '../shared/turn'
 import { PhotoStore, validDroppedPaths } from './photos'
 import { THUMB_SESSION_ID, THUMB_SIZE, validThumbSaveRequest, type ThumbSaveRequest } from '../shared/shapes'
 import { ToolStore, VideoStore, runTool } from './ffmpeg'
-import { VIDEO_EXTENSIONS, cropFits, validGifOptions, gifArgs, previewArgs, previewFps, parseProbe, splitJpegs, parseProgress, type GifOptions, type GifReceipt, type VideoInfo, type VideoRef } from '../shared/gif'
-import { maskBounds, pngSize, validOverlayRequest, type OverlayFiles, type VideoOverlayRequest } from '../shared/video-overlay'
+import { VIDEO_EXTENSIONS, cropFits, validGifOptions, gifArgs, previewArgs, previewFps, parseProbe, splitJpegs, parseProgress, trackArgs, validTrackRange, type GifOptions, type GifReceipt, type TrackFrames, type VideoInfo, type VideoRef } from '../shared/gif'
+import { ffmpegMajor, graphFromFile, hasMotion, maskSize, pngSize, validOverlayRequest, type OverlayFiles, type VideoOverlayRequest } from '../shared/video-overlay'
+import { motionImageSize } from '../shared/motion'
+import { trackFps } from '../shared/face-track'
 import { isMp4, mp4Args, pickH264Encoder, validMp4Options, type H264Encoder, type Mp4Options } from '../shared/video'
 import type { ChildProcess } from 'node:child_process'
 import { autoUpdater } from 'electron-updater'
@@ -159,25 +161,52 @@ async function loadVideo(id: string): Promise<VideoInfo> {
   Object.assign(record, { width: info.width, height: info.height, duration: info.duration, hasAudio: info.hasAudio, color: info.color })
   return { ...record.ref, ...info, previewFps: fps, frames }
 }
+/** Analysis frames of the chosen range for 얼굴 따라가기 (640px wide like the preview, at most 1200). */
+async function trackFrames(id: string, start: number, end: number): Promise<TrackFrames> {
+  const ffmpeg = tools.require(), record = videos.get(id)
+  if (!record.duration || !validTrackRange(start, end, record.duration)) throw new Error('분석할 구간을 확인하세요.')
+  const fps = trackFps(end - start)
+  const result = await runTool(ffmpeg, trackArgs(record.path, start, end, fps, record.color ?? 'sdr'), { timeoutMs: 600_000, maxStdout: 160 * 1024 * 1024, signal: gifJob = {} })
+  gifJob = null
+  const frames = splitJpegs(result.stdout)
+  if (result.code !== 0 || !frames.length) throw new Error('분석할 프레임을 읽지 못했습니다.')
+  return { start, fps, frames }
+}
 /**
- * Checks the renderer's overlay PNGs against the video and writes them to a private temp folder for ffmpeg.
- * Sizes come from main's own math (mask = region bounds, layer = whole frame); `release` removes the folder.
+ * Checks the renderer's overlay PNGs against the video and writes them, and the filter graph when items move, to
+ * a private temp folder for ffmpeg. Sizes come from main's own math (mask = region bounds or a moving region's
+ * largest size, layer = whole frame, moving sticker = its largest size); `release` removes the folder.
  */
-async function overlayFiles(record: { width?: number; height?: number }, request: VideoOverlayRequest | null): Promise<{ files?: OverlayFiles; release(): Promise<void> }> {
+async function overlayFiles(record: { width?: number; height?: number; duration?: number }, request: VideoOverlayRequest | null, start: number): Promise<{ files?: OverlayFiles; folder?: string; release(): Promise<void> }> {
   if (!request) return { release: async () => undefined }
   const video = { width: record.width!, height: record.height! }
-  if (!validOverlayRequest(request, video)) throw new Error('가림·스티커 설정을 확인하세요.')
+  if (!validOverlayRequest(request, { ...video, duration: record.duration! })) throw new Error('가림·스티커 설정을 확인하세요.')
   const same = (bytes: Uint8Array, size: { width: number; height: number }) => { const found = pngSize(bytes); return !!found && found.width === size.width && found.height === size.height }
   if (request.layer && !same(request.layer, video)) throw new Error('스티커 이미지 크기가 동영상과 맞지 않습니다.')
-  if (!request.masks.every((mask, i) => same(mask, maskBounds(request.regions[i], video)))) throw new Error('가림 영역 모양을 확인하세요.')
+  if (!request.masks.every((mask, i) => same(mask, maskSize(request.regions[i], video)))) throw new Error('가림 영역 모양을 확인하세요.')
+  if (!request.stickers.every(item => same(item.image, motionImageSize(item.motion)))) throw new Error('움직이는 스티커 이미지를 확인하세요.')
   const folder = await mkdtemp(join(app.getPath('temp'), 'photokkumi-overlay-'))
   const release = () => rm(folder, { recursive: true, force: true }).catch(() => undefined)
+  const write = async (name: string, bytes: Uint8Array) => { const path = join(folder, name); await writeFile(path, bytes, { flag: 'wx', mode: 0o600 }); return path }
   try {
-    const layer = request.layer ? join(folder, 'layer.png') : null
-    if (layer) await writeFile(layer, request.layer!, { flag: 'wx', mode: 0o600 })
-    const masks = await Promise.all(request.masks.map(async (mask, i) => { const path = join(folder, `mask-${i}.png`); await writeFile(path, mask, { flag: 'wx', mode: 0o600 }); return path }))
-    return { files: { regions: request.regions, layer, masks }, release }
+    const layer = request.layer ? await write('layer.png', request.layer) : null
+    const masks = await Promise.all(request.masks.map((mask, i) => write(`mask-${i}.png`, mask)))
+    const stickers = await Promise.all(request.stickers.map(async (item, j) => ({ path: await write(`sticker-${j}.png`, item.image), motion: item.motion })))
+    return { files: { regions: request.regions, layer, masks, stickers, start }, folder, release }
   } catch (error) { await release(); throw error }
+}
+/**
+ * Moving items: their expressions go to a graph file next to the overlay images (Windows' command line is
+ * limited). Frame-time sizes need ffmpeg 5 or later.
+ */
+async function withGraphFile(args: string[], extra: { files?: OverlayFiles; folder?: string }) {
+  if (!hasMotion(extra.files)) return args
+  const version = tools.status().version
+  const major = ffmpegMajor(version)
+  if (major !== null && major < 5) throw new Error('움직이는 가림·스티커는 ffmpeg 5 이상에서 저장할 수 있습니다. ffmpeg를 업데이트하세요.')
+  const moved = graphFromFile(args, join(extra.folder!, 'graph.txt'), version)
+  await writeFile(join(extra.folder!, 'graph.txt'), moved.graph, { flag: 'wx', mode: 0o600 })
+  return moved.args
 }
 async function createGif(id: string, options: GifOptions, overlays: VideoOverlayRequest | null = null): Promise<GifReceipt | null> {
   const ffmpeg = tools.require(), record = videos.get(id)
@@ -186,11 +215,12 @@ async function createGif(id: string, options: GifOptions, overlays: VideoOverlay
   if (!directory) return null
   const temporary = join(app.getPath('temp'), `photokkumi-${randomUUID()}.gif`)
   const job: { child?: ChildProcess; temporary?: string } = { temporary }
-  const extra = await overlayFiles(record, overlays)
+  const extra = await overlayFiles(record, overlays, options.start)
   gifJob = job
   try {
     const length = options.end - options.start
-    const result = await runTool(ffmpeg, gifArgs(record.path, temporary, options, { width: record.width, height: record.height, color: record.color ?? 'sdr' }, extra.files), {
+    const args = await withGraphFile(gifArgs(record.path, temporary, options, { width: record.width, height: record.height, color: record.color ?? 'sdr' }, extra.files), extra)
+    const result = await runTool(ffmpeg, args, {
       timeoutMs: 600_000, maxStdout: 16 << 20, signal: job,
       onStdout: chunk => { const time = parseProgress(chunk.toString('utf8')); if (time !== null) win?.webContents.send('gif:progress', Math.min(1, time / length)) }
     })
@@ -239,11 +269,12 @@ async function exportMp4(id: string, options: Mp4Options, overlays: VideoOverlay
   // Written next to the result so the final name is a hard link, not a copy of a large file. Hidden until then.
   const temporary = join(directory, `.${randomUUID()}.tmp`)
   const job: { child?: ChildProcess; temporary?: string } = { temporary }
-  const extra = await overlayFiles(record, overlays)
+  const extra = await overlayFiles(record, overlays, options.start)
   gifJob = job
   try {
     const length = options.end - options.start
-    const result = await runTool(ffmpeg, mp4Args(record.path, temporary, { ...options, audio: options.audio && !!record.hasAudio }, { width: record.width, height: record.height, color: record.color ?? 'sdr' }, encoder, extra.files), {
+    const args = await withGraphFile(mp4Args(record.path, temporary, { ...options, audio: options.audio && !!record.hasAudio }, { width: record.width, height: record.height, color: record.color ?? 'sdr' }, encoder, extra.files), extra)
+    const result = await runTool(ffmpeg, args, {
       timeoutMs: 30 * 60_000, maxStdout: 16 << 20, signal: job,
       onStdout: chunk => { const time = parseProgress(chunk.toString('utf8')); if (time !== null) win?.webContents.send('gif:progress', Math.min(1, time / length)) }
     })
@@ -534,6 +565,7 @@ app.whenReady().then(() => {
     'gif:tool-choose': { count: 0, lock: true, run: chooseTool },
     'gif:open-video': { count: 0, lock: true, run: openVideo },
     'gif:load-video': { count: 1, lock: true, valid: args => validAssetId(args[0]), run: id => loadVideo(id as string) },
+    'video:track-frames': { count: 3, lock: true, valid: args => validAssetId(args[0]) && validTrackRange(args[1], args[2]), run: (id, start, end) => trackFrames(id as string, start as number, end as number) },
     // The third argument is null or the 가리기·스티커 overlays; their sizes are checked against the video in overlayFiles.
     'gif:create': { count: 3, lock: true, valid: args => validAssetId(args[0]) && validGifOptions(args[1]) && (args[2] === null || validOverlayRequest(args[2])), run: (id, options, overlays) => createGif(id as string, options as GifOptions, overlays as VideoOverlayRequest | null) },
     'video:export-mp4': { count: 3, lock: true, valid: args => validAssetId(args[0]) && validMp4Options(args[1]) && (args[2] === null || validOverlayRequest(args[2])), run: (id, options, overlays) => exportMp4(id as string, options as Mp4Options, overlays as VideoOverlayRequest | null) },

@@ -10,7 +10,10 @@ import { LibraryPanel } from './LibraryPanel'
 import { addInstance, addRegion, clearRegions, commitScene, emptyHistory, redoScene, removeSelected, undoScene, updateSelected, updateSelectedRegion, type Scene, type SceneHistory } from '../shared/scene'
 import { validPlacement, type Placement, type RegionShape, type RegionStyle } from '../shared/model'
 import { MAX_VIDEO_REGIONS } from '../shared/video-overlay'
-import { drawOverlayPreview, overlayRequest } from './video-overlay'
+import { keyNear, placementAt, removeKey, sceneAt, setKey, startMotion, type Motion } from '../shared/motion'
+import { faceAt, followFace, linkFaces, trackRegion, type FaceSample } from '../shared/face-track'
+import { detectFaces } from './face-detect'
+import { drawOverlayPreview, overlayRequest, sceneForFrame } from './video-overlay'
 
 interface Loaded { id: string; name: string; duration: number; width: number; height: number; hasAudio: boolean; color: VideoColor; previewFps: number; urls: string[]; blobs: Blob[]; frame: { width: number; height: number } }
 type Panel = 'save' | 'hide' | 'sticker'
@@ -46,13 +49,25 @@ const MIN_SPAN = 0.1
 const round = (value: number) => Math.round(value * 1000) / 1000
 const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent)
 const formatBytes = (bytes: number) => bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`
+/** Sets (or with undefined removes) the motion of one region/sticker; a removed motion leaves the item where it was at `t`. */
+function withMotion(scene: Scene, id: string, motion: Motion | undefined, t: number): Scene {
+  const apply = <T extends Placement & { id: string; motion?: Motion }>(item: T): T => {
+    if (item.id !== id) return item
+    if (motion) return { ...item, motion }
+    const { motion: old, ...rest } = item
+    return (old ? { ...rest, ...placementAt(old, t) } : rest) as T
+  }
+  return { ...scene, regions: scene.regions.map(apply), stickers: scene.stickers.map(apply) }
+}
+/** Faces found in a range, as moving regions in preview pixels (kept until the range changes). */
+interface FoundFaces { start: number; end: number; tracks: Motion[] }
 
 export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, onBusyChange, active, library, loadSticker }: Props) {
   const api = window.photokkumi
   const [tool, setTool] = useState<ToolStatus | null>(null)
   const [video, setVideo] = useState<Loaded | null>(null)
   const [pending, setPending] = useState<VideoRef | null>(null)
-  const [work, setWork] = useState<'tool' | 'load' | 'create' | null>(null)
+  const [work, setWork] = useState<'tool' | 'load' | 'create' | 'track' | null>(null)
   const [range, setRange] = useState({ start: 0, end: 0 })
   const [playhead, setPlayhead] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -69,6 +84,8 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   const [overlay, setOverlay] = useState<SceneHistory>(emptyHistory)
   const [effect, setEffect] = useState<RegionEffect>(() => loadPref('pk.videoRegion', DEFAULT_EFFECT, validEffect))
   const [frameBitmap, setFrameBitmap] = useState<ImageBitmap | null>(null)
+  const [found, setFound] = useState<FoundFaces | null>(null)
+  const stopTracking = useRef(false)
   const assets = useRef(new Map<string, VideoSticker>())
   const liveBase = useRef<SceneHistory | null>(null)
   const previewCanvas = useRef<HTMLCanvasElement>(null)
@@ -76,10 +93,10 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   const track = useRef<HTMLDivElement>(null)
   const busy = work !== null
   // Finding ffmpeg must not block drops or mode switches; only decoding and encoding do.
-  useEffect(() => { onBusyChange(work === 'load' || work === 'create') }, [work, onBusyChange])
+  useEffect(() => { onBusyChange(work === 'load' || work === 'create' || work === 'track') }, [work, onBusyChange])
   useEffect(() => { if (!active) setPlaying(false) }, [active])
 
-  const act = useCallback(async <T,>(kind: 'tool' | 'load' | 'create', action: () => Promise<T>): Promise<T | undefined> => {
+  const act = useCallback(async <T,>(kind: 'tool' | 'load' | 'create' | 'track', action: () => Promise<T>): Promise<T | undefined> => {
     setWork(kind); onError('')
     try { return await action() }
     catch (error) { onError(error instanceof Error ? error.message : 'GIF 작업에 실패했습니다.'); return undefined }
@@ -93,8 +110,12 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   useEffect(() => () => { setVideo(current => { current?.urls.forEach(url => URL.revokeObjectURL(url)); return null }) }, [])
   const scene = overlay.present
   const placed = scene.regions.length + scene.stickers.length
+  const moving = [...scene.regions, ...scene.stickers].filter(item => item.motion).length
   // The current preview frame as a bitmap, only while items are edited or placed (blur patches are built from it).
   const frameIndex = video ? Math.min(video.urls.length - 1, Math.max(0, Math.floor(playhead * video.previewFps))) : 0
+  // Moving items are shown, and edited, at the time of the frame on screen.
+  const frameTime = video ? frameIndex / video.previewFps : 0
+  const shown = sceneForFrame(scene, frameTime)
   const needFrame = !!video && (panel !== 'save' || placed > 0)
   useEffect(() => {
     if (!needFrame || !video) { setFrameBitmap(null); return }
@@ -106,8 +127,8 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   useEffect(() => () => frameBitmap?.close(), [frameBitmap])
   useEffect(() => {
     const canvas = previewCanvas.current
-    if (canvas && frameBitmap && panel === 'save') drawOverlayPreview(canvas, frameBitmap, scene, assets.current)
-  }, [frameBitmap, scene, panel])
+    if (canvas && frameBitmap && panel === 'save') drawOverlayPreview(canvas, frameBitmap, sceneForFrame(scene, frameTime), assets.current)
+  }, [frameBitmap, scene, panel, frameTime])
 
   const load = useCallback((ref: VideoRef) => act('load', async () => {
     setPlaying(false)
@@ -118,7 +139,7 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
     first.close()
     const urls = blobs.map(blob => URL.createObjectURL(blob))
     setVideo(previous => { previous?.urls.forEach(url => URL.revokeObjectURL(url)); return { ...info, frames: [], urls, blobs, frame } })
-    setOverlay(emptyHistory()); setPanel('save')
+    setOverlay(emptyHistory()); setPanel('save'); setFound(null)
     // A GIF is usually a short moment; an MP4 is usually the whole clip minus the edges.
     const end = round(Math.min(info.duration, format === 'gif' ? 3 : MAX_MP4_SECONDS))
     setRange({ start: 0, end }); setPlayhead(0)
@@ -252,7 +273,75 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   const edit = (next: Scene) => { liveBase.current = null; setOverlay(history => commitScene(history, next)) }
   const select = (id: string | null) => setOverlay(history => ({ ...history, present: { ...history.present, selectedId: id } }))
   const selectedRegion = scene.regions.find(item => item.id === scene.selectedId) ?? null
-  function changeItem(id: string, value: Placement) { if (validPlacement(value)) edit(updateSelected({ ...scene, selectedId: id }, value)) }
+  const keyTolerance = 0.5 / video.previewFps
+  const selectedItem = [...scene.regions, ...scene.stickers].find(item => item.id === scene.selectedId) ?? null
+  const selectedSticker = scene.stickers.find(item => item.id === scene.selectedId) ?? null
+  /** A moving item records its place at the frame on screen; a still one just moves. */
+  function changeItem(id: string, value: Placement) {
+    if (!validPlacement(value)) return
+    const item = [...scene.regions, ...scene.stickers].find(entry => entry.id === id)
+    if (item?.motion) {
+      try { edit({ ...withMotion(scene, id, setKey(item.motion, frameTime, value, keyTolerance), frameTime), selectedId: id }) }
+      catch (error) { onError(error instanceof Error ? error.message : '움직임을 기록하지 못했습니다.') }
+    } else edit(updateSelected({ ...scene, selectedId: id }, value))
+  }
+  const startMoving = () => { if (selectedItem && !selectedItem.motion) { edit(withMotion(scene, selectedItem.id, startMotion(selectedItem, frameTime, video.duration), frameTime)); onStatus('움직이기: 다른 시점으로 옮긴 뒤 끌면 그 시점의 위치가 기록되고, 그 사이는 부드럽게 이어집니다.') } }
+  const stopMoving = () => { if (selectedItem?.motion) { edit(withMotion(scene, selectedItem.id, undefined, frameTime)); onStatus('움직임을 없애고 지금 위치에 고정했습니다.') } }
+  const deleteKey = () => { if (selectedItem?.motion) edit(withMotion(scene, selectedItem.id, removeKey(selectedItem.motion, frameTime, keyTolerance) ?? undefined, frameTime)) }
+  /**
+   * Finds faces on frames of the chosen range (YuNet, on this PC) and links them per person. Faces of the same
+   * range are reused. Cancel stops between frames (and ffmpeg while it is still reading).
+   */
+  async function findFaces(): Promise<Motion[]> {
+    if (found && found.start === range.start && found.end === range.end) return found.tracks
+    stopTracking.current = false; setProgress(0)
+    onStatus('얼굴을 찾을 프레임을 읽는 중…')
+    const result = unwrap(await api.trackFrames(video!.id, range.start, range.end))
+    const samples: FaceSample[] = []
+    for (let k = 0; k < result.frames.length; k++) {
+      if (stopTracking.current) throw new Error('얼굴 찾기를 취소했습니다.')
+      const bitmap = await createImageBitmap(new Blob([new Uint8Array(result.frames[k])], { type: 'image/jpeg' }))
+      try {
+        const { faces, scale } = await detectFaces(bitmap)
+        samples.push({ t: result.start + k / result.fps, faces: faces.map(face => ({ ...face, x: face.x / scale, y: face.y / scale, width: face.width / scale, height: face.height / scale })) })
+      } finally { bitmap.close() }
+      setProgress((k + 1) / result.frames.length)
+      if (k % 10 === 0) onStatus(`얼굴을 찾는 중… ${k + 1}/${result.frames.length}프레임`)
+    }
+    const tracks = linkFaces(samples).map(track => trackRegion(track, 1 / result.fps, video!.duration))
+    setFound({ start: range.start, end: range.end, tracks })
+    return tracks
+  }
+  /** 얼굴 따라 가리기: one moving region per face, skipping faces already under a region. One undo step. */
+  const autoHideFaces = () => act('track', async () => {
+    const tracks = await findFaces()
+    let next = scene, added = 0, skipped = 0, over = 0
+    // Longest tracks first, so the 16-region limit keeps the faces seen most.
+    for (const track of [...tracks].sort((a, b) => (b.to - b.from) - (a.to - a.from))) {
+      const middle = track.keys[track.keys.length >> 1]
+      const covered = sceneAt(next, middle.t).regions.some(item => ((middle.x - item.x) / (item.width / 2)) ** 2 + ((middle.y - item.y) / (item.height / 2)) ** 2 <= 1)
+      if (covered) { skipped++; continue }
+      if (next.regions.length >= MAX_VIDEO_REGIONS) { over++; continue }
+      next = addRegion(next, { id: crypto.randomUUID(), ...placementAt(track, middle.t), ...effect, motion: track })
+      added++
+    }
+    if (added) edit({ ...next, selectedId: null })
+    const name = effect.style === 'blur' ? '블러' : '모자이크'
+    onStatus(added
+      ? `얼굴 ${added}개를 ${name}로 따라가며 가립니다.${skipped ? ` 이미 가린 ${skipped}개는 건너뛰었습니다.` : ''}${over ? ` 최대 ${MAX_VIDEO_REGIONS}개라 ${over}개는 넣지 못했습니다.` : ''} 어긋난 시점에서 영역을 끌면 그 시점이 고쳐집니다.`
+      : skipped ? `찾은 얼굴 ${skipped}개는 이미 가려져 있습니다.` : '이 구간에서 얼굴을 찾지 못했습니다. 작거나 옆을 본 얼굴은 놓칠 수 있으니 직접 그린 뒤 움직이기로 맞춰 주세요.')
+  })
+  /** 얼굴 따라가기 for the selected sticker: it rides the face nearest to it at the frame on screen. */
+  const followSelectedFace = () => act('track', async () => {
+    const sticker = selectedSticker
+    if (!sticker) return
+    const at = sticker.motion ? placementAt(sticker.motion, frameTime) : sticker
+    const face = faceAt(await findFaces(), frameTime, at)
+    const ride = face && followFace(face, at, frameTime)
+    if (!ride) { onStatus('이 장면에서 얼굴을 찾지 못했습니다. 얼굴이 보이는 장면으로 옮긴 뒤 다시 눌러 주세요.'); return }
+    edit({ ...withMotion(scene, sticker.id, ride, frameTime), selectedId: sticker.id })
+    onStatus('스티커가 얼굴을 따라갑니다. 얼굴이 안 보이는 동안은 숨겨지고, 어긋난 시점에서 끌면 그 시점이 고쳐집니다.')
+  })
   function drawRegion(value: Placement) {
     if (scene.regions.length >= MAX_VIDEO_REGIONS) { onError(`동영상에는 가림 영역을 ${MAX_VIDEO_REGIONS}개까지 넣을 수 있습니다.`); return }
     edit(addRegion(scene, { id: crypto.randomUUID(), ...value, ...effect }))
@@ -299,10 +388,18 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
           <img src={video.urls[frameIndex]} alt={`${video.name} 미리보기`} data-testid="gif-frame" data-index={frameIndex} />
           {placed > 0 && <canvas ref={previewCanvas} className="video-overlay-preview" data-testid="video-overlay-preview" aria-hidden="true" />}
         </VideoCropBox>
-      </div> : frameBitmap ? <EditorCanvas key={video.id} photo={{ width: video.frame.width, height: video.frame.height, bitmap: frameBitmap }} assets={assets.current} scene={scene}
+      </div> : frameBitmap ? <EditorCanvas key={video.id} photo={{ width: video.frame.width, height: video.frame.height, bitmap: frameBitmap }} assets={assets.current} scene={shown}
         disabled={busy} drawMode={panel === 'hide'} drawShape={effect.shape} onDraw={drawRegion} onSelect={select} onChange={changeItem}
-        selectionTools={<button disabled={busy} onClick={remove} aria-label="선택 항목 삭제" title="Delete">🗑 삭제</button>}
-        info={<>{panel === 'hide' ? '영상 위를 끌어서 가릴 곳을 그리세요' : '스티커를 끌어서 옮기세요'} · 영상 전체 구간에 적용</>} />
+        selectionTools={<>
+          {selectedSticker && <button disabled={busy} onClick={() => { void followSelectedFace() }} title="가장 가까운 얼굴에 붙여 얼굴을 따라 움직이게 합니다">☺ 얼굴 따라가기</button>}
+          {selectedItem?.motion ? <>
+            <button disabled={busy || !keyNear(selectedItem.motion, frameTime, keyTolerance)} onClick={deleteKey} title="이 시점에 기록한 위치를 지웁니다">◆ 지점 삭제</button>
+            <button disabled={busy} onClick={stopMoving} title="움직임을 없애고 지금 위치에 고정합니다">📌 고정</button>
+          </> : <button disabled={busy} onClick={startMoving} title="시점마다 위치를 기록해 움직이게 합니다">↝ 움직이기</button>}
+          <button disabled={busy} onClick={remove} aria-label="선택 항목 삭제" title="Delete">🗑 삭제</button>
+        </>}
+        info={selectedItem?.motion ? <>움직이는 항목 · 이 시점에서 끌면 이 시점의 위치가 기록됩니다</>
+          : <>{panel === 'hide' ? '영상 위를 끌어서 가릴 곳을 그리세요' : '스티커를 끌어서 옮기세요'} · 영상 전체 구간에 적용</>} />
         : <div className="gif-preview"><p className="hint">프레임을 준비하는 중…</p></div>}
       <div className="gif-timeline">
         <button className="icon" aria-label={playing ? '일시 정지' : '구간 재생'} title="Space" disabled={busy} onClick={() => setPlaying(value => !value)}>{playing ? '❚❚' : '▶'}</button>
@@ -313,6 +410,10 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
           <div className="gif-range" style={{ left: percent(range.start), width: percent(span) }} />
           <button className="gif-handle start" aria-label="시작 핸들" title="[ 키로 현재 위치를 시작으로" style={{ left: percent(range.start) }} onPointerDown={dragHandle('start')} disabled={busy}>[</button>
           <button className="gif-handle end" aria-label="끝 핸들" title="] 키로 현재 위치를 끝으로" style={{ left: percent(range.end) }} onPointerDown={dragHandle('end')} disabled={busy}>]</button>
+          {selectedItem?.motion && panel !== 'save' && <>
+            <div className="motion-span" data-testid="motion-span" aria-hidden="true" style={{ left: percent(selectedItem.motion.from), width: percent(selectedItem.motion.to - selectedItem.motion.from) }} />
+            {selectedItem.motion.keys.length <= 60 && selectedItem.motion.keys.map(key => <span key={key.t} className="motion-key" aria-hidden="true" style={{ left: percent(key.t) }} />)}
+          </>}
           <div className="gif-playhead" style={{ left: percent(playhead) }} />
         </div>
         <span className="gif-time" data-testid="gif-playhead">{playhead.toFixed(1)}s</span>
@@ -343,18 +444,21 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
             <input type="number" aria-label="가림 강도" min="1" max="100" step="1" disabled={busy} value={effect.strength}
               onChange={e => changeEffect({ ...effect, strength: e.target.valueAsNumber })} />
           </label>
-          <p className="hint">{selectedRegion ? '선택한 영역에 적용됩니다.' : '영상 위를 끌어서 그리면 이 효과로 가립니다.'} 번호판·간판처럼 <b>자리가 고정된 것</b>을 가릴 때 쓰세요.</p>
+          <p className="hint">{selectedRegion ? '선택한 영역에 적용됩니다.' : '영상 위를 끌어서 그리면 이 효과로 가립니다.'} 움직이는 것은 선택한 뒤 <b>↝ 움직이기</b>로 시점마다 위치를 맞추세요.</p>
         </div>
+        <button className="face-auto" disabled={busy || scene.regions.length >= MAX_VIDEO_REGIONS} onClick={() => { void autoHideFaces() }}
+          title="선택한 구간에서 얼굴을 찾아 움직임을 따라 가립니다 (이 PC에서만 처리)">☺ 얼굴 따라 가리기</button>
         <div className="pane-heading">
           <h2>가림 <small><span data-testid="video-region-count">{scene.regions.length}</span>/{MAX_VIDEO_REGIONS}</small></h2>
           <button className="link" disabled={busy || !scene.regions.length} onClick={() => edit(clearRegions(scene))}>모두 지우기</button>
         </div>
       </section>}
       {panel === 'sticker' && <div className="library-pane video-library">
+        <p className="hint">올린 스티커를 선택하고 <b>☺ 얼굴 따라가기</b>를 누르면 가까운 얼굴을 따라다닙니다.</p>
         <LibraryPanel {...library} mode="pick" canUse disabled={library.disabled || busy} onUse={id => { void addSticker(id) }} />
       </div>}
       {panel === 'save' && <>
-      {placed > 0 && <p className="hint" data-testid="video-placed">가림 {scene.regions.length}개 · 스티커 {scene.stickers.length}개를 영상 전체에 넣어 저장합니다.</p>}
+      {placed > 0 && <p className="hint" data-testid="video-placed">가림 {scene.regions.length}개 · 스티커 {scene.stickers.length}개를 넣어 저장합니다.{moving ? ` 그중 ${moving}개는 움직입니다.` : ''}</p>}
       <div className="segmented" role="radiogroup" aria-label="저장 형식">
         {(['gif', 'mp4'] as Format[]).map(item => <button key={item} role="radio" aria-checked={format === item} disabled={busy} onClick={() => chooseFormat(item)}>
           {item === 'gif' ? 'GIF · 움짤' : 'MP4 · 동영상'}</button>)}
@@ -390,9 +494,9 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
         <span>출력 폴더</span>
         <span className="folder-name" title={outputFolder ?? undefined}>{outputFolder ?? '미지정 · 저장 시 선택'}</span>
       </div>
-      {work === 'create' ? <div className="gif-progress">
-        <progress max={1} value={progress} aria-label={`${label} 만드는 중`} />
-        <button onClick={() => { void api.cancelGif() }}>취소</button>
+      {work === 'create' || work === 'track' ? <div className="gif-progress">
+        <progress max={1} value={progress} aria-label={work === 'track' ? '얼굴 찾는 중' : `${label} 만드는 중`} />
+        <button onClick={() => { stopTracking.current = true; void api.cancelGif() }}>취소</button>
       </div> : <button className="primary gif-save" disabled={busy || !valid} onClick={create}>{label}로 저장</button>}
       <p className="hint">원본 동영상은 바꾸지 않고 <b>원본이름_kkumi.{format}</b>로 새로 저장합니다. 원본보다 크게 늘리지 않습니다.</p>
       </div>

@@ -4,6 +4,7 @@ import type { ImageAsset, PhotoApi, PhotoInfo, Placement, RegionShape, RegionSty
 import { validPlacement } from '../shared/model'
 import type { LibrarySticker, StickerMetadata } from '../shared/library'
 import { LibraryPanel } from './LibraryPanel'
+import { PictureImport, openPicture, type OpenedPicture } from './PictureImport'
 import { EditorCanvas } from './EditorCanvas'
 import { GifMaker } from './GifMaker'
 import { StickerMaker } from './StickerMaker'
@@ -203,6 +204,11 @@ function App() {
   }, [settingsOpen])
   useEffect(() => { if (libraryOpen && !libraryDialog.current?.open) libraryDialog.current?.showModal() }, [libraryOpen])
   const closeLibrary = () => { if (!operation.current) { libraryDialog.current?.close(); setLibraryOpen(false) } }
+  // 그림 가져오기 lives inside the sticker manager; its decoded picture is closed when replaced or when the manager closes.
+  const [picture, setPicture] = useState<OpenedPicture | null>(null)
+  const [libraryNotice, setLibraryNotice] = useState('')
+  useEffect(() => () => picture?.bitmap.close(), [picture])
+  useEffect(() => { if (!libraryOpen) { setPicture(null); setLibraryNotice('') } }, [libraryOpen])
   useEffect(() => () => {
     rawPhoto?.bitmap.close()
     const cached = turnCache.current
@@ -545,6 +551,11 @@ function App() {
     const { stickers, importedIds, rejected } = result.value
     setLibraryItems(stickers)
     setStatus(`스티커 ${importedIds.length}개를 등록했습니다. 같은 PNG는 중복 등록하지 않습니다.${rejected.length ? ` PNG가 아닌 항목 ${rejected.length}개 제외: ${rejected.slice(0, 3).join(', ')}${rejected.length > 3 ? ' 외' : ''}` : ''}`)
+  })
+  const choosePicture = () => run(async () => {
+    setLibraryNotice('')
+    const opened = await openPicture()
+    if (opened) setPicture(opened)
   })
   const backupLibrary = () => run(async () => {
     const result = await window.photokkumi.backupLibrary()
@@ -1136,7 +1147,10 @@ function App() {
     <dialog ref={libraryDialog} className="library-dialog" aria-label="스티커 관리" onCancel={event => { event.preventDefault(); closeLibrary() }}>
       {libraryOpen && <>
         <div className="manager-heading"><h2>스티커 관리</h2><button disabled={busy} onClick={closeLibrary}>관리 닫기</button></div>
-        <LibraryPanel {...libraryProps} mode="manage" />
+        {picture ? <PictureImport picture={picture} items={libraryItems} busy={busy} run={run} onOpenAnother={choosePicture} onClose={() => setPicture(null)}
+          onAdded={(stickers, text) => { setLibraryItems(stickers); setStatus(text); setLibraryNotice(text); setPicture(null) }} />
+          : <LibraryPanel {...libraryProps} mode="manage" onPicture={choosePicture} />}
+        {libraryNotice && !picture && <p className="library-notice" aria-live="polite">{libraryNotice}</p>}
         {error && <p role="alert">{error}</p>}
       </>}
     </dialog>

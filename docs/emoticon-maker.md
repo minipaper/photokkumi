@@ -1,0 +1,50 @@
+# 이모티콘 만들기 (2026-11-29)
+
+사용자 요청: 블로그 본문에 넣을 캐릭터+문구 이모티콘을 사진 얼굴 가림용 스티커 라이브러리와 섞이지 않게 별도 모드와 별도 캐릭터 풀로 분리.
+
+## 결정
+
+- **툴바 6번째 모드 탭 `이모티콘 만들기`**(760px 좁은 폭에서는 짧은 라벨 `이모티콘`). 760×580 창에서 모든 6개 모드의 툴바가 가로 넘침·줄바꿈 없이 들어맞는다.
+- **기존 `캐릭터 문구` 이동·이관**: `스티커 만들기`는 `블로그 문구`와 `구분선`만 남기고 `캐릭터 문구`를 `이모티콘 만들기`로 옮겼다.
+  - 이전 `pk.makerExtra`의 `mode: 'caption'`은 `스티커 만들기`에서 안전하게 `sticker`로 내려앉고, `pk.makerMine`의 이전 `caption` 항목은 오류 없이 제외된다.
+  - `이모티콘 만들기` 첫 실행 시 `pk.emoticon`이 없으면 이전 `pk.makerExtra.caption`의 문구·글꼴·말풍선·테두리·위치 설정을 이관하되, 사진 라이브러리 UUID였던 `asset`은 비우고 첫 기본 프리셋으로 연다.
+- **기본 캐릭터 프리셋(읽기 전용)**:
+  - 작성자 본인의 가족 캐릭터(고양이·양·너구리·가족/조합) 73장을 사용자 승인 아래 앱에 번들(`src/renderer/public/emoticons/` + `manifest.json`, `schemaVersion: 1`).
+  - 총 번들 용량: **9.35 MiB (9,808,602 bytes)** (최대 변 420px 알파 PNG, 15 MB 미만).
+  - 시트 원본(`public/sheets/`), `my-character/`, `pilot/`, 타 작가 유료 샘플(`sample_emoticon.png`)은 포함하지 않는다.
+  - `app://bundle/emoticons/` 경로에서 `.json`/`.png`/`.webp`만 허용한다(`src/main/security.ts`).
+- **내 캐릭터(사용자 풀, 사진 스티커와 완전 분리)**:
+  - `userData/emoticons/<uuid>.png` + `userData/emoticons.json`(`schemaVersion: 1`, 임시 파일 쓰기→`sync`→`rename` 원자적 저장, SHA-256 중복 제거, 손상 시 기존 파일 보존).
+  - `그림 가져오기`(`PictureImport`) UI를 재사용해 흰 배경 JPG·PNG·시트를 배경 지우기·칸 나누기/자동 감지·흰 테두리 처리해 `내 캐릭터`에 추가한다.
+  - 전용 IPC(`emoticons:list`, `emoticons:add`, `emoticons:read`, `emoticons:delete`)는 sender·UUID·PNG 재인코딩·400만 화소 한도를 검증하며 renderer에서 경로를 받지 않는다.
+  - `내 캐릭터`에 넣은 그림은 사진 스티커 라이브러리에 나타나지 않고, 사진 스티커 라이브러리의 스티커도 이모티콘 풀에 나타나지 않는다.
+- **편집·출력**:
+  - 기존 문구 렌더러(`renderCaption`)를 재사용: 문구(4줄·한 줄 20자, 프리셋별 추천 문구 칩 포함), 앱 내장 글꼴, 말풍선 5종, 흰 칼선 테두리, 기울기 ±20°, 미리보기 드래그·방향키 이동, 캔버스 400/600/800px.
+  - 탭 4개(`캐릭터`·`글자`·`배치`·`내 이모티콘`)로 나누어 `캐릭터` 탭에서는 썸네일 그리드만 스크롤하고 이중 스크롤바를 만들지 않는다.
+  - 출력은 **PNG로 저장**(출력 폴더, 충돌 시 `_1` 등 번호, `Ctrl+S`)과 **클립보드 복사**(`copyImage`)만 제공하며 사진 라이브러리 추가 버튼은 두지 않는다.
+
+## 향후 기본 이모티콘 갱신 방법
+
+원본 프로젝트에 새 캐릭터 낱장을 추가한 뒤 아래 스크립트를 다시 실행하면 `src/renderer/public/emoticons/`와 `manifest.json`이 재생성된다(런타임 의존성 없음, 개발 도구 `pngjs`·`jpeg-js` 사용).
+
+```sh
+# 기본 경로(../emoticon-generator/public/stickers) 사용
+npm run emoticons:sync
+
+# 다른 폴더 지정
+npm run emoticons:sync -- /path/to/emoticon-generator/public/stickers
+```
+
+- 직접 들어 있는 `.png`/`.jpg`/`.jpeg`만 읽으며 `sample_emoticon.*`와 하위 폴더는 건너뛴다.
+- JPG는 `src/shared/picture-import.ts`의 `cutout` + `trimTransparent`로 흰 배경을 제거하고, PNG는 투명 여백을 잘라 긴 변 ≤420px로 축소해 저장한다.
+- 형제 경로 `../../src/data/stickers.ts`가 있으면 한국어 제목·캐릭터·테마·추천 문구를 가져오고, 없으면 파일명(`cat-`, `lamb-`, `raccoon-`, `family-`, `cat-lamb-` 및 테마 접두사)에서 자동 유도한다.
+
+## 제한
+
+- 내 캐릭터는 최대 100개·총 256 MiB, 개별 PNG는 최대 400만 화소·한 변 8,192px, 한 번에 최대 40조각 추가.
+- 내 이모티콘(최근 저장 디자인)은 최대 30개(`localStorage`의 `pk.emoticonMine`), 마지막 편집 상태는 `pk.emoticon`에 저장.
+- 기본 프리셋은 읽기 전용이며 앱에서 삭제·편집할 수 없다.
+
+## 미검증 (Windows)
+
+- 실제 Windows 10/11(맑은 고딕·DPI 배율)에서 760×580 6탭 툴바 폭, 클립보드 투명 PNG의 네이버 블로그 에디터 붙여넣기, 내 캐릭터 저장·재실행 및 NSIS 설치본 번들 로딩은 Windows 확인 대기.

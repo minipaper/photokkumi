@@ -157,8 +157,13 @@ async function main() {
   if (!files.length) throw new Error(`No PNG/JPG files found in ${sourceDir}`)
 
   const metaMap = await readMetadataMap(sourceDir)
-  await fs.rm(OUT_DIR, { recursive: true, force: true })
   await fs.mkdir(OUT_DIR, { recursive: true })
+  // Remove previous generated images and manifest while preserving LICENSE.md.
+  for (const entry of await fs.readdir(OUT_DIR, { withFileTypes: true })) {
+    if (entry.isFile() && (/\.(png|webp)$/i.test(entry.name) || entry.name === 'manifest.json')) {
+      await fs.unlink(join(OUT_DIR, entry.name))
+    }
+  }
 
   const items = []
   let totalBytes = 0

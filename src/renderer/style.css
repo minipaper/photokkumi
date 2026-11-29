@@ -524,6 +524,7 @@ dialog.maker-batch { width: min(440px, 92vw); }
 .emoticon-tile > button:first-child[aria-checked=true] span { color: var(--accent); font-weight: 600; }
 .emoticon-tile .remove { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 11px; line-height: 1; display: none; place-items: center; background: var(--surface); }
 .emoticon-tile:hover .remove, .emoticon-tile:focus-within .remove { display: grid; }
+.emoticon-license { font-size: 10.5px; line-height: 1.35; color: var(--muted); }
 /* 동영상: the preview frame keeps the video's aspect so the crop box lines up with the pixels. */
 .gif-stage { position: absolute; inset: 20px; display: grid; place-items: center; }
 .gif-frame-box { position: relative; }

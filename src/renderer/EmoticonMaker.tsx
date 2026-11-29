@@ -394,6 +394,7 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
               </button>
             </div>)}
           </div>
+          <p className="hint emoticon-license">기본 캐릭터: AI 도구로 제작 · 블로그·SNS 게시용으로 자유롭게 사용 · 그림 파일 재배포·판매 금지</p>
         </>}
       </section> : tab === 'text' ? <section className="maker-panel maker-fields" aria-label="이모티콘 글자">
         <label><span className="field-head">문구 <small>{MAX_CAPTION_LINES}줄 · 한 줄 {MAX_CAPTION_LINE}자까지</small></span>

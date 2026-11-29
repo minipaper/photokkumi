@@ -15,14 +15,26 @@ GIF 만들기([gif.md](./gif.md))를 `동영상` 모드로 넓혔다. ffmpeg는 
 - H.264 인코더는 `ffmpeg -encoders`에서 `libx264`(CRF 20) → `h264_mf`(Windows) → `h264_videotoolbox`(macOS) 순서로 고른다. 시스템 인코더는 화소 수 기준 2~12Mbps. 어느 것도 없으면 정식 빌드 설치를 안내한다.
 - 큰 파일이라 메모리로 읽지 않는다. ffmpeg가 출력 폴더 안의 숨은 임시 파일(`.<uuid>.tmp`)에 쓰고, `ftyp` 헤더·크기(4GB 이하)를 확인한 뒤 하드 링크로 이름을 붙인다(`publishUnique`). 링크를 못 쓰는 파일시스템은 `COPYFILE_EXCL` 복사, 실패하면 쓰다 만 복사본과 임시 파일을 지운다. 시간 제한 30분, 취소 가능.
 
-## HDR 색 (사용자 보고: GIF에서 빨간 고기가 갈색으로 바램)
-- 원인: 아이폰 기본 HDR(HLG·Dolby Vision 8.4)과 갤럭시 HDR10+(PQ)는 BT.2020 색역·HDR 곡선이다. 변환 없이 SDR(GIF·JPEG·H.264)로 바꾸면 BT.709로 잘못 해석되어 채도가 빠지고 빨강이 갈색이 된다. 합성 HLG 영상에서 `#B4282D` → `#8D3628`로 재현했다. 일반(SDR) 영상과 팔레트 방식(`stats_mode=diff/full`)은 차이가 없었다.
-- 해결(`shared/hdr.ts`): `ffmpeg -i`의 영상 줄에서 `arib-std-b67`(HLG)·`smpte2084`(PQ)를 읽고, GIF·MP4·미리보기 모두 HDR→SDR 변환을 넣는다. zscale/tonemap은 libzimg가 필요해 빌드마다 없을 수 있으므로(Homebrew에는 없음) **모든 ffmpeg에 있는 필터만** 쓴다.
-  - `lutrgb`: HLG 역 OETF / PQ 역 EOTF(BT.2100)로 선형광.
-  - HLG OOTF(1000nit 기준 Y^0.2)는 휘도 채널을 만들어 `blend=multiply`로 곱한다(채널별 감마는 채도를 과장해서 쓰지 않음).
-  - `colorchannelmixer`: BT.2020 → BT.709 원색 행렬(선형).
-  - 톤 매핑: SDR 흰색 203nit(BT.2408) 기준, 흰색의 75%까지 그대로, 그 위는 부드럽게 흰색으로 접는다. 마지막에 감마 2.4.
-- HDR 영상은 패널에 `HDR`과 "일반 화면 색(SDR)으로 바꿔 저장" 안내를 보인다. 1080p 125프레임 변환 1.3초(M 시리즈).
+## HDR 색 (아이폰 HLG / 갤럭시 PQ → SDR, 2026-11-29 개선)
+- 배경:
+  1. 첫 버전(무변환)은 BT.2020/HLG 영상을 BT.709로 잘못 해석해 빨간 고기가 갈색으로 바랬다.
+  2. v0.1.25의 첫 HDR 변환(1000nit OOTF `Y^0.2` + `×4.926` 채널별 톤 곡선 + 감마 `1/2.4`)은 실제 아이폰 4K HLG 영상(빨간맛 찌개·나무 식탁)에서 **과다 노출 + 주황→형광 노랑 색상 틀어짐**을 일으켰다. 원인: (a) 1000nit 기준 `×4.926` 증폭이 SDR 대비 +2스톱 가까이 밝게 밀어 중명부가 롤오프 구간에 걸렸고, (b) 채널별 톤 곡선이 R만 천장에 누르는 동안 G는 그대로 올라가 주황이 노랑으로 밀렸다.
+- 측정 방법: Kodi 위키 `Samples`의 실제 아이폰 13 Pro 4K60 Dolby Vision 8.4 / HLG MOV(`4K60p.mov`, 저장소에 커밋하지 않음)에서 macOS `avconvert --preset Preset1920x1080`으로 만든 Apple BT.709 SDR 기준 영상과 5개 프레임(320×180, 상관계수 0.987)을 CIEDE2000으로 비교하고, 합성 주황(`#E0703A`, 일반·1.3× 노출)의 LCh 색상각 이동(ΔH)을 함께 측정했다.
+
+| 파이프라인 | 평균 ΔE00 | 95% ΔE00 | ΔL | 주황 ΔH (1.0× / 1.3×) |
+|---|---:|---:|---:|---:|
+| 무변환 (raw) | 8.75 | 13.27 | +9.4 | 14.3° / 23.8° |
+| 기존 (v0.1.25, 1000nit OOTF + 채널별 4.926) | 15.53 | 23.67 | +19.4 | 21.4° / 35.6° |
+| HLG 역 OETF → BT.709 → sRGB (γ=1.0) | 4.79 | 8.04 | −5.0 | 0.1° / 0.3° |
+| 휘도 톤맵 Reinhard `1.5Y/(1+0.5Y)` → sRGB | 2.14 | 3.91 | +0.7 | 0.6° / 0.3° |
+| **채택: HLG 역 OETF → SDR OOTF (`Y^0.85`) → BT.709 → sRGB** | **1.60** | **3.97** | **+0.3** | **0.2° / 0.2°** |
+
+- 해결(`src/shared/hdr.ts`): 모든 ffmpeg 빌드에 포함된 필터(`lutrgb`, `colorchannelmixer`, `blend`, `split`)만 쓰고, 미리보기·타임라인 썸네일·추적 프레임·GIF·MP4·오버레이 그래프 모두 `toneMapFilter`를 거친다.
+  - **HLG**: `lutrgb` 역 OETF(BT.2100) → BT.2020 휘도 `Y`로 단일 스칼라 비율 `Y^-0.15 / 4`(BT.2100 SDR 디스플레이 OOTF `γ = 0.85`, 16-bit 헤드룸 4×)를 만들어 `blend=multiply`로 RGB에 동일하게 곱함(색상 유지) → `colorchannelmixer` 선형 BT.2020→BT.709 → `×4` 복원 후 sRGB 인코딩.
+  - **PQ**: `lutrgb` 역 EOTF(SMPTE ST 2084) → 203nit 기준 휘도 톤 곡선(75%까지 선형, 그 위 지수 롤오프)을 동일한 스칼라 비율(`Yt/Y/5`)로 곱해 색상 틀어짐 방지 → BT.2020→BT.709 → `×5` 복원 후 sRGB 인코딩.
+- 회귀 테스트(`tests/fixtures/hlg-apple-samples.json`, `tests/video-ffmpeg.test.ts`): 위 아이폰 13 Pro HLG 표본에서 추출한 10-bit YUV + Apple SDR sRGB 29쌍(빨강·나무·피부·노랑·초록·파랑·무채색·어두움·하이라이트)을 10-bit HLG 프레임으로 합성해 통과시키고 평균 ΔE00 < 3·최대 < 6, 그리고 `#E0703A` 주황 ΔH < 5°를 검증한다.
+- HDR 영상은 패널에 `HDR`과 "일반 화면 색(SDR)으로 바꿔 저장" 안내를 보인다.
+- 미검증(Windows): Windows winget/Gyan ffmpeg 빌드 및 `h264_mf` 경로에서의 실제 아이폰 HLG·갤럭시 PQ 영상 육안 확인은 Windows 장비 검증 대기.
 
 ## 검증 (macOS 26.3 arm64, ffmpeg 8.0.1 Homebrew)
 - 단위: MP4 옵션 검증(10분·너비·소리·자르기), 인코더 선택, 너비 짝수·업스케일 방지, 인자(소리 유지/제거·자르기·BT.709·메타데이터·faststart·시스템 인코더 비트레이트), HDR 곡선 판별·필터 문자열, GIF 자르기 인자, `publishUnique`(링크·복사 대체·번호·부분 복사 정리).

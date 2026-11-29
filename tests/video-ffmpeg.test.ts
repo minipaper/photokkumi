@@ -10,6 +10,7 @@ import { graphFromFile, maskBounds, maskSize, type VideoRegion } from '../src/sh
 import type { Motion } from '../src/shared/motion'
 import { PNG } from 'pngjs'
 import { writeFile } from 'node:fs/promises'
+import hlgAppleFixture from './fixtures/hlg-apple-samples.json'
 
 /** Runs against the developer's own ffmpeg; skipped where none is installed (the Windows CI runner). */
 function findFfmpeg() {
@@ -29,26 +30,59 @@ const exec = (args: string[], input?: Buffer) => {
 const run = (args: string[], input?: Buffer) => exec(['-hide_banner', '-loglevel', 'error', ...args], input)
 const probe = (path: string) => spawnSync(ffmpeg!, ['-hide_banner', '-i', path], { encoding: 'utf8' }).stderr
 
-// SDR colours (meat red, skin, leaf, grey, shadow, brown, blue, yellow) as a phone would record them in HDR.
-const COLOURS = [[0xb4, 0x28, 0x2d], [0xd9, 0xa0, 0x7a], [0x2e, 0x8b, 0x57], [0xc8, 0xc8, 0xc8], [0x40, 0x40, 0x40], [0x8a, 0x3a, 0x2a], [0x30, 0x50, 0xa0], [0xf0, 0xe0, 0x40]]
+// SDR colours (meat red, skin, leaf, grey, shadow, brown, blue, orange) as a phone would record them in HDR.
+const COLOURS = [[0xb4, 0x28, 0x2d], [0xd9, 0xa0, 0x7a], [0x2e, 0x8b, 0x57], [0xc8, 0xc8, 0xc8], [0x40, 0x40, 0x40], [0x8a, 0x3a, 0x2a], [0x30, 0x50, 0xa0], [0xe0, 0x70, 0x3a]]
 const TO_2020 = [[0.6274, 0.3293, 0.0433], [0.0691, 0.9195, 0.0114], [0.0164, 0.088, 0.8956]]
-/** SDR code → BT.2020 display light relative to SDR white (203 nits). */
+/** sRGB code → linear BT.2020 light (0…1). */
 function light(rgb: number[]) {
-  const linear = rgb.map(value => (value / 255) ** 2.4)
+  const linear = rgb.map(value => { const c = value / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 })
   return TO_2020.map(row => row.reduce((sum, weight, i) => sum + weight * linear[i], 0))
 }
-function hlgSignal(rgb: number[]) {
-  // Display light on a 1000-nit HLG display, back through the OOTF (Y^0.2) and the OETF (BT.2100).
-  const display = light(rgb).map(value => value * 0.203)
-  const y = 0.2627 * display[0] + 0.678 * display[1] + 0.0593 * display[2]
-  const scene = display.map(value => value * (y ** (1 / 1.2)) / y)
+function hlgSignal(rgb: number[], exposure = 1) {
+  // Inverse of BT.2100 HLG SDR-display OOTF (γ = 0.85) + HLG OETF.
+  const display = light(rgb)
+  const y = Math.max(0.2627 * display[0] + 0.678 * display[1] + 0.0593 * display[2], 1e-9)
+  const scene = display.map(value => Math.min(1, value * (y ** (1 / 0.85 - 1)) * exposure))
   const [a, b, c] = [0.17883277, 0.28466892, 0.55991073]
-  return scene.map(e => e <= 1 / 12 ? Math.sqrt(3 * e) : a * Math.log(12 * e - b) + c)
+  return scene.map(e => Math.min(1, e <= 1 / 12 ? Math.sqrt(3 * e) : a * Math.log(12 * e - b) + c))
 }
 function pqSignal(rgb: number[]) {
   const [m1, m2, c1, c2, c3] = [0.1593017578125, 78.84375, 0.8359375, 18.8515625, 18.6875]
   return light(rgb).map(value => { const l = (value * 203 / 10000) ** m1; return ((c1 + c2 * l) / (1 + c3 * l)) ** m2 })
 }
+function srgbToLab(r8: number, g8: number, b8: number): [number, number, number] {
+  const lin = (c: number) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 }
+  const r = lin(r8), g = lin(g8), b = lin(b8)
+  const x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047
+  const y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b
+  const z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883
+  const f = (t: number) => t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116
+  const fx = f(x), fy = f(y), fz = f(z)
+  return [116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)]
+}
+function ciede2000(lab1: [number, number, number], lab2: [number, number, number]) {
+  const [L1, a1, b1] = lab1, [L2, a2, b2] = lab2
+  const C1 = Math.hypot(a1, b1), C2 = Math.hypot(a2, b2), Cbar = (C1 + C2) / 2
+  const G = 0.5 * (1 - Math.sqrt((Cbar ** 7) / (Cbar ** 7 + 25 ** 7)))
+  const a1p = (1 + G) * a1, a2p = (1 + G) * a2, C1p = Math.hypot(a1p, b1), C2p = Math.hypot(a2p, b2)
+  const hp = (b: number, ap: number) => b === 0 && ap === 0 ? 0 : ((Math.atan2(b, ap) * 180 / Math.PI) + 360) % 360
+  const h1p = hp(b1, a1p), h2p = hp(b2, a2p), dLp = L2 - L1, dCp = C2p - C1p
+  let dhp = 0
+  if (C1p * C2p !== 0) { const d = h2p - h1p; dhp = Math.abs(d) <= 180 ? d : d > 180 ? d - 360 : d + 360 }
+  const dHp = 2 * Math.sqrt(C1p * C2p) * Math.sin((dhp / 2) * Math.PI / 180)
+  const Lbarp = (L1 + L2) / 2, Cbarp = (C1p + C2p) / 2
+  let Hbarp = h1p + h2p
+  if (C1p * C2p !== 0) Hbarp = Math.abs(h1p - h2p) <= 180 ? (h1p + h2p) / 2 : (h1p + h2p + (h1p + h2p < 360 ? 360 : -360)) / 2
+  const rad = (d: number) => d * Math.PI / 180
+  const T = 1 - 0.17 * Math.cos(rad(Hbarp - 30)) + 0.24 * Math.cos(rad(2 * Hbarp)) + 0.32 * Math.cos(rad(3 * Hbarp + 6)) - 0.20 * Math.cos(rad(4 * Hbarp - 63))
+  const dTheta = 30 * Math.exp(-(((Hbarp - 275) / 25) ** 2))
+  const RC = 2 * Math.sqrt((Cbarp ** 7) / (Cbarp ** 7 + 25 ** 7))
+  const SL = 1 + (0.015 * ((Lbarp - 50) ** 2)) / Math.sqrt(20 + (Lbarp - 50) ** 2)
+  const SC = 1 + 0.045 * Cbarp, SH = 1 + 0.015 * Cbarp * T, RT = -Math.sin(rad(2 * dTheta)) * RC
+  return Math.sqrt((dLp / SL) ** 2 + (dCp / SC) ** 2 + (dHp / SH) ** 2 + RT * (dCp / SC) * (dHp / SH))
+}
+const labHue = (lab: [number, number, number]) => ((Math.atan2(lab[2], lab[1]) * 180 / Math.PI) + 360) % 360
+const hueDiff = (h1: number, h2: number) => { const d = Math.abs(h1 - h2) % 360; return d > 180 ? 360 - d : d }
 const WIDTH = 320, HEIGHT = 64
 /** Eight 40px colour bars, 10-bit BT.2020 tagged with the HDR curve, in a lossless FFV1 file every ffmpeg can write. */
 function hdrClip(path: string, color: Exclude<VideoColor, 'sdr'>) {
@@ -83,6 +117,45 @@ describe.skipIf(!ffmpeg)('실제 ffmpeg로 동영상 색·자르기·소리 확�
       exec(gifArgs(clip, gif, { start: 0, end: 1, width: 320, fps: 5 }, { width: WIDTH, height: HEIGHT, color }))
       expect(distance(bars(gif, '')[0], COLOURS[0])).toBeLessThanOrEqual(10)
     } finally { await rm(dir, { recursive: true, force: true }) }
+  }, 30_000)
+
+  it('실제 아이폰 HLG 색 표본 29종이 Apple SDR 기준과 가깝고, 주황색(#E0703A)이 노랑으로 틀어지지 않는다', () => {
+    const { samples } = hlgAppleFixture
+    const pw = samples.length * 4, ph = 4
+    const yPlane = Buffer.alloc(pw * ph * 2), uPlane = Buffer.alloc((pw / 2) * (ph / 2) * 2), vPlane = Buffer.alloc((pw / 2) * (ph / 2) * 2)
+    samples.forEach((sample, i) => {
+      const [Y, U, V] = sample.yuv10
+      for (let py = 0; py < ph; py++) for (let px = 0; px < 4; px++) yPlane.writeUInt16LE(Y, (py * pw + i * 4 + px) * 2)
+      for (let py = 0; py < ph / 2; py++) for (let px = 0; px < 2; px++) {
+        uPlane.writeUInt16LE(U, (py * (pw / 2) + i * 2 + px) * 2)
+        vPlane.writeUInt16LE(V, (py * (pw / 2) + i * 2 + px) * 2)
+      }
+    })
+    const out = run(['-f', 'rawvideo', '-pix_fmt', 'yuv420p10le', '-s', `${pw}x${ph}`, '-color_range', 'tv', '-colorspace', 'bt2020nc', '-color_primaries', 'bt2020', '-color_trc', 'arib-std-b67',
+      '-i', 'pipe:0', '-frames:v', '1', '-vf', `${toneMapFilter('hlg')},format=rgb24`, '-f', 'rawvideo', 'pipe:1'], Buffer.concat([yPlane, uPlane, vPlane]))
+    const deltas = samples.map((sample, i) => {
+      const at = (2 * pw + i * 4 + 2) * 3
+      const got: [number, number, number] = [out[at], out[at + 1], out[at + 2]]
+      const de = ciede2000(srgbToLab(sample.srgb[0], sample.srgb[1], sample.srgb[2]), srgbToLab(...got))
+      expect(de, `${sample.category} #${i}: ref=${sample.srgb} got=${got}`).toBeLessThan(6)
+      return de
+    })
+    expect(deltas.reduce((sum, value) => sum + value, 0) / deltas.length).toBeLessThan(3)
+
+    // Synthetic orange (#E0703A) at normal and 1.3x bright exposure must stay orange (< 5° LCh hue shift).
+    const orange: [number, number, number] = [0xe0, 0x70, 0x3a]
+    const refHue = labHue(srgbToLab(...orange))
+    for (const exposure of [1.0, 1.3]) {
+      const sig = hlgSignal(orange, exposure)
+      const frame = Buffer.alloc(16 * 16 * 6)
+      for (let p = 0; p < 16 * 16; p++) sig.forEach((value, c) => frame.writeUInt16LE(Math.round(value * 65535), p * 6 + c * 2))
+      const rendered = run(['-f', 'rawvideo', '-pix_fmt', 'rgb48le', '-s', '16x16', '-i', 'pipe:0', '-frames:v', '1', '-vf',
+        `scale=out_color_matrix=bt2020:out_range=tv,format=yuv420p10le,setparams=colorspace=bt2020nc:color_primaries=bt2020:color_trc=arib-std-b67:range=tv,${toneMapFilter('hlg')},format=rgb24`,
+        '-f', 'rawvideo', 'pipe:1'], frame)
+      const at = (8 * 16 + 8) * 3
+      const shift = hueDiff(refHue, labHue(srgbToLab(rendered[at], rendered[at + 1], rendered[at + 2])))
+      expect(shift, `orange @ ${exposure}x: got [${rendered[at]},${rendered[at + 1]},${rendered[at + 2]}]`).toBeLessThan(5)
+    }
   }, 30_000)
 
   it('MP4: 자른 영역·크기, 소리 유지/제거, BT.709 표기, 위치 메타데이터 제거', async () => {

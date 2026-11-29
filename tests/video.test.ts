@@ -46,8 +46,10 @@ it('ffmpeg 정보에서 HDR 곡선을 읽는다 (아이폰 HLG, 갤럭시 HDR10+
   expect(parseColor('Stream #0:0: Video: hevc (Main 10), yuv420p10le(tv, bt2020nc/bt2020/smpte2084), 3840x2160')).toBe('pq')
   expect(parseColor('Stream #0:0: Video: h264 (High), yuv420p(tv, bt709), 1920x1080\n Stream #0:1: Data: arib-std-b67')).toBe('sdr')
   expect(toneMapFilter('sdr')).toBe('')
-  // ffmpeg filter-graph syntax: quoted lutrgb expressions, one split/blend pair with fixed labels.
-  const hlg = toneMapFilter('hlg')
-  expect(hlg.match(/'/g)!.length % 2).toBe(0)
-  expect(hlg).toContain('split[hdr_c][hdr_l];[hdr_l]'); expect(toneMapFilter('pq')).not.toContain('split')
+  // ffmpeg filter-graph syntax: quoted lutrgb expressions, one split/blend pair with fixed labels for luminance-preserving tone map.
+  for (const curve of ['hlg', 'pq'] as const) {
+    const filter = toneMapFilter(curve)
+    expect(filter.match(/'/g)!.length % 2).toBe(0)
+    expect(filter).toContain('split[hdr_c][hdr_l];[hdr_l]')
+  }
 })

@@ -1260,9 +1260,6 @@ test('블러·모자이크 영역을 드래그로 그리고 이동·강도 조�
   await writeFile(source, makePng(1200, 800, x => Math.floor(x / 2) % 2 ? [255, 255, 255, 255] : [0, 0, 0, 255]))
   await load()
   await page.getByRole('button', { name: '선택 삭제', exact: true }).click()
-  const frame = page.getByTestId('canvas-frame'), box = (await frame.boundingBox())!
-  const scale = Number(await frame.getAttribute('data-scale'))
-  const at = (x: number, y: number) => [box.x + x * scale, box.y + y * scale] as const
   const toggle = page.getByRole('button', { name: '블러·모자이크' })
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
@@ -1272,6 +1269,10 @@ test('블러·모자이크 영역을 드래그로 그리고 이동·강도 조�
   await page.getByTestId('canvas-area').focus(); await page.keyboard.press('b')
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('radio', { name: '블러' })).toHaveAttribute('aria-checked', 'true')
+  expect(await page.evaluate(() => document.scrollingElement?.scrollLeft ?? 0)).toBe(0)
+  const frame = page.getByTestId('canvas-frame'), box = (await frame.boundingBox())!
+  const scale = Number(await frame.getAttribute('data-scale'))
+  const at = (x: number, y: number) => [box.x + x * scale, box.y + y * scale] as const
   await page.mouse.move(...at(300, 200)); await page.mouse.down()
   await page.mouse.move(...at(500, 400), { steps: 10 }); await page.mouse.up()
   await expect(page.getByTestId('region-count')).toHaveText('1')
@@ -2589,4 +2590,39 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
   await expect(reopened.getByRole('radio', { name: '내 캐릭터: 내캐릭터그림', exact: true })).toBeVisible()
   await reopened.getByRole('tab', { name: '글자', exact: true }).click()
   await expect(reopened.getByRole('textbox', { name: '이모티콘 문구', exact: true })).toHaveValue('고마워요')
+})
+
+test('6개 모드 탭에서 1024×768과 1180×820 창의 툴바가 넘치지 않고 한 줄로 유지된다', async () => {
+  const modes = ['사진 편집', '썸네일 만들기', '사진 합치기', '스티커 만들기', '이모티콘 만들기', '동영상'] as const
+  for (const [w, h] of [[1024, 768], [1180, 820]] as const) {
+    await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0].setContentSize(width, height), [w, h])
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    for (const name of modes) {
+      const tab = page.getByRole('tab', { name, exact: true })
+      await tab.click()
+      await expect(tab).toHaveAttribute('aria-selected', 'true')
+      const bar = await page.evaluate(() => {
+        const toolbar = document.querySelector('.toolbar')!
+        const spacer = [...toolbar.querySelectorAll('.toolbar-spacer')].find(item => (item as HTMLElement).offsetParent)
+        let spare: number
+        if (spacer) {
+          spare = spacer.getBoundingClientRect().width
+        } else {
+          const visible = [...toolbar.children].filter(item => (item as HTMLElement).offsetParent)
+          const last = visible[visible.length - 1]
+          const paddingRight = parseFloat(getComputedStyle(toolbar).paddingRight) || 0
+          spare = toolbar.getBoundingClientRect().right - paddingRight - last.getBoundingClientRect().right
+        }
+        return {
+          wide: toolbar.scrollWidth > toolbar.clientWidth + 1,
+          tall: toolbar.getBoundingClientRect().height > 52,
+          scrollLeft: document.scrollingElement?.scrollLeft ?? 0,
+          spare
+        }
+      })
+      expect({ wide: bar.wide, tall: bar.tall, scrollLeft: bar.scrollLeft }, `${w}x${h} ${name}`).toEqual({ wide: false, tall: false, scrollLeft: 0 })
+      // Windows' Malgun Gothic is wider than macOS fonts: keep >=80px spare room on macOS so Windows fits too.
+      if (process.platform === 'darwin') expect(bar.spare, `${w}x${h} ${name}`).toBeGreaterThanOrEqual(80)
+    }
+  }
 })

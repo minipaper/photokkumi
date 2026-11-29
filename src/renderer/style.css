@@ -45,7 +45,7 @@ main { display: flex; flex-direction: column; height: 100vh; }
   flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px;
   background: var(--surface); border-bottom: 1px solid var(--line);
 }
-.toolbar h1 { font-size: 15px; font-weight: 700; margin-right: 4px; color: var(--accent); }
+.toolbar h1 { font-size: 15px; font-weight: 700; margin-right: 4px; color: var(--accent); white-space: nowrap; }
 .toolbar-group { display: flex; gap: 4px; padding-left: 8px; border-left: 1px solid var(--line); }
 .toolbar-spacer { flex: 1; }
 .settings-anchor { position: relative; }
@@ -395,23 +395,32 @@ aside .thumb-panel[aria-label=꾸미기] { flex: none; max-height: 52%; border-b
 .show-photo { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .thumb-format { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .thumb-format select { height: 30px; }
-@media (max-width: 960px) {
+/* Windows' Malgun Gothic is wider than macOS fonts. With six mode tabs, compact the toolbar in steps so macOS keeps >=80px spare room at every width (760, 1024, 1180, 1280) and Windows never overflows:
+   <=1460px uses short tab names; <=1240px drops the title, settings summary and long tool labels; <=960px compacts the remaining labels (names kept in aria-label) and narrows the sidebar for 760px. */
+@media (max-width: 1460px) {
+  .toolbar .mode-tabs button { padding: 0 8px; }
+  .mode-tabs .label { display: none; }
+  .mode-tabs .label-short { display: inline; }
+}
+@media (max-width: 1240px) {
   .toolbar { gap: 4px; padding: 6px 6px; }
   .toolbar-group { padding-left: 5px; }
   .toolbar button:not(.icon) { padding: 0 7px; }
-  .toolbar .mode-tabs button { padding: 0 4px; font-size: 12px; }
-  .draw-toggle .label { display: none; }
-  /* Windows' Malgun Gothic is wider than macOS fonts. With six mode tabs at 760px: tabs use short names, blur is icon-only, 사진/폴더 열기 → 열기/폴더 and 저장 설정 → gear (names kept in aria-label). */
-  .folder-open .label-short, .photo-open .label-short, .mode-tabs .label-short, .thumb-copy .label-short, .thumb-save .label-short { display: inline; }
+  .toolbar .mode-tabs button { padding: 0 5px; font-size: 12px; }
+  .toolbar h1 { display: none; }
+  .settings-toggle .summary { display: none; }
+  .draw-toggle .label, .text-toggle .label { display: none; }
+  .draw-toggle .label-short { display: inline; }
+}
+@media (max-width: 960px) {
+  .toolbar .mode-tabs button { padding: 0 4px; }
+  .draw-toggle .label-short { display: none; }
+  .folder-open .label-short, .photo-open .label-short, .thumb-copy .label-short, .thumb-save .label-short { display: inline; }
   .settings-toggle .label-short { display: inline-block; }
   .folder-open .label, .photo-open .label, .settings-toggle .label, .thumb-copy .label, .thumb-save .label { display: none; }
-  .mode-tabs .label { display: none; }
-  .text-toggle .label { display: none; }
   .text-fields .field-row .segmented.three { grid-template-columns: repeat(3, 24px); }
   .text-fields .color-label { display: none; }
   .text-fields .bold-toggle { width: 26px; }
-  .toolbar h1 { display: none; }
-  .settings-toggle .summary { display: none; }
   aside { width: 248px; }
   .sticker-use img { width: 44px; height: 44px; }
 }

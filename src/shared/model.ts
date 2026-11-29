@@ -7,7 +7,8 @@ import type { UpdateState } from './update'
 import type { ThumbSaveRequest } from './shapes'
 import type { CropRect } from './crop'
 import type { Turn } from './turn'
-import type { MakerRequest, MakerSaveReceipt } from './sticker-maker'
+import type { MakerItem, MakerRequest, MakerSaveReceipt } from './sticker-maker'
+import type { UserEmoticon, UserEmoticonAddResult } from './emoticon'
 import type { CollageSaveRequest } from './collage'
 import type { Motion } from './motion'
 export type AssetKind = 'photo' | 'sticker'
@@ -98,8 +99,11 @@ export interface PhotoApi {
   addMakerStickers(request: MakerRequest): Promise<Result<LibraryImportResult>>
   /** Copies a PNG image to the system clipboard. */
   copyImage(png: Uint8Array): Promise<Result<null>>
-  /** Sticker maker (캐릭터 문구): reads a library sticker to draw on; works without an open photo. */
-  readMakerSticker(id: string): Promise<Result<ImageAsset>>
+  /** Emoticon maker ("내 캐릭터"): separate userData pool isolated from the photo sticker library. */
+  listEmoticons(): Promise<Result<UserEmoticon[]>>
+  addEmoticons(items: MakerItem[]): Promise<Result<UserEmoticonAddResult>>
+  readEmoticon(id: string): Promise<Result<ImageAsset>>
+  deleteEmoticon(id: string): Promise<Result<UserEmoticon[]>>
 }
 export function fitScale(width: number, height: number, availableWidth: number, availableHeight: number): number {
   return Math.min(1, Math.max(1, availableWidth) / width, Math.max(1, availableHeight) / height)

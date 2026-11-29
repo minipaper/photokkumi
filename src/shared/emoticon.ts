@@ -1,0 +1,278 @@
+import { BUNDLED_FONTS, bundledFont } from './fonts'
+import { validAssetId } from './library'
+import {
+  BUBBLE_STYLES, CAPTION_CANVASES, CAPTION_LIMITS, DEFAULT_CAPTION, captionLines, validCaptionText,
+  type BubbleStyle, type CaptionSpec
+} from './maker-extra'
+import { MAX_MAKER_ITEMS, MAX_MAKER_PNG_BYTES, type MakerItem } from './sticker-maker'
+
+/**
+ * Emoticon maker ("이모티콘 만들기"):
+ * - Bundled presets (read-only): author's family-character emoticons in `src/renderer/public/emoticons/`.
+ * - User emoticons ("내 캐릭터"): separate userData store (`emoticons/<id>.png` + `emoticons.json`),
+ *   completely isolated from the photo sticker library (`stickers/` + `library.json`).
+ */
+export const EMOTICON_CHARACTERS = [
+  { id: 'cat', name: '고양이' },
+  { id: 'lamb', name: '양' },
+  { id: 'raccoon', name: '너구리' },
+  { id: 'family', name: '가족' }
+] as const
+export type EmoticonCharacter = typeof EMOTICON_CHARACTERS[number]['id']
+
+export const EMOTICON_THEME_ORDER = ['범용', '먹방', '음식요리', '일상', '리뷰', '공부', '육아'] as const
+
+export interface EmoticonPreset {
+  id: string
+  character: EmoticonCharacter
+  theme: string
+  name: string
+  file: string
+  sourceFile: string
+  defaultCaption?: string
+  suggestedCaptions?: string[]
+}
+
+export interface EmoticonManifest {
+  schemaVersion: 1
+  items: EmoticonPreset[]
+}
+
+export const MAX_BUNDLED_EMOTICONS = 500
+const PRESET_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
+const PRESET_FILE = /^[a-z0-9][a-z0-9-]{0,63}\.(png|webp)$/
+// eslint-disable-next-line no-control-regex
+const SAFE_SOURCE_FILE = /^[^\\/:*?"<>|\u0000-\u001f\u007f]{1,120}$/
+const SHA256 = /^[0-9a-f]{64}$/
+const COLOR = /^#[0-9a-f]{6}$/i
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f]/
+const isText = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.trim().length > 0 && value.length <= max && !CONTROL.test(value)
+const isCharacter = (value: unknown): value is EmoticonCharacter =>
+  EMOTICON_CHARACTERS.some(item => item.id === value)
+
+export function parseEmoticonManifest(value: unknown): EmoticonManifest {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('이모티콘 프리셋 목록이 손상되었습니다.')
+  const raw = value as Record<string, unknown>
+  if (raw.schemaVersion !== 1 || !Array.isArray(raw.items) || raw.items.length > MAX_BUNDLED_EMOTICONS) {
+    throw new Error('이모티콘 프리셋 형식이 올바르지 않습니다.')
+  }
+  const ids = new Set<string>()
+  const files = new Set<string>()
+  const items: EmoticonPreset[] = raw.items.map(entry => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('이모티콘 프리셋 항목이 손상되었습니다.')
+    const item = entry as Record<string, unknown>
+    if (typeof item.id !== 'string' || !PRESET_ID.test(item.id) || ids.has(item.id)) throw new Error('이모티콘 프리셋 ID가 잘못되었습니다.')
+    if (!isCharacter(item.character)) throw new Error('이모티콘 캐릭터 분류가 잘못되었습니다.')
+    if (!isText(item.theme, 24)) throw new Error('이모티콘 테마가 잘못되었습니다.')
+    if (!isText(item.name, 40)) throw new Error('이모티콘 이름이 잘못되었습니다.')
+    if (typeof item.file !== 'string' || !PRESET_FILE.test(item.file) || files.has(item.file)) throw new Error('이모티콘 파일명이 잘못되었습니다.')
+    if (typeof item.sourceFile !== 'string' || !SAFE_SOURCE_FILE.test(item.sourceFile) || item.sourceFile === '.' || item.sourceFile === '..') {
+      throw new Error('이모티콘 원본 파일명이 잘못되었습니다.')
+    }
+    let defaultCaption: string | undefined
+    if (item.defaultCaption !== undefined) {
+      if (!validCaptionText(item.defaultCaption)) throw new Error('이모티콘 기본 문구가 잘못되었습니다.')
+      defaultCaption = item.defaultCaption
+    }
+    let suggestedCaptions: string[] | undefined
+    if (item.suggestedCaptions !== undefined) {
+      if (!Array.isArray(item.suggestedCaptions) || item.suggestedCaptions.length > 8 || !item.suggestedCaptions.every(validCaptionText)) {
+        throw new Error('이모티콘 추천 문구가 잘못되었습니다.')
+      }
+      suggestedCaptions = [...item.suggestedCaptions]
+    }
+    ids.add(item.id)
+    files.add(item.file)
+    return {
+      id: item.id,
+      character: item.character,
+      theme: item.theme.trim(),
+      name: item.name.trim(),
+      file: item.file,
+      sourceFile: item.sourceFile,
+      ...(defaultCaption !== undefined ? { defaultCaption } : {}),
+      ...(suggestedCaptions !== undefined ? { suggestedCaptions } : {})
+    }
+  })
+  return { schemaVersion: 1, items }
+}
+
+// ---------- User emoticon pool (내 캐릭터) ----------
+export interface UserEmoticon {
+  id: string
+  name: string
+  hash: string
+  width: number
+  height: number
+}
+
+export interface UserEmoticonManifest {
+  schemaVersion: 1
+  emoticons: UserEmoticon[]
+}
+
+export interface UserEmoticonAddRequest {
+  items: MakerItem[]
+}
+
+export interface UserEmoticonAddResult {
+  emoticons: UserEmoticon[]
+  importedIds: string[]
+}
+
+export const MAX_USER_EMOTICONS = 100
+export const MAX_USER_EMOTICON_BYTES = 256 * 1024 * 1024
+export const MAX_USER_EMOTICON_MANIFEST_BYTES = 1024 * 1024
+
+export function parseUserEmoticonManifest(value: unknown): UserEmoticonManifest {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('내 캐릭터 목록이 손상되었습니다.')
+  const raw = value as Record<string, unknown>
+  if (raw.schemaVersion !== 1 || !Array.isArray(raw.emoticons) || raw.emoticons.length > MAX_USER_EMOTICONS) {
+    throw new Error('내 캐릭터 형식이 올바르지 않습니다.')
+  }
+  const ids = new Set<string>()
+  const hashes = new Set<string>()
+  const emoticons: UserEmoticon[] = raw.emoticons.map(entry => {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('내 캐릭터 항목이 손상되었습니다.')
+    const item = entry as Record<string, unknown>
+    if (Object.keys(item).sort().join(',') !== 'hash,height,id,name,width') throw new Error('내 캐릭터 항목 구조가 잘못되었습니다.')
+    if (!validAssetId(item.id) || ids.has(item.id)) throw new Error('내 캐릭터 ID가 잘못되었습니다.')
+    if (!isText(item.name, 80)) throw new Error('내 캐릭터 이름이 잘못되었습니다.')
+    if (typeof item.hash !== 'string' || !SHA256.test(item.hash) || hashes.has(item.hash)) throw new Error('내 캐릭터 해시가 잘못되었습니다.')
+    if (!Number.isInteger(item.width) || !Number.isInteger(item.height) || (item.width as number) < 1 || (item.height as number) < 1
+      || (item.width as number) > 8192 || (item.height as number) > 8192 || (item.width as number) * (item.height as number) > 4_000_000) {
+      throw new Error('내 캐릭터 크기가 잘못되었습니다.')
+    }
+    ids.add(item.id)
+    hashes.add(item.hash)
+    return {
+      id: item.id,
+      name: item.name.trim(),
+      hash: item.hash,
+      width: item.width as number,
+      height: item.height as number
+    }
+  })
+  return { schemaVersion: 1, emoticons }
+}
+
+export function validUserEmoticonAddRequest(value: unknown): value is UserEmoticonAddRequest {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const v = value as Record<string, unknown>
+  if (Object.keys(v).join(',') !== 'items' || !Array.isArray(v.items) || v.items.length < 1 || v.items.length > MAX_MAKER_ITEMS) return false
+  return v.items.every(item => !!item && typeof item === 'object' && !Array.isArray(item)
+    && Object.keys(item).sort().join(',') === 'name,png'
+    && isText((item as Record<string, unknown>).name, 60)
+    && (item as Record<string, unknown>).png instanceof Uint8Array
+    && ((item as Record<string, unknown>).png as Uint8Array).byteLength > 0
+    && ((item as Record<string, unknown>).png as Uint8Array).byteLength <= MAX_MAKER_PNG_BYTES)
+}
+
+// ---------- Emoticon editor spec & state migration ----------
+export type EmoticonSpec = CaptionSpec
+
+export const PRESET_PREFIX = 'preset:'
+export const USER_PREFIX = 'user:'
+
+export const presetAsset = (id: string) => `${PRESET_PREFIX}${id}`
+export const userAsset = (id: string) => `${USER_PREFIX}${id}`
+
+export function parseEmoticonAsset(asset: string): { kind: 'preset'; id: string } | { kind: 'user'; id: string } | null {
+  if (asset.startsWith(PRESET_PREFIX)) {
+    const id = asset.slice(PRESET_PREFIX.length)
+    return PRESET_ID.test(id) ? { kind: 'preset', id } : null
+  }
+  if (asset.startsWith(USER_PREFIX)) {
+    const id = asset.slice(USER_PREFIX.length)
+    return validAssetId(id) ? { kind: 'user', id } : null
+  }
+  return null
+}
+
+export function validEmoticonAsset(value: unknown): value is string {
+  return value === '' || (typeof value === 'string' && parseEmoticonAsset(value) !== null)
+}
+
+const isColor = (value: unknown): value is string => typeof value === 'string' && COLOR.test(value)
+const inRange = (value: unknown, min: number, max: number, integer = true): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max && (!integer || Number.isInteger(value))
+const isBundledFont = (value: unknown): value is string => typeof value === 'string' && !!bundledFont(value)
+
+export const DEFAULT_EMOTICON: EmoticonSpec = { ...DEFAULT_CAPTION, asset: '' }
+
+const EMOTICON_CHECKS: { [K in keyof EmoticonSpec]: (value: unknown) => boolean } = {
+  asset: validEmoticonAsset,
+  canvas: value => CAPTION_CANVASES.some(size => size === value),
+  scale: value => inRange(value, ...CAPTION_LIMITS.scale, false),
+  offsetX: value => inRange(value, ...CAPTION_LIMITS.offset, false),
+  offsetY: value => inRange(value, ...CAPTION_LIMITS.offset, false),
+  border: value => inRange(value, ...CAPTION_LIMITS.border),
+  text: validCaptionText,
+  font: isBundledFont,
+  textSize: value => inRange(value, ...CAPTION_LIMITS.textSize),
+  textColor: isColor,
+  outline: value => typeof value === 'boolean',
+  outlineWidth: value => inRange(value, ...CAPTION_LIMITS.outlineWidth),
+  rotation: value => inRange(value, ...CAPTION_LIMITS.rotation),
+  x: value => inRange(value, 0, 1, false),
+  y: value => inRange(value, 0, 1, false),
+  bubble: value => BUBBLE_STYLES.some(style => style.id === value as BubbleStyle),
+  bubbleColor: isColor
+}
+
+export function validEmoticonSpec(value: unknown): value is EmoticonSpec {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const v = value as Record<string, unknown>
+  return Object.keys(v).sort().join(',') === Object.keys(EMOTICON_CHECKS).sort().join(',')
+    && Object.entries(EMOTICON_CHECKS).every(([key, check]) => check(v[key]))
+}
+
+/** Migrates saved or legacy caption state into a valid EmoticonSpec (unknown photo-library UUIDs reset to ''). */
+export function migrateEmoticonSpec(value: unknown): EmoticonSpec {
+  const result = { ...DEFAULT_EMOTICON }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return result
+  const v = value as Record<string, unknown>
+  for (const key of Object.keys(EMOTICON_CHECKS) as (keyof EmoticonSpec)[]) {
+    if (EMOTICON_CHECKS[key](v[key as string])) {
+      ;(result as Record<string, unknown>)[key] = v[key as string]
+    }
+  }
+  return result
+}
+
+/** Extracts legacy `pk.makerExtra.caption` settings when moving 캐릭터 문구 to the new mode. */
+export function migrateLegacyMakerCaption(makerExtra: unknown): EmoticonSpec | null {
+  if (!makerExtra || typeof makerExtra !== 'object' || Array.isArray(makerExtra)) return null
+  const caption = (makerExtra as Record<string, unknown>).caption
+  if (!caption || typeof caption !== 'object' || Array.isArray(caption)) return null
+  return migrateEmoticonSpec(caption)
+}
+
+export interface MyEmoticon {
+  id: string
+  spec: EmoticonSpec
+}
+
+export const MAX_MY_EMOTICONS = 30
+
+export function validMyEmoticon(value: unknown): value is MyEmoticon {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const v = value as Record<string, unknown>
+  return Object.keys(v).sort().join(',') === 'id,spec'
+    && typeof v.id === 'string' && v.id.length >= 1 && v.id.length <= 64
+    && validEmoticonSpec(v.spec)
+}
+
+export function parseMyEmoticons(value: unknown): MyEmoticon[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(validMyEmoticon).slice(0, MAX_MY_EMOTICONS)
+}
+
+export function emoticonName(spec: EmoticonSpec, assetName = '') {
+  const text = captionLines(spec.text).filter(Boolean).join(' ').replace(/\s+/g, ' ')
+  return (text || assetName.trim() || '이모티콘').slice(0, 40)
+}
+
+export const emoticonFonts = () => BUNDLED_FONTS

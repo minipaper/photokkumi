@@ -193,8 +193,8 @@ export interface MakerItem { name: string; png: Uint8Array }
 export interface MakerRequest { items: MakerItem[]; category: string }
 export const MAX_MAKER_ITEMS = 40
 export const MAX_MAKER_PNG_BYTES = 24 * 1024 * 1024
-/** Library categories the maker may add to (text designs, 구분선, 캐릭터 문구). */
-export const MAKER_CATEGORIES: readonly string[] = [...Object.values(KIND_CATEGORIES), ...Object.values(EXTRA_CATEGORIES)]
+/** Categories accepted by maker:save (text designs, 구분선, 이모티콘). */
+export const MAKER_CATEGORIES: readonly string[] = [...Object.values(KIND_CATEGORIES), ...Object.values(EXTRA_CATEGORIES), '이모티콘']
 function validMakerItems(items: unknown): items is MakerItem[] {
   return Array.isArray(items) && items.length >= 1 && items.length <= MAX_MAKER_ITEMS
     && items.every(item => !!item && typeof item === 'object' && Object.keys(item).sort().join(',') === 'name,png'

@@ -121,32 +121,32 @@ it('캐릭터 문구 사양 검증: 캔버스 400/600/800, 기울기 ±20°, 문
 it('저장된 상태 읽기: 예전 데이터·일부만 있는 데이터·망가진 값은 기본값으로 채우고 멈추지 않는다', () => {
   // Before this feature there was no pk.makerExtra at all.
   for (const value of [null, undefined, 3, 'x', [], {}]) expect(parseExtraState(value)).toEqual(DEFAULT_EXTRA)
-  const saved = parseExtraState({ mode: 'divider', divider: { ...DEFAULT_DIVIDER, icon: 'paw', count: 99, text: '여행' }, caption: { text: 'hi', rotation: 90, asset: ID } })
+  const saved = parseExtraState({ mode: 'divider', divider: { ...DEFAULT_DIVIDER, icon: 'paw', count: 99, text: '여행' } })
   expect(saved.mode).toBe('divider')
   expect(saved.divider).toEqual({ ...DEFAULT_DIVIDER, icon: 'paw', text: '여행' })
-  expect(saved.caption).toEqual({ ...DEFAULT_CAPTION, text: 'hi', asset: ID })
-  expect(validDivider(saved.divider) && validCaption(saved.caption)).toBe(true)
+  expect(validDivider(saved.divider)).toBe(true)
+  expect(parseExtraState({ mode: 'caption' }).mode).toBe('sticker')
   expect(parseExtraState({ mode: 'video' }).mode).toBe('sticker')
   // A font that is no longer bundled falls back to the default one.
   expect(migrateDivider({ font: 'gone-font' }).font).toBe(DEFAULT_DIVIDER.font)
   expect(migrateCaption({ font: 'system:Arial', outline: 'yes' })).toEqual(DEFAULT_CAPTION)
 })
 
-it('내 스티커: 예전 문구 스티커 항목은 그대로, 새 종류는 { id, divider } / { id, caption }', () => {
+it('내 스티커: 예전 문구 스티커 항목은 그대로, 구분선은 { id, divider } (이전 caption 항목은 안전하게 제외)', () => {
   const old = { id: 'a1', design: DEFAULT_MAKER.design, content: DEFAULT_MAKER.contents.notice, style: DEFAULT_MAKER.style }
   expect(validMyStickers([old])).toBe(true)
   expect(validMyExtra(old)).toBe(false)
   expect(validMyExtra({ id: 'b', divider: DEFAULT_DIVIDER })).toBe(true)
-  expect(validMyExtra({ id: 'c', caption: { ...DEFAULT_CAPTION, asset: ID } })).toBe(true)
+  expect(validMyExtra({ id: 'c', caption: { ...DEFAULT_CAPTION, asset: ID } })).toBe(false)
   expect(validMyExtra({ id: 'd', divider: DEFAULT_DIVIDER, caption: DEFAULT_CAPTION })).toBe(false)
   expect(validMyExtra({ id: '', divider: DEFAULT_DIVIDER })).toBe(false)
   expect(validMyExtra({ id: 'e', divider: { ...DEFAULT_DIVIDER, count: 1 } })).toBe(false)
 })
 
-it('main 요청 검증: 새 분류(구분선·캐릭터 문구)는 받고 모르는 분류는 거부한다', () => {
+it('main 요청 검증: 구분선·이모티콘 분류는 받고 모르는 분류는 거부한다', () => {
   const png = new Uint8Array([137, 80, 78, 71])
-  expect(Object.values(EXTRA_CATEGORIES)).toEqual(['구분선', '캐릭터 문구'])
-  expect(MAKER_CATEGORIES).toEqual(['공정위', '소제목', '마무리', '구분선', '캐릭터 문구'])
+  expect(Object.values(EXTRA_CATEGORIES)).toEqual(['구분선'])
+  expect(MAKER_CATEGORIES).toEqual(['공정위', '소제목', '마무리', '구분선', '이모티콘'])
   for (const category of MAKER_CATEGORIES) expect(validMakerRequest({ items: [{ name: '구분선 하트', png }], category }), category).toBe(true)
   expect(validMakerRequest({ items: [{ name: 'a', png }], category: '기타' })).toBe(false)
   expect(validMakerRequest({ items: [{ name: 'a', png }], category: 7 })).toBe(false)

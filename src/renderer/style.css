@@ -396,12 +396,12 @@ aside .thumb-panel[aria-label=꾸미기] { flex: none; max-height: 52%; border-b
 .thumb-format { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .thumb-format select { height: 30px; }
 @media (max-width: 960px) {
-  .toolbar { gap: 6px; padding: 6px 8px; }
-  .toolbar-group { padding-left: 6px; }
-  .toolbar button:not(.icon) { padding: 0 9px; }
-  .toolbar .mode-tabs button { padding: 0 5px; }
+  .toolbar { gap: 4px; padding: 6px 6px; }
+  .toolbar-group { padding-left: 5px; }
+  .toolbar button:not(.icon) { padding: 0 7px; }
+  .toolbar .mode-tabs button { padding: 0 4px; font-size: 12px; }
   .draw-toggle .label { display: none; }
-  /* Windows' Malgun Gothic is wider than macOS fonts. With five mode tabs at 760px: tabs use short names, blur is icon-only, 사진/폴더 열기 → 열기/폴더 and 저장 설정 → gear (names kept in aria-label). */
+  /* Windows' Malgun Gothic is wider than macOS fonts. With six mode tabs at 760px: tabs use short names, blur is icon-only, 사진/폴더 열기 → 열기/폴더 and 저장 설정 → gear (names kept in aria-label). */
   .folder-open .label-short, .photo-open .label-short, .mode-tabs .label-short, .thumb-copy .label-short, .thumb-save .label-short { display: inline; }
   .settings-toggle .label-short { display: inline-block; }
   .folder-open .label, .photo-open .label, .settings-toggle .label, .thumb-copy .label, .thumb-save .label { display: none; }
@@ -479,9 +479,9 @@ dialog.maker-batch { width: min(440px, 92vw); }
 .batch-list small { color: var(--muted); }
 .maker-panel .segmented.three { grid-template-columns: repeat(3, 1fr); }
 .maker-fields .field-head { display: flex; justify-content: space-between; }
-/* 스티커 만들기: 구분선 · 캐릭터 문구 */
-.maker-mode { flex: none; margin: 8px 12px 0; grid-template-columns: repeat(3, 1fr); }
-.maker-mode button { white-space: nowrap; padding: 0 2px; }
+/* 스티커 만들기: 구분선 · 이모티콘 만들기 */
+.maker-mode { flex: none; margin: 8px 12px 0; grid-template-columns: repeat(2, 1fr); }
+.maker-mode button { white-space: nowrap; padding: 0 4px; }
 .maker-actions.single { grid-template-columns: 1fr; }
 .maker-grid.one { grid-template-columns: 1fr; gap: 4px; }
 .maker-card.wide canvas { aspect-ratio: 248 / 44; }
@@ -507,6 +507,23 @@ dialog.maker-batch { width: min(440px, 92vw); }
 .caption-bubbles button { white-space: nowrap; padding: 0 2px; }
 .maker-preview canvas.draggable { cursor: move; touch-action: none; }
 .maker-preview canvas.draggable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* 이모티콘 만들기: single scroll region (only the character grid scrolls; no double scrollbars). */
+.emoticon-browser { overflow: hidden; gap: 8px; }
+.emoticon-filters { display: flex; flex-wrap: wrap; gap: 4px; }
+.emoticon-filters button { height: 26px; padding: 0 8px; font-size: 12px; border-radius: 6px; }
+.emoticon-filters button[aria-checked=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.emoticon-themes button[aria-checked=true] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.emoticon-mine-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.emoticon-mine-head button { height: 26px; padding: 0 8px; font-size: 12px; }
+.emoticon-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-content: start; gap: 6px; padding: 2px; overflow-y: auto; scrollbar-width: thin; }
+.emoticon-tile { position: relative; min-width: 0; }
+.emoticon-tile > button:first-child { width: 100%; height: auto; padding: 4px 3px 3px; display: flex; flex-direction: column; align-items: center; gap: 3px; border-color: var(--line); background: var(--surface); }
+.emoticon-tile > button:first-child img { width: 56px; height: 56px; object-fit: contain; background: repeating-conic-gradient(#fff 0% 25%, #f1f3f6 0% 50%) 50% / 10px 10px; border-radius: 4px; }
+.emoticon-tile > button:first-child span { width: 100%; font-size: 10px; line-height: 1.25; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.emoticon-tile > button:first-child[aria-checked=true] { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); background: var(--accent-soft); }
+.emoticon-tile > button:first-child[aria-checked=true] span { color: var(--accent); font-weight: 600; }
+.emoticon-tile .remove { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0; border-radius: 50%; font-size: 11px; line-height: 1; display: none; place-items: center; background: var(--surface); }
+.emoticon-tile:hover .remove, .emoticon-tile:focus-within .remove { display: grid; }
 /* 동영상: the preview frame keeps the video's aspect so the crop box lines up with the pixels. */
 .gif-stage { position: absolute; inset: 20px; display: grid; place-items: center; }
 .gif-frame-box { position: relative; }

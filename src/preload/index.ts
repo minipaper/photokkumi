@@ -79,6 +79,9 @@ const api: PhotoApi = {
   saveMakerStickers: request => ipcRenderer.invoke('maker:save', request),
   addMakerStickers: request => ipcRenderer.invoke('maker:library', request),
   copyImage: png => ipcRenderer.invoke('clipboard:copy-image', png),
-  readMakerSticker: id => ipcRenderer.invoke('maker:sticker', id)
+  listEmoticons: () => ipcRenderer.invoke('emoticons:list'),
+  addEmoticons: items => ipcRenderer.invoke('emoticons:add', { items }),
+  readEmoticon: id => ipcRenderer.invoke('emoticons:read', id),
+  deleteEmoticon: id => ipcRenderer.invoke('emoticons:delete', id)
 }
 contextBridge.exposeInMainWorld('photokkumi', api)

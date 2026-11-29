@@ -12,6 +12,8 @@ import heicWorker from './heic-worker?modulePath'
 import { publishUnique, saveUnique, SaveCleanupError } from './files'
 import { SCRIPT_CSP, allowedPermission, bundleFileType, trustedSender, validCopyImageRequest, validSaveRequest } from './security'
 import { StickerLibrary, readBounded } from './library'
+import { UserEmoticonStore } from './emoticons'
+import { validUserEmoticonAddRequest, type UserEmoticonAddRequest } from '../shared/emoticon'
 import { seedDefaultStickers } from './defaults'
 import { OutputStore } from './settings'
 import { outputSize, validOutput } from '../shared/output'
@@ -38,11 +40,13 @@ if (profile) { mkdirSync(resolve(profile), { recursive: true }); app.setPath('us
 const primaryInstance = app.requestSingleInstanceLock()
 let activeStickerIds = new Set<string>()
 const permittedStickerIds = new Set<string>()
-const library = new StickerLibrary(app.getPath('userData'), bytes => {
+const normalizePng = (bytes: Uint8Array) => {
   const image = nativeImage.createFromBuffer(Buffer.from(bytes))
   if (image.isEmpty()) throw new Error('PNG를 디코딩할 수 없습니다.')
   return image.toPNG()
-})
+}
+const library = new StickerLibrary(app.getPath('userData'), normalizePng)
+const userEmoticons = new UserEmoticonStore(app.getPath('userData'), normalizePng)
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 app.enableSandbox()
 let win: BrowserWindow | null = null
@@ -517,8 +521,11 @@ app.whenReady().then(() => {
     } catch { /* defaults are optional */ }
   })
   void loadedLibrary.catch(() => undefined)
+  const loadedEmoticons = userEmoticons.load()
+  void loadedEmoticons.catch(() => undefined)
   const bundleRoot = resolve(__dirname, '../renderer')
   const thumbnails = new Map<string, Buffer>()
+  const emoticonThumbs = new Map<string, Buffer>()
   let thumbnailWork = Promise.resolve()
   protocol.handle('app', async request => {
     const url = new URL(request.url)
@@ -538,6 +545,29 @@ app.whenReady().then(() => {
             png = image.resize({ width: Math.max(1, Math.round(size.width * factor)), height: Math.max(1, Math.round(size.height * factor)) }).toPNG()
             if (thumbnails.size >= 100) thumbnails.delete(thumbnails.keys().next().value!)
             thumbnails.set(id, png)
+          }
+          return new Response(new Uint8Array(png), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' } })
+        } catch { return new Response(null, { status: 404 }) }
+      })
+      thumbnailWork = task.then(() => undefined, () => undefined)
+      return task
+    }
+    const userEmoticonThumb = /^\/emoticons-user\/([0-9a-f-]+)\.png$/.exec(url.pathname)
+    if (url.host === 'bundle' && userEmoticonThumb && validAssetId(userEmoticonThumb[1])) {
+      const task = thumbnailWork.then(async () => {
+        try {
+          await loadedEmoticons
+          const id = userEmoticonThumb[1]
+          if (!userEmoticons.list().some(item => item.id === id)) return new Response(null, { status: 404 })
+          let png = emoticonThumbs.get(id)
+          if (!png) {
+            const bytes = await userEmoticons.read(id)
+            const image = nativeImage.createFromBuffer(bytes)
+            if (image.isEmpty()) throw new Error('PNG decode failed')
+            const size = image.getSize(), factor = Math.min(1, 160 / size.width, 160 / size.height)
+            png = image.resize({ width: Math.max(1, Math.round(size.width * factor)), height: Math.max(1, Math.round(size.height * factor)) }).toPNG()
+            if (emoticonThumbs.size >= 100) emoticonThumbs.delete(emoticonThumbs.keys().next().value!)
+            emoticonThumbs.set(id, png)
           }
           return new Response(new Uint8Array(png), { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' } })
         } catch { return new Response(null, { status: 404 }) }
@@ -694,17 +724,48 @@ app.whenReady().then(() => {
       finally { busy = false }
     })
   }
-  // 캐릭터 문구 draws a library sticker without an open photo; only ids in the library are read (no paths).
-  ipcMain.handle('maker:sticker', async (event, ...args: unknown[]): Promise<Result<ImageAsset>> => {
-    if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) return { ok: false, error: '허용되지 않은 요청입니다.' }
-    if (args.length !== 1 || !validAssetId(args[0])) return { ok: false, error: '유효하지 않은 스티커 요청입니다.' }
-    try {
-      await loadedLibrary
-      const asset = library.list().find(item => item.id === args[0])
-      if (!asset) return { ok: false, error: '라이브러리에서 스티커를 찾지 못했습니다. 지워졌다면 다른 스티커를 고르세요.' }
-      return { ok: true, value: { id: asset.id, name: asset.name, width: asset.width, height: asset.height, mime: 'image/png', bytes: await library.read(asset.id) } }
-    } catch { return { ok: false, error: '스티커를 읽지 못했습니다.' } }
-  })
+  // Emoticon maker ("내 캐릭터"): isolated userData store with narrow typed IPC (no paths from renderer).
+  const emoticonActions: Record<string, { count: number; valid?(args: unknown[]): boolean; run(...args: unknown[]): Promise<unknown>; lock?: boolean }> = {
+    'emoticons:list': { count: 0, run: async () => { await loadedEmoticons; return userEmoticons.list() } },
+    'emoticons:add': {
+      count: 1, lock: true, valid: args => validUserEmoticonAddRequest(args[0]),
+      run: async request => {
+        await loadedEmoticons
+        const { items } = request as UserEmoticonAddRequest
+        return userEmoticons.importImages(encodeMakerItems({ items, category: '이모티콘' }))
+      }
+    },
+    'emoticons:read': {
+      count: 1, valid: args => validAssetId(args[0]),
+      run: async id => {
+        await loadedEmoticons
+        const asset = userEmoticons.list().find(item => item.id === id)
+        if (!asset) throw new Error('내 캐릭터를 찾지 못했습니다. 지워졌다면 다른 캐릭터를 고르세요.')
+        const result: ImageAsset = { id: asset.id, name: asset.name, width: asset.width, height: asset.height, mime: 'image/png', bytes: await userEmoticons.read(asset.id) }
+        return result
+      }
+    },
+    'emoticons:delete': {
+      count: 1, lock: true, valid: args => validAssetId(args[0]),
+      run: async id => {
+        await loadedEmoticons
+        const list = await userEmoticons.remove(id as string)
+        emoticonThumbs.delete(id as string)
+        return list
+      }
+    }
+  }
+  for (const [channel, action] of Object.entries(emoticonActions)) {
+    ipcMain.handle(channel, async (event, ...args: unknown[]): Promise<Result<unknown>> => {
+      if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) return { ok: false, error: '허용되지 않은 요청입니다.' }
+      if (args.length !== action.count || (action.valid && !action.valid(args))) return { ok: false, error: '유효하지 않은 캐릭터 요청입니다.' }
+      if (action.lock && busy) return { ok: false, error: '현재 작업이 끝난 뒤 다시 시도하세요.' }
+      if (action.lock) busy = true
+      try { return { ok: true, value: await action.run(...args) } }
+      catch (error) { return { ok: false, error: error instanceof Error ? error.message : '내 캐릭터 작업에 실패했습니다.' } }
+      finally { if (action.lock) busy = false }
+    })
+  }
   ipcMain.handle('editor:references', (event, photoId: unknown, ids: unknown): Result<null> => {
     if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) return { ok: false, error: '허용되지 않은 요청입니다.' }
     if (typeof photoId !== 'string' || (photoId !== THUMB_SESSION_ID && !photos.list().some(item => item.id === photoId)) || !Array.isArray(ids) || ids.length > 100 || new Set(ids).size !== ids.length

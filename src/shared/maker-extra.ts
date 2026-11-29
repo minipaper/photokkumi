@@ -7,10 +7,10 @@ import { validAssetId } from './library'
  * - 캐릭터 문구 (character caption): a sticker from the user's library on a square canvas with a caption over it.
  * State is kept apart from the text designs (`pk.makerExtra`), so old `pk.maker` data loads exactly as before.
  */
-export type ExtraKind = 'divider' | 'caption'
-export const EXTRA_LABELS: Record<ExtraKind, string> = { divider: '구분선', caption: '캐릭터 문구' }
+export type ExtraKind = 'divider'
+export const EXTRA_LABELS: Record<ExtraKind, string> = { divider: '구분선' }
 /** Library category for stickers added from each kind. */
-export const EXTRA_CATEGORIES: Record<ExtraKind, string> = { divider: '구분선', caption: '캐릭터 문구' }
+export const EXTRA_CATEGORIES: Record<ExtraKind, string> = { divider: '구분선' }
 
 const COLOR = /^#[0-9a-f]{6}$/i
 // eslint-disable-next-line no-control-regex
@@ -212,22 +212,22 @@ export function captionName(spec: CaptionSpec, assetName = '') {
 
 // ---------- remembered state ----------
 export type MakerMode = 'sticker' | ExtraKind
-export interface ExtraState { mode: MakerMode; divider: DividerSpec; caption: CaptionSpec }
-export const DEFAULT_EXTRA: ExtraState = { mode: 'sticker', divider: DEFAULT_DIVIDER, caption: DEFAULT_CAPTION }
-/** Reads `pk.makerExtra`; missing (first run after an update) or damaged parts fall back to the defaults. */
+export interface ExtraState { mode: MakerMode; divider: DividerSpec }
+export const DEFAULT_EXTRA: ExtraState = { mode: 'sticker', divider: DEFAULT_DIVIDER }
+/** Reads `pk.makerExtra`; legacy `mode: 'caption'` and missing/damaged parts fall back safely. */
 export function parseExtraState(value: unknown): ExtraState {
   const v = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
   return {
-    mode: v.mode === 'divider' || v.mode === 'caption' ? v.mode : 'sticker',
-    divider: migrateDivider(v.divider), caption: migrateCaption(v.caption)
+    mode: v.mode === 'divider' ? 'divider' : 'sticker',
+    divider: migrateDivider(v.divider)
   }
 }
-/** 내 스티커 entries of the new kinds (text designs stay `{ id, design, content, style }`). */
-export type MyExtra = { id: string; divider: DividerSpec } | { id: string; caption: CaptionSpec }
+/** 내 스티커 entries of the divider kind (text designs stay `{ id, design, content, style }`; legacy caption entries are dropped). */
+export type MyExtra = { id: string; divider: DividerSpec }
 export function validMyExtra(value: unknown): value is MyExtra {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
   if (typeof v.id !== 'string' || v.id.length < 1 || v.id.length > 64) return false
   const keys = Object.keys(v).sort().join(',')
-  return (keys === 'divider,id' && validDivider(v.divider)) || (keys === 'caption,id' && validCaption(v.caption))
+  return keys === 'divider,id' && validDivider(v.divider)
 }

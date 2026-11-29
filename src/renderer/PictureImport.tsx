@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { UserEmoticon } from '../shared/emoticon'
 import type { LibrarySticker } from '../shared/library'
 import type { PictureFile } from '../shared/model'
 import {
@@ -21,12 +22,15 @@ export async function openPicture(): Promise<OpenedPicture | null> {
 }
 
 interface Props {
+  target?: 'library' | 'emoticons'
   picture: OpenedPicture
-  items: LibrarySticker[]
+  items?: LibrarySticker[]
+  emoticonCount?: number
   busy: boolean
   run(action: () => Promise<void>): Promise<void>
   onOpenAnother(): void
-  onAdded(stickers: LibrarySticker[], text: string): void
+  onAdded?(stickers: LibrarySticker[], text: string): void
+  onAddedEmoticons?(emoticons: UserEmoticon[], text: string, firstId?: string): void
   onClose(): void
 }
 const WORK_SIDE = 600, THUMB_SIDE = 150
@@ -59,7 +63,7 @@ async function pngOf(canvas: HTMLCanvasElement) {
   return new Uint8Array(await blob.arrayBuffer())
 }
 
-export function PictureImport({ picture, items, busy, run, onOpenAnother, onAdded, onClose }: Props) {
+export function PictureImport({ target = 'library', picture, items = [], emoticonCount = 0, busy, run, onOpenAnother, onAdded, onAddedEmoticons, onClose }: Props) {
   const { bitmap } = picture
   const [mode, setMode] = useState<SplitMode>('single')
   const [grid, setGrid] = useState({ cols: 2, rows: 2, margin: 0, padding: 0 })
@@ -119,7 +123,8 @@ export function PictureImport({ picture, items, busy, run, onOpenAnother, onAdde
 
   const categories = [...new Set(items.map(item => item.category).filter(Boolean))].sort()
   const targetCategory = (category === NEW_CATEGORY ? newCategory : category).replace(/\p{Cc}/gu, '').trim().slice(0, 40)
-  const room = 100 - items.length
+  const existingCount = target === 'emoticons' ? emoticonCount : items.length
+  const room = 100 - existingCount
   const add = () => run(async () => {
     const results: Rgba[] = []
     for (const index of chosen) {
@@ -133,12 +138,23 @@ export function PictureImport({ picture, items, busy, run, onOpenAnother, onAdde
     const pieces: { name: string; png: Uint8Array }[] = []
     for (const [order, result] of results.entries()) pieces.push({ name: names[order], png: await pngOf(toCanvas(result)) })
     if (!pieces.length) throw new Error('배경을 지우고 남은 그림이 없습니다. 감도를 낮추거나 배경 지우기를 꺼 보세요.')
-    const before = items.length
+    if (target === 'emoticons') {
+      const result = await window.photokkumi.addEmoticons(pieces)
+      if (!result.ok) throw new Error(result.error)
+      const added = result.value.emoticons.length - existingCount
+      const skipped = pieces.length - added
+      onAddedEmoticons?.(
+        result.value.emoticons,
+        `그림 ${added}개를 내 캐릭터에 추가했습니다.${skipped > 0 ? ` 같은 그림 ${skipped}개는 이미 있어 건너뛰었습니다.` : ''}${empty ? ` 빈 조각 ${empty}개는 뺐습니다.` : ''}`,
+        result.value.importedIds[0]
+      )
+      return
+    }
     const result = await window.photokkumi.addMakerStickers({ items: pieces, category: targetCategory })
     if (!result.ok) throw new Error(result.error)
-    const added = result.value.stickers.length - before
+    const added = result.value.stickers.length - existingCount
     const skipped = pieces.length - added
-    onAdded(result.value.stickers, `그림 ${added}개를 스티커 라이브러리 '${targetCategory || '미분류'}' 분류에 추가했습니다.${skipped > 0 ? ` 같은 그림 ${skipped}개는 이미 있어 건너뛰었습니다.` : ''}${empty ? ` 빈 조각 ${empty}개는 뺐습니다.` : ''}`)
+    onAdded?.(result.value.stickers, `그림 ${added}개를 스티커 라이브러리 '${targetCategory || '미분류'}' 분류에 추가했습니다.${skipped > 0 ? ` 같은 그림 ${skipped}개는 이미 있어 건너뛰었습니다.` : ''}${empty ? ` 빈 조각 ${empty}개는 뺐습니다.` : ''}`)
   })
   const setOption = <K extends keyof PieceOptions>(key: K, value: PieceOptions[K]) => setOptions(current => ({ ...current, [key]: value }))
   const presetActive = (preset: { cols: number; rows: number }) => preset.cols === grid.cols && preset.rows === grid.rows
@@ -209,18 +225,20 @@ export function PictureImport({ picture, items, busy, run, onOpenAnother, onAdde
           <label>색<input type="color" aria-label="테두리 색" value={options.borderColor} disabled={busy} onChange={event => setOption('borderColor', event.target.value)} /></label>
         </fieldset>
         <fieldset>
-          <legend>라이브러리에 넣기</legend>
+          <legend>{target === 'emoticons' ? '내 캐릭터에 넣기' : '라이브러리에 넣기'}</legend>
           <label>이름<input aria-label="그림 이름" maxLength={50} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label>
-          <label>분류<select aria-label="넣을 분류" value={category} disabled={busy} onChange={event => setCategory(event.target.value)}>
-            <option value="">미분류</option>
-            {categories.map(item => <option key={item} value={item}>{item}</option>)}
-            <option value={NEW_CATEGORY}>새 분류…</option>
-          </select></label>
-          {category === NEW_CATEGORY && <label>새 분류<input aria-label="새 분류 이름" maxLength={40} value={newCategory} disabled={busy} onChange={event => setNewCategory(event.target.value)} /></label>}
-          <button className="primary" disabled={busy || !chosen.length || chosen.length > room || (category === NEW_CATEGORY && !targetCategory)} onClick={() => { void add() }}>
-            {chosen.length ? `${chosen.length}개 라이브러리에 추가` : '넣을 조각을 고르세요'}
+          {target === 'library' && <>
+            <label>분류<select aria-label="넣을 분류" value={category} disabled={busy} onChange={event => setCategory(event.target.value)}>
+              <option value="">미분류</option>
+              {categories.map(item => <option key={item} value={item}>{item}</option>)}
+              <option value={NEW_CATEGORY}>새 분류…</option>
+            </select></label>
+            {category === NEW_CATEGORY && <label>새 분류<input aria-label="새 분류 이름" maxLength={40} value={newCategory} disabled={busy} onChange={event => setNewCategory(event.target.value)} /></label>}
+          </>}
+          <button className="primary" disabled={busy || !chosen.length || chosen.length > room || (target === 'library' && category === NEW_CATEGORY && !targetCategory)} onClick={() => { void add() }}>
+            {chosen.length ? `${chosen.length}개 ${target === 'emoticons' ? '내 캐릭터에 추가' : '라이브러리에 추가'}` : '넣을 조각을 고르세요'}
           </button>
-          {chosen.length > room && <small role="alert">라이브러리는 최대 100개입니다. {Math.max(0, room)}개까지 넣을 수 있습니다.</small>}
+          {chosen.length > room && <small role="alert">{target === 'emoticons' ? '내 캐릭터는' : '라이브러리는'} 최대 100개입니다. {Math.max(0, room)}개까지 넣을 수 있습니다.</small>}
           {chosen.length > 1 && <small>{pieceNames(name, chosen.length)[0]} … _{chosen.length} 이름으로 들어갑니다.</small>}
         </fieldset>
       </div>

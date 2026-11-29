@@ -8,7 +8,7 @@ import type { ThumbSaveRequest } from './shapes'
 import type { CropRect } from './crop'
 import type { Turn } from './turn'
 import type { MakerItem, MakerRequest, MakerSaveReceipt } from './sticker-maker'
-import type { UserEmoticon, UserEmoticonAddResult } from './emoticon'
+import type { EmoticonTheme, UserEmoticon, UserEmoticonAddResult, UserEmoticonCharacter, UserEmoticonMetadata } from './emoticon'
 import type { CollageSaveRequest } from './collage'
 import type { Motion } from './motion'
 export type AssetKind = 'photo' | 'sticker'
@@ -101,7 +101,8 @@ export interface PhotoApi {
   copyImage(png: Uint8Array): Promise<Result<null>>
   /** Emoticon maker ("내 캐릭터"): separate userData pool isolated from the photo sticker library. */
   listEmoticons(): Promise<Result<UserEmoticon[]>>
-  addEmoticons(items: MakerItem[]): Promise<Result<UserEmoticonAddResult>>
+  addEmoticons(items: MakerItem[], meta?: { character?: UserEmoticonCharacter; theme?: EmoticonTheme }): Promise<Result<UserEmoticonAddResult>>
+  updateEmoticon(id: string, metadata: UserEmoticonMetadata): Promise<Result<UserEmoticon[]>>
   readEmoticon(id: string): Promise<Result<ImageAsset>>
   deleteEmoticon(id: string): Promise<Result<UserEmoticon[]>>
 }

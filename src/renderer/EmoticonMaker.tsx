@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import {
-  DEFAULT_EMOTICON, EMOTICON_CHARACTERS, EMOTICON_THEME_ORDER, MAX_MY_EMOTICONS, emoticonName, migrateEmoticonSpec,
-  migrateLegacyMakerCaption, parseEmoticonAsset, parseEmoticonManifest, parseMyEmoticons, presetAsset, userAsset,
-  type EmoticonCharacter, type EmoticonPreset, type EmoticonSpec, type MyEmoticon, type UserEmoticon
+  DEFAULT_EMOTICON, DEFAULT_USER_CHARACTER, EMOTICON_CHARACTERS, EMOTICON_THEMES, MAX_MY_EMOTICONS,
+  USER_EMOTICON_CHARACTERS, emoticonCharacterName, emoticonName, migrateEmoticonSpec, migrateLegacyMakerCaption,
+  parseEmoticonAsset, parseEmoticonManifest, parseMyEmoticons, presetAsset, userAsset,
+  type EmoticonCharacter, type EmoticonPreset, type EmoticonSpec, type EmoticonTheme, type MyEmoticon,
+  type UserEmoticon, type UserEmoticonCharacter
 } from '../shared/emoticon'
 import {
   BUBBLE_STYLES, CAPTION_CANVASES, CAPTION_LIMITS, CAPTION_SPOTS, CAPTION_TEXTS, MAX_CAPTION_LINE, MAX_CAPTION_LINES, validCaptionText
@@ -97,15 +99,17 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
   const [mine, setMine] = useState<MyEmoticon[]>(() => parseMyEmoticons(loadPref(MINE_KEY, [] as unknown, anyValue)))
   const [tab, setTab] = useState<EmoticonTab>('character')
   const [charFilter, setCharFilter] = useState<CharFilter>('all')
-  const [themeFilter, setThemeFilter] = useState<string>('all')
+  const [themeFilter, setThemeFilter] = useState<'all' | EmoticonTheme>('all')
   const [backdrop, setBackdrop] = useState<'white' | 'checker' | 'dark'>('white')
-  const [work, setWork] = useState<'save' | 'copy' | 'import' | 'delete' | null>(null)
+  const [work, setWork] = useState<'save' | 'copy' | 'import' | 'edit' | 'delete' | null>(null)
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
   const [character, setCharacter] = useState<{ asset: string; image: CaptionImage & { source: ImageBitmap } } | null>(null)
   const [characterError, setCharacterError] = useState('')
   const [renderError, setRenderError] = useState('')
   const [picture, setPicture] = useState<OpenedPicture | null>(null)
+  const [editingUser, setEditingUser] = useState<{ id: string; name: string; character: UserEmoticonCharacter; theme: EmoticonTheme } | null>(null)
   const importDialog = useRef<HTMLDialogElement>(null)
+  const editDialog = useRef<HTMLDialogElement>(null)
   const preview = useRef<HTMLCanvasElement>(null)
   const busy = work !== null
 
@@ -118,6 +122,12 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
     if (picture && !dialog.open) dialog.showModal()
     else if (!picture && dialog.open) dialog.close()
   }, [picture])
+  useEffect(() => {
+    const dialog = editDialog.current
+    if (!dialog) return
+    if (editingUser && !dialog.open) dialog.showModal()
+    else if (!editingUser && dialog.open) dialog.close()
+  }, [editingUser])
 
   // Load bundled preset manifest once.
   useEffect(() => {
@@ -208,7 +218,7 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
     return () => { alive = false }
   }, [renderCurrent])
 
-  const act = useCallback(async (kindOfWork: 'save' | 'copy' | 'import' | 'delete', action: () => Promise<void>) => {
+  const act = useCallback(async (kindOfWork: 'save' | 'copy' | 'import' | 'edit' | 'delete', action: () => Promise<void>) => {
     setWork(kindOfWork); onError('')
     try { await action() }
     catch (error) { onError(error instanceof Error ? error.message : kindOfWork === 'copy' ? '클립보드에 복사하지 못했습니다.' : '이모티콘 작업에 실패했습니다.') }
@@ -276,6 +286,37 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
     })
   }
 
+  const startEditUser = (item: UserEmoticon) => {
+    if (busy) return
+    setEditingUser({ id: item.id, name: item.name, character: item.character, theme: item.theme })
+  }
+
+  const saveEditUser = () => {
+    if (busy || !editingUser) return
+    const trimmed = editingUser.name.trim()
+    if (!trimmed) return
+    const target = editingUser
+    void act('edit', async () => {
+      const result = await api.updateEmoticon(target.id, { name: trimmed, character: target.character, theme: target.theme })
+      if (!result.ok) throw new Error(result.error)
+      setUserItems(result.value)
+      setEditingUser(null)
+      onStatus('내 캐릭터 정보를 저장했습니다.')
+    })
+  }
+
+  const selectPreset = (item: EmoticonPreset) => {
+    setSpecState(current => {
+      const currentTrimmed = current.text.trim()
+      const prevDefault = activePreset?.defaultCaption ?? ''
+      const unchanged = !currentTrimmed || current.text === DEFAULT_EMOTICON.text || (!!prevDefault && current.text === prevDefault)
+      const nextText = unchanged && item.defaultCaption && validCaptionText(item.defaultCaption)
+        ? item.defaultCaption
+        : current.text
+      return { ...current, asset: presetAsset(item.id), text: nextText }
+    })
+  }
+
   const storeMine = (next: MyEmoticon[]) => { setMine(next); savePref(MINE_KEY, next) }
   const saveMine = () => {
     if (mine.length >= MAX_MY_EMOTICONS) return
@@ -307,18 +348,31 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
     setSpec({ x: clampUnit(spec.x + delta[0]), y: clampUnit(spec.y + delta[1]) })
   }
 
-  const themes = useMemo(() => {
-    const pool = charFilter === 'all' ? presets : charFilter === 'mine' ? [] : presets.filter(item => item.character === charFilter)
-    const present = new Set(pool.map(item => item.theme))
-    const ordered = EMOTICON_THEME_ORDER.filter(theme => present.has(theme))
-    const rest = [...present].filter(theme => !ordered.includes(theme as typeof EMOTICON_THEME_ORDER[number])).sort()
-    return [...ordered, ...rest]
-  }, [presets, charFilter])
-
-  const effectiveTheme = themeFilter === 'all' || themes.includes(themeFilter) ? themeFilter : 'all'
-  const filteredPresets = useMemo(() => presets.filter(item =>
-    (charFilter === 'all' || item.character === charFilter) && (effectiveTheme === 'all' || item.theme === effectiveTheme)
-  ), [presets, charFilter, effectiveTheme])
+  const poolPresets = useMemo(
+    () => charFilter === 'mine' ? [] : charFilter === 'all' ? presets : presets.filter(item => item.character === charFilter),
+    [presets, charFilter]
+  )
+  const poolUser = useMemo(
+    () => charFilter === 'mine' || charFilter === 'all' ? userItems : userItems.filter(item => item.character === charFilter),
+    [userItems, charFilter]
+  )
+  const themeCounts = useMemo(() => {
+    const counts = new Map<EmoticonTheme, number>()
+    for (const item of poolPresets) counts.set(item.theme, (counts.get(item.theme) ?? 0) + 1)
+    for (const item of poolUser) counts.set(item.theme, (counts.get(item.theme) ?? 0) + 1)
+    return counts
+  }, [poolPresets, poolUser])
+  const totalInChar = poolPresets.length + poolUser.length
+  const activeThemes = useMemo(() => EMOTICON_THEMES.filter(theme => (themeCounts.get(theme) ?? 0) > 0), [themeCounts])
+  const effectiveTheme: 'all' | EmoticonTheme = themeFilter === 'all' || (themeCounts.get(themeFilter) ?? 0) > 0 ? themeFilter : 'all'
+  const filteredPresets = useMemo(
+    () => effectiveTheme === 'all' ? poolPresets : poolPresets.filter(item => item.theme === effectiveTheme),
+    [poolPresets, effectiveTheme]
+  )
+  const filteredUser = useMemo(
+    () => effectiveTheme === 'all' ? poolUser : poolUser.filter(item => item.theme === effectiveTheme),
+    [poolUser, effectiveTheme]
+  )
 
   const quickCaptions = useMemo(() => {
     const suggested = activePreset?.suggestedCaptions ?? []
@@ -363,34 +417,51 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
             onClick={() => setCharFilter(item.id)}>{item.name}</button>)}
           <button role="radio" aria-checked={charFilter === 'mine'} disabled={busy} onClick={() => setCharFilter('mine')}>내 캐릭터{userItems.length ? ` (${userItems.length})` : ''}</button>
         </div>
+        {totalInChar > 0 && <div className="maker-chips emoticon-themes" role="radiogroup" aria-label="주제 분류">
+          <button role="radio" aria-checked={effectiveTheme === 'all'} disabled={busy} onClick={() => setThemeFilter('all')}>전체 주제 <small>{totalInChar}</small></button>
+          {activeThemes.map(theme => <button key={theme} role="radio" aria-checked={effectiveTheme === theme} disabled={busy}
+            onClick={() => setThemeFilter(theme)}>{theme} <small>{themeCounts.get(theme)}</small></button>)}
+        </div>}
         {charFilter === 'mine' ? <>
           <div className="emoticon-mine-head">
             <span className="hint">사진 스티커 라이브러리와 따로 보관됩니다.</span>
             <button disabled={busy} onClick={openImport}>+ 그림 가져오기</button>
           </div>
-          {userItems.length ? <div className="emoticon-grid" role="radiogroup" aria-label="내 캐릭터 목록">
-            {userItems.map(item => <div key={item.id} className="emoticon-tile">
-              <button role="radio" aria-checked={spec.asset === userAsset(item.id)} aria-label={`내 캐릭터: ${item.name}`} title={item.name} disabled={busy}
+          {filteredUser.length ? <div className="emoticon-grid" role="radiogroup" aria-label="내 캐릭터 목록">
+            {filteredUser.map(item => <div key={item.id} className="emoticon-tile">
+              <button role="radio" aria-checked={spec.asset === userAsset(item.id)} aria-label={`내 캐릭터: ${item.name}`}
+                title={`${item.name} (${emoticonCharacterName(item.character)} · ${item.theme})`} disabled={busy}
                 onClick={() => setSpec({ asset: userAsset(item.id) })}>
                 <img loading="lazy" src={`app://bundle/emoticons-user/${item.id}.png`} alt="" width="56" height="56" />
-                <span>{item.name}</span>
+                <span className="emoticon-name">{item.name}</span>
+                <small className="emoticon-tag">{item.theme}</small>
               </button>
+              <button className="edit" disabled={busy} aria-label={`내 캐릭터 ${item.name} 편집`} title="이름·캐릭터·주제 편집" onClick={() => startEditUser(item)}>✎</button>
               <button className="remove" disabled={busy} aria-label={`내 캐릭터 ${item.name} 삭제`} title="내 캐릭터 삭제" onClick={() => removeUserEmoticon(item.id)}>×</button>
             </div>)}
           </div> : <p className="hint maker-empty">아직 추가한 내 캐릭터가 없어요. 위의 <b>+ 그림 가져오기</b>로 흰 배경 그림이나 시트를 잘라 넣으세요.</p>}
         </> : <>
-          {themes.length > 1 && <div className="maker-chips emoticon-themes" role="radiogroup" aria-label="테마 필터">
-            <button role="radio" aria-checked={effectiveTheme === 'all'} disabled={busy} onClick={() => setThemeFilter('all')}>전체</button>
-            {themes.map(theme => <button key={theme} role="radio" aria-checked={effectiveTheme === theme} disabled={busy} onClick={() => setThemeFilter(theme)}>{theme}</button>)}
-          </div>}
           {presetsError && <p className="hint" role="alert">{presetsError}</p>}
           {assetMissing && <p className="hint">고른 캐릭터를 찾지 못했습니다. 다른 캐릭터를 골라 주세요.</p>}
           <div className="emoticon-grid" role="radiogroup" aria-label="기본 캐릭터 프리셋">
+            {filteredUser.map(item => <div key={`u-${item.id}`} className="emoticon-tile">
+              <button role="radio" aria-checked={spec.asset === userAsset(item.id)} aria-label={`내 캐릭터: ${item.name}`}
+                title={`${item.name} (${emoticonCharacterName(item.character)} · ${item.theme})`} disabled={busy}
+                onClick={() => setSpec({ asset: userAsset(item.id) })}>
+                <img loading="lazy" src={`app://bundle/emoticons-user/${item.id}.png`} alt="" width="56" height="56" />
+                <span className="emoticon-name">{item.name}</span>
+                <small className="emoticon-tag">{item.theme}</small>
+              </button>
+              <button className="edit" disabled={busy} aria-label={`내 캐릭터 ${item.name} 편집`} title="이름·캐릭터·주제 편집" onClick={() => startEditUser(item)}>✎</button>
+              <button className="remove" disabled={busy} aria-label={`내 캐릭터 ${item.name} 삭제`} title="내 캐릭터 삭제" onClick={() => removeUserEmoticon(item.id)}>×</button>
+            </div>)}
             {filteredPresets.map(item => <div key={item.id} className="emoticon-tile">
-              <button role="radio" aria-checked={spec.asset === presetAsset(item.id)} aria-label={`프리셋: ${item.name}`} title={`${item.name} (${item.theme})`} disabled={busy}
-                onClick={() => setSpec({ asset: presetAsset(item.id) })}>
+              <button role="radio" aria-checked={spec.asset === presetAsset(item.id)} aria-label={`프리셋: ${item.name}`}
+                title={`${item.name} (${emoticonCharacterName(item.character)} · ${item.theme})`} disabled={busy}
+                onClick={() => selectPreset(item)}>
                 <img loading="lazy" src={`emoticons/${item.file}`} alt="" width="56" height="56" />
-                <span>{item.name}</span>
+                <span className="emoticon-name">{item.name}</span>
+                <small className="emoticon-tag">{item.theme}</small>
               </button>
             </div>)}
           </div>
@@ -459,6 +530,33 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
           setStatusSafe(onStatus, text)
           setPicture(null)
         }} />}
+    </dialog>
+    <dialog ref={editDialog} className="emoticon-edit-dialog" aria-label="내 캐릭터 편집" onCancel={event => { event.preventDefault(); if (!busy) setEditingUser(null) }}>
+      {editingUser && <form className="emoticon-edit-form" onSubmit={event => { event.preventDefault(); saveEditUser() }}>
+        <h3>내 캐릭터 편집</h3>
+        <label>이름
+          <input aria-label="내 캐릭터 이름" maxLength={80} value={editingUser.name} disabled={busy}
+            onChange={event => setEditingUser(current => current ? { ...current, name: event.target.value } : null)} />
+        </label>
+        <label>캐릭터
+          <select aria-label="내 캐릭터 분류" value={editingUser.character} disabled={busy}
+            onChange={event => setEditingUser(current => current ? { ...current, character: event.target.value as UserEmoticonCharacter } : null)}>
+            <option value={DEFAULT_USER_CHARACTER}>기타</option>
+            {USER_EMOTICON_CHARACTERS.filter(item => item.id !== DEFAULT_USER_CHARACTER).map(item =>
+              <option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        <label>주제
+          <select aria-label="내 캐릭터 주제" value={editingUser.theme} disabled={busy}
+            onChange={event => setEditingUser(current => current ? { ...current, theme: event.target.value as EmoticonTheme } : null)}>
+            {EMOTICON_THEMES.map(item => <option key={item} value={item}>{item}</option>)}
+          </select>
+        </label>
+        <div className="emoticon-edit-actions">
+          <button type="button" disabled={busy} onClick={() => setEditingUser(null)}>취소</button>
+          <button type="submit" className="primary" disabled={busy || !editingUser.name.trim()}>저장</button>
+        </div>
+      </form>}
     </dialog>
   </div>
 }

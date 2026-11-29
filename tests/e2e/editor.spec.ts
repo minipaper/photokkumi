@@ -214,7 +214,7 @@ test('안전한 창 설정·IPC 거부·잘못된 이미지 거부', async () =>
     return { sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration }
   })
   expect(prefs).toEqual({ sandbox: true, contextIsolation: true, nodeIntegration: false })
-  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addEmoticons', 'addMakerStickers', 'backupLibrary', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'choosePicture', 'copyImage', 'createGif', 'deleteEmoticon', 'deleteSticker', 'downloadUpdate', 'exportMp4', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listEmoticons', 'listStickers', 'loadVideo', 'locateGifTool', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'readEmoticon', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveMakerStickers', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateOutputSettings', 'updateSticker', 'useSticker'])
+  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addEmoticons', 'addMakerStickers', 'backupLibrary', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'choosePicture', 'copyImage', 'createGif', 'deleteEmoticon', 'deleteSticker', 'downloadUpdate', 'exportMp4', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listEmoticons', 'listStickers', 'loadVideo', 'locateGifTool', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'readEmoticon', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveMakerStickers', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateEmoticon', 'updateOutputSettings', 'updateSticker', 'useSticker'])
   expect(await page.evaluate(() => typeof (window as unknown as { require?: unknown }).require)).toBe('undefined')
   const invalid = await page.evaluate(() => window.photokkumi.saveImage({ photoId: '../../anything', png: new Uint8Array(), output: { format: 'png', resizeEnabled: false, resizeBasis: 'width', landscapeSize: 1600, portraitSize: 900, preventUpscale: true, quality: 100 } }))
   expect(invalid.ok).toBe(false)
@@ -2462,7 +2462,18 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
 
   // Bundled presets load and filter by character & theme.
   await expect(host.getByRole('radio', { name: /^프리셋: / }).first()).toBeVisible()
-  await host.getByRole('radio', { name: '고양이', exact: true }).click()
+  // Filter 엄마+아빠 + 먹방 -> only matching cards appear.
+  await host.getByRole('radio', { name: '엄마+아빠', exact: true }).click()
+  const themeGroup = host.getByRole('radiogroup', { name: '주제 분류' })
+  await themeGroup.getByRole('radio', { name: /^먹방/ }).click()
+  const catRaccoonFoodTitles = await host.getByRole('radio', { name: /^프리셋: / }).evaluateAll(
+    nodes => nodes.map(node => node.getAttribute('title') ?? '')
+  )
+  expect(catRaccoonFoodTitles.length).toBeGreaterThan(0)
+  expect(catRaccoonFoodTitles.every(title => title.includes('엄마+아빠 · 먹방'))).toBe(true)
+
+  await host.getByRole('radio', { name: '엄마 고양이', exact: true }).click()
+  await themeGroup.getByRole('radio', { name: /^전체 주제/ }).click()
   await host.getByRole('radio', { name: '프리셋: 엄마 하트 뿅뿅', exact: true }).click()
   await expect(page.getByTestId('emoticon-size')).toContainText('600 × 600 px')
 
@@ -2503,7 +2514,7 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
   expect([clipPng.width, clipPng.height]).toEqual([600, 600])
   expect(at(clipPng, 0, 0)[3]).toBe(0)
 
-  // Add a 내 캐릭터 from a generated white-background PNG via 그림 가져오기.
+  // Add a 내 캐릭터 from a generated white-background PNG via 그림 가져오기 with character & theme.
   const whiteBgChar = join(directory, '내캐릭터그림.png')
   await writeFile(whiteBgChar, makePng(200, 200, (x, y) => (x - 100) ** 2 + (y - 100) ** 2 < 65 ** 2 ? [230, 70, 50, 255] : [255, 255, 255, 255]))
   await host.getByRole('tab', { name: '캐릭터', exact: true }).click()
@@ -2514,21 +2525,40 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
   await host.getByRole('button', { name: '+ 그림 가져오기', exact: true }).click()
   const dialog = page.locator('dialog[aria-label="내 캐릭터 그림 가져오기"]')
   await expect(dialog).toBeVisible()
+  await dialog.getByRole('combobox', { name: '캐릭터 분류' }).selectOption('cat')
+  await dialog.getByRole('combobox', { name: '주제 분류' }).selectOption('먹방')
   await dialog.getByRole('button', { name: '1개 내 캐릭터에 추가', exact: true }).click()
   await expect(dialog).toBeHidden()
   await expect(host.getByRole('radio', { name: '내 캐릭터: 내캐릭터그림', exact: true })).toBeVisible()
+  // Edit 내 캐릭터 theme via ✎ dialog, filter by the new theme, and verify 0-count theme chip is hidden.
+  await host.getByRole('radio', { name: '내 캐릭터: 내캐릭터그림', exact: true }).hover()
+  await host.getByRole('button', { name: '내 캐릭터 내캐릭터그림 편집', exact: true }).click()
+  const editDialog = page.locator('dialog[aria-label="내 캐릭터 편집"]')
+  await expect(editDialog).toBeVisible()
+  await editDialog.getByRole('combobox', { name: '내 캐릭터 주제' }).selectOption('공부')
+  await editDialog.getByRole('button', { name: '저장', exact: true }).click()
+  await expect(editDialog).toBeHidden()
+  await expect(themeGroup.getByRole('radio', { name: /^먹방/ })).toHaveCount(0)
+  await themeGroup.getByRole('radio', { name: /^공부/ }).click()
+  await expect(host.getByRole('radio', { name: '내 캐릭터: 내캐릭터그림', exact: true })).toBeVisible()
 
-  // Isolation check: photo library still has only 사진스티커, emoticon store has only 내캐릭터그림.
+  // Isolation check & invalid category IPC rejection.
   const pools = await page.evaluate(async () => {
     const lib = await window.photokkumi.listStickers()
     const emo = await window.photokkumi.listEmoticons()
+    const firstId = emo.ok && emo.value[0] ? emo.value[0].id : ''
+    const badUpdateChar = await window.photokkumi.updateEmoticon(firstId, { name: '테스트', character: 'dog' as 'other', theme: '범용' })
+    const badUpdateTheme = await window.photokkumi.updateEmoticon(firstId, { name: '테스트', character: 'other', theme: '없는주제' as '범용' })
+    const badAddTheme = await window.photokkumi.addEmoticons([{ name: 'a', png: new Uint8Array([1, 2, 3]) }], { theme: '없는주제' as '범용' })
     return {
       library: lib.ok ? lib.value.map(item => item.name) : [],
-      emoticons: emo.ok ? emo.value.map(item => item.name) : []
+      emoticons: emo.ok ? emo.value.map(item => ({ name: item.name, character: item.character, theme: item.theme })) : [],
+      rejected: [!badUpdateChar.ok, !badUpdateTheme.ok, !badAddTheme.ok]
     }
   })
   expect(pools.library).toEqual(['사진스티커'])
-  expect(pools.emoticons).toEqual(['내캐릭터그림'])
+  expect(pools.emoticons).toEqual([{ name: '내캐릭터그림', character: 'cat', theme: '공부' }])
+  expect(pools.rejected).toEqual([true, true, true])
 
   // Save to 내 이모티콘 and verify 760×580 fits with no horizontal overflow and no double scrollbars.
   await host.getByRole('tab', { name: '내 이모티콘', exact: true }).click()
@@ -2550,11 +2580,12 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
     expect(check, `이모티콘 ${tabName}`).toEqual({ horiz: 0, doubleScroll: false })
   }
 
-  // Survives restart: 내 캐릭터 and last text are preserved.
+  // Survives restart: 내 캐릭터 (with edited category/theme) and last text are preserved.
   await restartWithLibrary()
   const reopened = page.locator('[aria-label="이모티콘 만들기"]')
   await page.getByRole('tab', { name: '이모티콘 만들기', exact: true }).click()
-  await reopened.getByRole('radio', { name: /^내 캐릭터/ }).click()
+  await reopened.getByRole('radiogroup', { name: '캐릭터 분류' }).getByRole('radio', { name: /^내 캐릭터/ }).click()
+  await reopened.getByRole('radiogroup', { name: '주제 분류' }).getByRole('radio', { name: /^공부/ }).click()
   await expect(reopened.getByRole('radio', { name: '내 캐릭터: 내캐릭터그림', exact: true })).toBeVisible()
   await reopened.getByRole('tab', { name: '글자', exact: true }).click()
   await expect(reopened.getByRole('textbox', { name: '이모티콘 문구', exact: true })).toHaveValue('고마워요')

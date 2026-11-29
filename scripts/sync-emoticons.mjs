@@ -23,7 +23,16 @@ const CUTOUT_TOLERANCE = 34
 const OUT_DIR = resolve(process.cwd(), 'src/renderer/public/emoticons')
 const DEFAULT_SOURCE = resolve(process.cwd(), '../emoticon-generator/public/stickers')
 
-const CHAR_KO = { cat: '고양이', lamb: '양', raccoon: '너구리', family: '가족' }
+const CHAR_KO = {
+  cat: '엄마 고양이',
+  lamb: '아들 양',
+  raccoon: '아빠 너구리',
+  'cat-lamb': '엄마+아들',
+  'cat-raccoon': '엄마+아빠',
+  family: '세 식구 합동'
+}
+const VALID_CHARS = new Set(Object.keys(CHAR_KO))
+const VALID_THEMES = new Set(['범용', '먹방', '음식요리', '리뷰', '공부', '육아', '일상'])
 const THEME_MAP = {
   gen: '범용',
   blog: '범용',
@@ -112,11 +121,14 @@ async function readMetadataMap(sourceDir) {
 }
 
 function deriveMeta(id, meta) {
-  const normalizeChar = raw => (raw === 'cat' || raw === 'lamb' || raw === 'raccoon' ? raw : 'family')
   let character = 'family'
-  if (meta?.character) {
-    character = normalizeChar(meta.character)
-  } else if (id.startsWith('cat-lamb-') || id.startsWith('family-')) {
+  if (typeof meta?.character === 'string' && VALID_CHARS.has(meta.character)) {
+    character = meta.character
+  } else if (id.startsWith('cat-lamb-')) {
+    character = 'cat-lamb'
+  } else if (id.startsWith('cat-raccoon-')) {
+    character = 'cat-raccoon'
+  } else if (id.startsWith('family-')) {
     character = 'family'
   } else if (id.startsWith('cat-')) {
     character = 'cat'
@@ -126,16 +138,16 @@ function deriveMeta(id, meta) {
     character = 'raccoon'
   }
 
-  let theme = typeof meta?.category === 'string' && meta.category.trim() ? meta.category.trim() : ''
+  let theme = typeof meta?.category === 'string' && VALID_THEMES.has(meta.category.trim()) ? meta.category.trim() : ''
   if (!theme) {
     const parts = id.split('-')
-    const key = parts[0] === 'cat' && parts[1] === 'lamb' ? parts[2] : parts[1]
+    const key = (parts[0] === 'cat' && (parts[1] === 'lamb' || parts[1] === 'raccoon')) ? parts[2] : parts[1]
     theme = THEME_MAP[key] ?? '일상'
   }
 
   const name = (typeof meta?.title === 'string' && meta.title.trim()
     ? meta.title.trim()
-    : `${CHAR_KO[character]} ${id.replace(/^(cat-lamb|cat|lamb|raccoon|family)-/, '')}`).slice(0, 40)
+    : `${CHAR_KO[character]} ${id.replace(/^(cat-lamb|cat-raccoon|cat|lamb|raccoon|family)-/, '')}`).slice(0, 40)
 
   const defaultCaption = typeof meta?.defaultCaption === 'string' ? meta.defaultCaption : undefined
   const suggestedCaptions = Array.isArray(meta?.suggestedCaptions)

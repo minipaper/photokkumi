@@ -347,8 +347,38 @@
       ]
     },
     {
+      "id": "cat-lamb-baking",
+      "character": "cat-lamb",
+      "theme": "음식요리",
+      "name": "모자 함께 베이킹",
+      "file": "cat-lamb-baking.png",
+      "sourceFile": "cat-lamb-baking.png",
+      "defaultCaption": "함께 요리해요!",
+      "suggestedCaptions": [
+        "함께 요리해요!",
+        "홈베이킹 체험",
+        "주말 아이랑",
+        "꼬마 셰프 출동"
+      ]
+    },
+    {
+      "id": "cat-lamb-bestdish",
+      "character": "cat-lamb",
+      "theme": "음식요리",
+      "name": "아들 엄마밥 최고",
+      "file": "cat-lamb-bestdish.png",
+      "sourceFile": "cat-lamb-bestdish.png",
+      "defaultCaption": "엄마 밥 최고!",
+      "suggestedCaptions": [
+        "엄마 밥 최고!",
+        "아이 잘 먹는 반찬",
+        "집밥 성공",
+        "맛있게 뚝딱"
+      ]
+    },
+    {
       "id": "cat-lamb-bicker",
-      "character": "family",
+      "character": "cat-lamb",
       "theme": "육아",
       "name": "모자 귀엽게 투닥투닥",
       "file": "cat-lamb-bicker.png",
@@ -362,8 +392,23 @@
       ]
     },
     {
+      "id": "cat-lamb-cafe",
+      "character": "cat-lamb",
+      "theme": "일상",
+      "name": "모자 카페 데이트",
+      "file": "cat-lamb-cafe.png",
+      "sourceFile": "cat-lamb-cafe.png",
+      "defaultCaption": "모자 데이트 ♥",
+      "suggestedCaptions": [
+        "모자 데이트 ♥",
+        "카페 나들이",
+        "달달한 오후",
+        "둘만의 시간"
+      ]
+    },
+    {
       "id": "cat-lamb-highfive",
-      "character": "family",
+      "character": "cat-lamb",
       "theme": "육아",
       "name": "모자 하이파이브 칭찬",
       "file": "cat-lamb-highfive.png",
@@ -378,7 +423,7 @@
     },
     {
       "id": "cat-lamb-homework",
-      "character": "family",
+      "character": "cat-lamb",
       "theme": "공부",
       "name": "모자 숙제 봐주기",
       "file": "cat-lamb-homework.png",
@@ -393,7 +438,7 @@
     },
     {
       "id": "cat-lamb-hug",
-      "character": "family",
+      "character": "cat-lamb",
       "theme": "육아",
       "name": "모자 다정 포옹",
       "file": "cat-lamb-hug.png",
@@ -408,7 +453,7 @@
     },
     {
       "id": "cat-lamb-peace",
-      "character": "family",
+      "character": "cat-lamb",
       "theme": "범용",
       "name": "모자 나란히 브이",
       "file": "cat-lamb-peace.png",
@@ -423,7 +468,7 @@
     },
     {
       "id": "cat-lamb-photo",
-      "character": "family",
+      "character": "cat-lamb",
       "theme": "일상",
       "name": "엄마가 아들 찰칵",
       "file": "cat-lamb-photo.png",
@@ -438,7 +483,7 @@
     },
     {
       "id": "cat-lamb-reading",
-      "character": "family",
+      "character": "cat-lamb",
       "theme": "공부",
       "name": "모자 함께 독서",
       "file": "cat-lamb-reading.png",
@@ -452,8 +497,23 @@
       ]
     },
     {
+      "id": "cat-lamb-snack",
+      "character": "cat-lamb",
+      "theme": "먹방",
+      "name": "모자 간식 나눠먹기",
+      "file": "cat-lamb-snack.png",
+      "sourceFile": "cat-lamb-snack.png",
+      "defaultCaption": "같이 냠냠~",
+      "suggestedCaptions": [
+        "같이 냠냠~",
+        "간식 나눠먹기",
+        "달콤한 시간",
+        "모자 먹방"
+      ]
+    },
+    {
       "id": "cat-lamb-walk",
-      "character": "family",
+      "character": "cat-lamb",
       "theme": "육아",
       "name": "모자 손잡고 등교·산책",
       "file": "cat-lamb-walk.png",
@@ -494,6 +554,186 @@
         "육퇴 기원",
         "오늘도 불태웠다",
         "엄마는 피곤해"
+      ]
+    },
+    {
+      "id": "cat-raccoon-cheers",
+      "character": "cat-raccoon",
+      "theme": "먹방",
+      "name": "부부 짠! 커피 건배",
+      "file": "cat-raccoon-cheers.png",
+      "sourceFile": "cat-raccoon-cheers.png",
+      "defaultCaption": "짠~ 힐링!",
+      "suggestedCaptions": [
+        "짠~ 힐링!",
+        "부부 카페 데이트",
+        "오늘도 수고했어",
+        "둘만의 티타임"
+      ]
+    },
+    {
+      "id": "cat-raccoon-cook",
+      "character": "cat-raccoon",
+      "theme": "음식요리",
+      "name": "부부 함께 요리·설거지",
+      "file": "cat-raccoon-cook.png",
+      "sourceFile": "cat-raccoon-cook.png",
+      "defaultCaption": "함께하는 집밥",
+      "suggestedCaptions": [
+        "함께하는 집밥",
+        "부부 합동 요리",
+        "오늘 저녁 완성",
+        "환상의 호흡"
+      ]
+    },
+    {
+      "id": "cat-raccoon-date",
+      "character": "cat-raccoon",
+      "theme": "먹방",
+      "name": "부부 맛집 마주보고 냠냠",
+      "file": "cat-raccoon-date.png",
+      "sourceFile": "cat-raccoon-date.png",
+      "defaultCaption": "부부 맛집 투어",
+      "suggestedCaptions": [
+        "부부 맛집 투어",
+        "둘이서 냠냠",
+        "여긴 찐맛집",
+        "또 오자!"
+      ]
+    },
+    {
+      "id": "cat-raccoon-feed",
+      "character": "cat-raccoon",
+      "theme": "먹방",
+      "name": "부부 한입 먹여주기",
+      "file": "cat-raccoon-feed.png",
+      "sourceFile": "cat-raccoon-feed.png",
+      "defaultCaption": "아~ 한 입만!",
+      "suggestedCaptions": [
+        "아~ 한 입만!",
+        "달달한 부부",
+        "이거 먹어봐!",
+        "진짜 맛있어"
+      ]
+    },
+    {
+      "id": "cat-raccoon-love",
+      "character": "cat-raccoon",
+      "theme": "범용",
+      "name": "부부 꽁냥꽁냥 하트",
+      "file": "cat-raccoon-love.png",
+      "sourceFile": "cat-raccoon-love.png",
+      "defaultCaption": "알콩달콩 ♥",
+      "suggestedCaptions": [
+        "알콩달콩 ♥",
+        "행복한 일상",
+        "고마운 남편",
+        "사랑꾼 부부"
+      ]
+    },
+    {
+      "id": "cat-raccoon-mart",
+      "character": "cat-raccoon",
+      "theme": "일상",
+      "name": "부부 같이 장보기",
+      "file": "cat-raccoon-mart.png",
+      "sourceFile": "cat-raccoon-mart.png",
+      "defaultCaption": "부부 장보기!",
+      "suggestedCaptions": [
+        "부부 장보기!",
+        "주말 마트 털기",
+        "코스트코 추천템",
+        "장바구니 가득"
+      ]
+    },
+    {
+      "id": "cat-raccoon-night",
+      "character": "cat-raccoon",
+      "theme": "먹방",
+      "name": "부부 육퇴 후 야식",
+      "file": "cat-raccoon-night.png",
+      "sourceFile": "cat-raccoon-night.png",
+      "defaultCaption": "육퇴 후 야식!",
+      "suggestedCaptions": [
+        "육퇴 후 야식!",
+        "몰래 먹는 꿀맛",
+        "야식은 사랑",
+        "오늘 밤 파티"
+      ]
+    },
+    {
+      "id": "cat-raccoon-pat",
+      "character": "cat-raccoon",
+      "theme": "범용",
+      "name": "부부 토닥토닥 응원",
+      "file": "cat-raccoon-pat.png",
+      "sourceFile": "cat-raccoon-pat.png",
+      "defaultCaption": "오늘도 고생했어",
+      "suggestedCaptions": [
+        "오늘도 고생했어",
+        "토닥토닥 ♥",
+        "고마워요",
+        "힘내자!"
+      ]
+    },
+    {
+      "id": "cat-raccoon-plan",
+      "character": "cat-raccoon",
+      "theme": "일상",
+      "name": "부부 여행·일정 계획",
+      "file": "cat-raccoon-plan.png",
+      "sourceFile": "cat-raccoon-plan.png",
+      "defaultCaption": "어디로 갈까?",
+      "suggestedCaptions": [
+        "어디로 갈까?",
+        "여행 일정 짜기",
+        "주말 계획",
+        "꼼꼼한 준비"
+      ]
+    },
+    {
+      "id": "cat-raccoon-selfie",
+      "character": "cat-raccoon",
+      "theme": "일상",
+      "name": "부부 셀카 찰칵",
+      "file": "cat-raccoon-selfie.png",
+      "sourceFile": "cat-raccoon-selfie.png",
+      "defaultCaption": "부부 데이트!",
+      "suggestedCaptions": [
+        "부부 데이트!",
+        "추억 남기기",
+        "찰칵찰칵",
+        "오랜만에 둘이"
+      ]
+    },
+    {
+      "id": "cat-raccoon-sofa",
+      "character": "cat-raccoon",
+      "theme": "일상",
+      "name": "부부 나란히 휴식",
+      "file": "cat-raccoon-sofa.png",
+      "sourceFile": "cat-raccoon-sofa.png",
+      "defaultCaption": "여유로운 휴식",
+      "suggestedCaptions": [
+        "여유로운 휴식",
+        "주말 힐링",
+        "쉬어가는 타임",
+        "평화로운 오후"
+      ]
+    },
+    {
+      "id": "cat-raccoon-treat",
+      "character": "cat-raccoon",
+      "theme": "리뷰",
+      "name": "부부 남편찬스 내돈내산",
+      "file": "cat-raccoon-treat.png",
+      "sourceFile": "cat-raccoon-treat.png",
+      "defaultCaption": "남편 찬스!",
+      "suggestedCaptions": [
+        "남편 찬스!",
+        "내돈내산 리뷰",
+        "잘 쓸게요 ♥",
+        "결제 완료"
       ]
     },
     {
@@ -557,6 +797,81 @@
       ]
     },
     {
+      "id": "family-birthday",
+      "character": "family",
+      "theme": "일상",
+      "name": "세 식구 케이크 축하",
+      "file": "family-birthday.png",
+      "sourceFile": "family-birthday.png",
+      "defaultCaption": "축하해요!!",
+      "suggestedCaptions": [
+        "축하해요!!",
+        "기념일 파티",
+        "특별한 날",
+        "행복 가득"
+      ]
+    },
+    {
+      "id": "family-clap",
+      "character": "family",
+      "theme": "범용",
+      "name": "세 식구 박수 짝짝",
+      "file": "family-clap.png",
+      "sourceFile": "family-clap.png",
+      "defaultCaption": "박수 짝짝짝!",
+      "suggestedCaptions": [
+        "박수 짝짝짝!",
+        "대만족!!",
+        "완전 추천",
+        "잘했어요!"
+      ]
+    },
+    {
+      "id": "family-curious",
+      "character": "family",
+      "theme": "범용",
+      "name": "세 식구 고개 갸웃",
+      "file": "family-curious.png",
+      "sourceFile": "family-curious.png",
+      "defaultCaption": "어떨까요?",
+      "suggestedCaptions": [
+        "어떨까요?",
+        "고민되네요",
+        "궁금궁금",
+        "솔직 후기"
+      ]
+    },
+    {
+      "id": "family-drive",
+      "character": "family",
+      "theme": "일상",
+      "name": "세 식구 함께 드라이브",
+      "file": "family-drive.png",
+      "sourceFile": "family-drive.png",
+      "defaultCaption": "가족 나들이!",
+      "suggestedCaptions": [
+        "가족 나들이!",
+        "신나는 드라이브",
+        "주말 출발~",
+        "핫플투어"
+      ]
+    },
+    {
+      "id": "family-fighting",
+      "character": "family",
+      "theme": "범용",
+      "name": "세 식구 다 같이 파이팅",
+      "file": "family-fighting.png",
+      "sourceFile": "family-fighting.png",
+      "defaultCaption": "모두 파이팅!!",
+      "suggestedCaptions": [
+        "모두 파이팅!!",
+        "힘내세요!",
+        "오늘도 화이팅",
+        "가족 파워!"
+      ]
+    },
+    {
       "id": "family-full",
       "character": "family",
       "theme": "먹방",
@@ -587,6 +902,21 @@
       ]
     },
     {
+      "id": "family-hearts",
+      "character": "family",
+      "theme": "범용",
+      "name": "세 식구 공감·댓글 환영",
+      "file": "family-hearts.png",
+      "sourceFile": "family-hearts.png",
+      "defaultCaption": "공감·댓글 ♥",
+      "suggestedCaptions": [
+        "공감·댓글 ♥",
+        "구독 좋아요",
+        "읽어주셔서 감사",
+        "또 만나요!"
+      ]
+    },
+    {
       "id": "family-meal",
       "character": "family",
       "theme": "먹방",
@@ -602,6 +932,21 @@
       ]
     },
     {
+      "id": "family-nap",
+      "character": "family",
+      "theme": "육아",
+      "name": "세 식구 이불 속 꿀잠",
+      "file": "family-nap.png",
+      "sourceFile": "family-nap.png",
+      "defaultCaption": "다 같이 꿀잠~",
+      "suggestedCaptions": [
+        "다 같이 꿀잠~",
+        "주말 늦잠",
+        "포근한 하루",
+        "잘 자요"
+      ]
+    },
+    {
       "id": "family-party",
       "character": "family",
       "theme": "먹방",
@@ -614,6 +959,81 @@
         "피자 치킨 데이",
         "주말엔 배달",
         "세 식구 먹방"
+      ]
+    },
+    {
+      "id": "family-picnic",
+      "character": "family",
+      "theme": "육아",
+      "name": "세 식구 피크닉 소풍",
+      "file": "family-picnic.png",
+      "sourceFile": "family-picnic.png",
+      "defaultCaption": "피크닉 가자!",
+      "suggestedCaptions": [
+        "피크닉 가자!",
+        "주말 소풍",
+        "날씨 최고~",
+        "도시락 냠냠"
+      ]
+    },
+    {
+      "id": "family-selfie",
+      "character": "family",
+      "theme": "일상",
+      "name": "세 식구 단체 브이",
+      "file": "family-selfie.png",
+      "sourceFile": "family-selfie.png",
+      "defaultCaption": "우리 가족 찰칵!",
+      "suggestedCaptions": [
+        "우리 가족 찰칵!",
+        "남는 건 사진뿐",
+        "행복한 세 식구",
+        "추억 저장"
+      ]
+    },
+    {
+      "id": "family-surprised",
+      "character": "family",
+      "theme": "범용",
+      "name": "세 식구 깜짝 놀람",
+      "file": "family-surprised.png",
+      "sourceFile": "family-surprised.png",
+      "defaultCaption": "우와 대박!!",
+      "suggestedCaptions": [
+        "우와 대박!!",
+        "깜짝 놀랐어요",
+        "비주얼 미쳤다",
+        "세상에!!"
+      ]
+    },
+    {
+      "id": "family-thumbsup",
+      "character": "family",
+      "theme": "리뷰",
+      "name": "세 식구 전원 강추",
+      "file": "family-thumbsup.png",
+      "sourceFile": "family-thumbsup.png",
+      "defaultCaption": "세 식구 강추!!",
+      "suggestedCaptions": [
+        "세 식구 강추!!",
+        "가족 모두 만족",
+        "재방문 100%",
+        "무조건 추천"
+      ]
+    },
+    {
+      "id": "family-trip",
+      "character": "family",
+      "theme": "일상",
+      "name": "세 식구 여행 출발",
+      "file": "family-trip.png",
+      "sourceFile": "family-trip.png",
+      "defaultCaption": "가족여행 출발!",
+      "suggestedCaptions": [
+        "가족여행 출발!",
+        "설렌다!!",
+        "떠나자~",
+        "추억 만들기"
       ]
     },
     {

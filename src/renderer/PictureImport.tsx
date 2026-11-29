@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { UserEmoticon } from '../shared/emoticon'
+import {
+  DEFAULT_USER_CHARACTER, DEFAULT_USER_THEME, EMOTICON_THEMES, USER_EMOTICON_CHARACTERS,
+  type EmoticonTheme, type UserEmoticon, type UserEmoticonCharacter
+} from '../shared/emoticon'
 import type { LibrarySticker } from '../shared/library'
 import type { PictureFile } from '../shared/model'
 import {
@@ -74,6 +77,8 @@ export function PictureImport({ target = 'library', picture, items = [], emotico
   const [name, setName] = useState(picture.name || '그림')
   const [category, setCategory] = useState('')
   const [newCategory, setNewCategory] = useState('')
+  const [emoticonChar, setEmoticonChar] = useState<UserEmoticonCharacter>(DEFAULT_USER_CHARACTER)
+  const [emoticonTheme, setEmoticonTheme] = useState<EmoticonTheme>(DEFAULT_USER_THEME)
   const [thumbs, setThumbs] = useState<(string | null)[]>([])
   const sheet = useRef<HTMLCanvasElement>(null)
   useEffect(() => { setName(picture.name || '그림') }, [picture])
@@ -139,7 +144,7 @@ export function PictureImport({ target = 'library', picture, items = [], emotico
     for (const [order, result] of results.entries()) pieces.push({ name: names[order], png: await pngOf(toCanvas(result)) })
     if (!pieces.length) throw new Error('배경을 지우고 남은 그림이 없습니다. 감도를 낮추거나 배경 지우기를 꺼 보세요.')
     if (target === 'emoticons') {
-      const result = await window.photokkumi.addEmoticons(pieces)
+      const result = await window.photokkumi.addEmoticons(pieces, { character: emoticonChar, theme: emoticonTheme })
       if (!result.ok) throw new Error(result.error)
       const added = result.value.emoticons.length - existingCount
       const skipped = pieces.length - added
@@ -227,6 +232,18 @@ export function PictureImport({ target = 'library', picture, items = [], emotico
         <fieldset>
           <legend>{target === 'emoticons' ? '내 캐릭터에 넣기' : '라이브러리에 넣기'}</legend>
           <label>이름<input aria-label="그림 이름" maxLength={50} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label>
+          {target === 'emoticons' && <>
+            <label>캐릭터<select aria-label="캐릭터 분류" value={emoticonChar} disabled={busy}
+              onChange={event => setEmoticonChar(event.target.value as UserEmoticonCharacter)}>
+              <option value={DEFAULT_USER_CHARACTER}>기타</option>
+              {USER_EMOTICON_CHARACTERS.filter(item => item.id !== DEFAULT_USER_CHARACTER).map(item =>
+                <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select></label>
+            <label>주제<select aria-label="주제 분류" value={emoticonTheme} disabled={busy}
+              onChange={event => setEmoticonTheme(event.target.value as EmoticonTheme)}>
+              {EMOTICON_THEMES.map(item => <option key={item} value={item}>{item}</option>)}
+            </select></label>
+          </>}
           {target === 'library' && <>
             <label>분류<select aria-label="넣을 분류" value={category} disabled={busy} onChange={event => setCategory(event.target.value)}>
               <option value="">미분류</option>

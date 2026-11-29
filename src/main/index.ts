@@ -13,7 +13,10 @@ import { publishUnique, saveUnique, SaveCleanupError } from './files'
 import { SCRIPT_CSP, allowedPermission, bundleFileType, trustedSender, validCopyImageRequest, validSaveRequest } from './security'
 import { StickerLibrary, readBounded } from './library'
 import { UserEmoticonStore } from './emoticons'
-import { validUserEmoticonAddRequest, type UserEmoticonAddRequest } from '../shared/emoticon'
+import {
+  validUserEmoticonAddRequest, validUserEmoticonMetadata,
+  type UserEmoticonAddRequest, type UserEmoticonMetadata
+} from '../shared/emoticon'
 import { seedDefaultStickers } from './defaults'
 import { OutputStore } from './settings'
 import { outputSize, validOutput } from '../shared/output'
@@ -731,8 +734,15 @@ app.whenReady().then(() => {
       count: 1, lock: true, valid: args => validUserEmoticonAddRequest(args[0]),
       run: async request => {
         await loadedEmoticons
-        const { items } = request as UserEmoticonAddRequest
-        return userEmoticons.importImages(encodeMakerItems({ items, category: '이모티콘' }))
+        const { items, character, theme } = request as UserEmoticonAddRequest
+        return userEmoticons.importImages(encodeMakerItems({ items, category: '이모티콘' }), { character, theme })
+      }
+    },
+    'emoticons:update': {
+      count: 2, lock: true, valid: args => validAssetId(args[0]) && validUserEmoticonMetadata(args[1]),
+      run: async (id, metadata) => {
+        await loadedEmoticons
+        return userEmoticons.update(id as string, metadata as UserEmoticonMetadata)
       }
     },
     'emoticons:read': {

@@ -3,8 +3,9 @@ import { constants } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import {
-  MAX_USER_EMOTICONS, MAX_USER_EMOTICON_BYTES, MAX_USER_EMOTICON_MANIFEST_BYTES,
-  parseUserEmoticonManifest, type UserEmoticon, type UserEmoticonManifest
+  DEFAULT_USER_CHARACTER, DEFAULT_USER_THEME, MAX_USER_EMOTICONS, MAX_USER_EMOTICON_BYTES, MAX_USER_EMOTICON_MANIFEST_BYTES,
+  parseUserEmoticonManifest, type EmoticonTheme, type UserEmoticon, type UserEmoticonCharacter, type UserEmoticonManifest,
+  type UserEmoticonMetadata
 } from '../shared/emoticon'
 import { validAssetId } from '../shared/library'
 import { inspectImage, MAX_FILE_BYTES } from './images'
@@ -18,7 +19,7 @@ const hash = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('h
  * Completely separate from `StickerLibrary` (`stickers/` + `library.json`).
  */
 export class UserEmoticonStore {
-  private manifest: UserEmoticonManifest = { schemaVersion: 1, emoticons: [] }
+  private manifest: UserEmoticonManifest = { schemaVersion: 2, emoticons: [] }
   private loaded = false
 
   constructor(private root: string, private normalize: (bytes: Uint8Array) => Uint8Array) {}
@@ -75,7 +76,7 @@ export class UserEmoticonStore {
   }
 
   private async commit(emoticons: UserEmoticon[]) {
-    const manifest = parseUserEmoticonManifest({ schemaVersion: 1, emoticons })
+    const manifest = parseUserEmoticonManifest({ schemaVersion: 2, emoticons })
     const bytes = JSON.stringify(manifest, null, 2)
     if (Buffer.byteLength(bytes) > MAX_USER_EMOTICON_MANIFEST_BYTES) throw new Error('내 캐릭터 메타데이터 크기 제한을 초과했습니다.')
     const temporary = join(this.root, `.emoticons-${randomUUID()}.tmp`)
@@ -94,7 +95,7 @@ export class UserEmoticonStore {
     }
   }
 
-  private prepare(bytes: Uint8Array, name: string) {
+  private prepare(bytes: Uint8Array, name: string, character: UserEmoticonCharacter, theme: EmoticonTheme) {
     inspectImage(bytes, 'sticker')
     const normalized = Buffer.from(this.normalize(bytes))
     const info = inspectImage(normalized, 'sticker')
@@ -105,15 +106,22 @@ export class UserEmoticonStore {
         name: name.trim().slice(0, 80) || '캐릭터',
         hash: hash(normalized),
         width: info.width,
-        height: info.height
+        height: info.height,
+        character,
+        theme
       }
     }
   }
 
-  async importImages(items: { name: string; bytes: Uint8Array }[]) {
+  async importImages(
+    items: { name: string; bytes: Uint8Array }[],
+    meta?: { character?: UserEmoticonCharacter; theme?: EmoticonTheme }
+  ) {
     const current = this.list()
     if (!items.length || items.length > MAX_USER_EMOTICONS) throw new Error('한 번에 1~100개까지 추가할 수 있습니다.')
-    const candidates = items.map(item => this.prepare(item.bytes, item.name))
+    const character = meta?.character ?? DEFAULT_USER_CHARACTER
+    const theme = meta?.theme ?? DEFAULT_USER_THEME
+    const candidates = items.map(item => this.prepare(item.bytes, item.name, character, theme))
     const known = new Set(current.map(item => item.hash))
     const added = candidates.filter(item => {
       if (known.has(item.asset.hash)) return false
@@ -150,6 +158,21 @@ export class UserEmoticonStore {
       emoticons,
       importedIds: candidates.map(item => emoticons.find(entry => entry.hash === item.asset.hash)!.id)
     }
+  }
+
+  async update(id: string, metadata: UserEmoticonMetadata) {
+    const current = this.list()
+    const index = current.findIndex(item => item.id === id)
+    if (index < 0) throw new Error('내 캐릭터를 찾을 수 없습니다.')
+    const next = [...current]
+    next[index] = {
+      ...next[index],
+      name: metadata.name.trim().slice(0, 80) || next[index].name,
+      character: metadata.character,
+      theme: metadata.theme
+    }
+    await this.commit(next)
+    return this.list()
   }
 
   async remove(id: string) {

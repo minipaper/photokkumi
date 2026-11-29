@@ -13,19 +13,31 @@ import { MAX_MAKER_ITEMS, MAX_MAKER_PNG_BYTES, type MakerItem } from './sticker-
  *   completely isolated from the photo sticker library (`stickers/` + `library.json`).
  */
 export const EMOTICON_CHARACTERS = [
-  { id: 'cat', name: '고양이' },
-  { id: 'lamb', name: '양' },
-  { id: 'raccoon', name: '너구리' },
-  { id: 'family', name: '가족' }
+  { id: 'cat', name: '엄마 고양이' },
+  { id: 'lamb', name: '아들 양' },
+  { id: 'raccoon', name: '아빠 너구리' },
+  { id: 'cat-lamb', name: '엄마+아들' },
+  { id: 'cat-raccoon', name: '엄마+아빠' },
+  { id: 'family', name: '세 식구 합동' }
 ] as const
 export type EmoticonCharacter = typeof EMOTICON_CHARACTERS[number]['id']
 
-export const EMOTICON_THEME_ORDER = ['범용', '먹방', '음식요리', '일상', '리뷰', '공부', '육아'] as const
+export const USER_EMOTICON_CHARACTERS = [
+  ...EMOTICON_CHARACTERS,
+  { id: 'other', name: '기타' }
+] as const
+export type UserEmoticonCharacter = typeof USER_EMOTICON_CHARACTERS[number]['id']
+export const DEFAULT_USER_CHARACTER: UserEmoticonCharacter = 'other'
+
+export const EMOTICON_THEMES = ['범용', '먹방', '음식요리', '리뷰', '공부', '육아', '일상'] as const
+export const EMOTICON_THEME_ORDER = EMOTICON_THEMES
+export type EmoticonTheme = typeof EMOTICON_THEMES[number]
+export const DEFAULT_USER_THEME: EmoticonTheme = '범용'
 
 export interface EmoticonPreset {
   id: string
   character: EmoticonCharacter
-  theme: string
+  theme: EmoticonTheme
   name: string
   file: string
   sourceFile: string
@@ -49,8 +61,14 @@ const COLOR = /^#[0-9a-f]{6}$/i
 const CONTROL = /[\u0000-\u001f\u007f]/
 const isText = (value: unknown, max: number): value is string =>
   typeof value === 'string' && value.trim().length > 0 && value.length <= max && !CONTROL.test(value)
-const isCharacter = (value: unknown): value is EmoticonCharacter =>
+export const isEmoticonCharacter = (value: unknown): value is EmoticonCharacter =>
   EMOTICON_CHARACTERS.some(item => item.id === value)
+export const isUserEmoticonCharacter = (value: unknown): value is UserEmoticonCharacter =>
+  USER_EMOTICON_CHARACTERS.some(item => item.id === value)
+export const isEmoticonTheme = (value: unknown): value is EmoticonTheme =>
+  EMOTICON_THEMES.some(theme => theme === value)
+export const emoticonCharacterName = (id: UserEmoticonCharacter) =>
+  USER_EMOTICON_CHARACTERS.find(item => item.id === id)?.name ?? '기타'
 
 export function parseEmoticonManifest(value: unknown): EmoticonManifest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('이모티콘 프리셋 목록이 손상되었습니다.')
@@ -64,8 +82,8 @@ export function parseEmoticonManifest(value: unknown): EmoticonManifest {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('이모티콘 프리셋 항목이 손상되었습니다.')
     const item = entry as Record<string, unknown>
     if (typeof item.id !== 'string' || !PRESET_ID.test(item.id) || ids.has(item.id)) throw new Error('이모티콘 프리셋 ID가 잘못되었습니다.')
-    if (!isCharacter(item.character)) throw new Error('이모티콘 캐릭터 분류가 잘못되었습니다.')
-    if (!isText(item.theme, 24)) throw new Error('이모티콘 테마가 잘못되었습니다.')
+    if (!isEmoticonCharacter(item.character)) throw new Error('이모티콘 캐릭터 분류가 잘못되었습니다.')
+    if (!isEmoticonTheme(item.theme)) throw new Error('이모티콘 테마가 잘못되었습니다.')
     if (!isText(item.name, 40)) throw new Error('이모티콘 이름이 잘못되었습니다.')
     if (typeof item.file !== 'string' || !PRESET_FILE.test(item.file) || files.has(item.file)) throw new Error('이모티콘 파일명이 잘못되었습니다.')
     if (typeof item.sourceFile !== 'string' || !SAFE_SOURCE_FILE.test(item.sourceFile) || item.sourceFile === '.' || item.sourceFile === '..') {
@@ -88,7 +106,7 @@ export function parseEmoticonManifest(value: unknown): EmoticonManifest {
     return {
       id: item.id,
       character: item.character,
-      theme: item.theme.trim(),
+      theme: item.theme,
       name: item.name.trim(),
       file: item.file,
       sourceFile: item.sourceFile,
@@ -106,15 +124,25 @@ export interface UserEmoticon {
   hash: string
   width: number
   height: number
+  character: UserEmoticonCharacter
+  theme: EmoticonTheme
 }
 
 export interface UserEmoticonManifest {
-  schemaVersion: 1
+  schemaVersion: 2
   emoticons: UserEmoticon[]
+}
+
+export interface UserEmoticonMetadata {
+  name: string
+  character: UserEmoticonCharacter
+  theme: EmoticonTheme
 }
 
 export interface UserEmoticonAddRequest {
   items: MakerItem[]
+  character?: UserEmoticonCharacter
+  theme?: EmoticonTheme
 }
 
 export interface UserEmoticonAddResult {
@@ -129,15 +157,17 @@ export const MAX_USER_EMOTICON_MANIFEST_BYTES = 1024 * 1024
 export function parseUserEmoticonManifest(value: unknown): UserEmoticonManifest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('내 캐릭터 목록이 손상되었습니다.')
   const raw = value as Record<string, unknown>
-  if (raw.schemaVersion !== 1 || !Array.isArray(raw.emoticons) || raw.emoticons.length > MAX_USER_EMOTICONS) {
+  const version = raw.schemaVersion
+  if ((version !== 1 && version !== 2) || !Array.isArray(raw.emoticons) || raw.emoticons.length > MAX_USER_EMOTICONS) {
     throw new Error('내 캐릭터 형식이 올바르지 않습니다.')
   }
+  const expectedKeys = version === 1 ? 'hash,height,id,name,width' : 'character,hash,height,id,name,theme,width'
   const ids = new Set<string>()
   const hashes = new Set<string>()
   const emoticons: UserEmoticon[] = raw.emoticons.map(entry => {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new Error('내 캐릭터 항목이 손상되었습니다.')
     const item = entry as Record<string, unknown>
-    if (Object.keys(item).sort().join(',') !== 'hash,height,id,name,width') throw new Error('내 캐릭터 항목 구조가 잘못되었습니다.')
+    if (Object.keys(item).sort().join(',') !== expectedKeys) throw new Error('내 캐릭터 항목 구조가 잘못되었습니다.')
     if (!validAssetId(item.id) || ids.has(item.id)) throw new Error('내 캐릭터 ID가 잘못되었습니다.')
     if (!isText(item.name, 80)) throw new Error('내 캐릭터 이름이 잘못되었습니다.')
     if (typeof item.hash !== 'string' || !SHA256.test(item.hash) || hashes.has(item.hash)) throw new Error('내 캐릭터 해시가 잘못되었습니다.')
@@ -145,6 +175,10 @@ export function parseUserEmoticonManifest(value: unknown): UserEmoticonManifest 
       || (item.width as number) > 8192 || (item.height as number) > 8192 || (item.width as number) * (item.height as number) > 4_000_000) {
       throw new Error('내 캐릭터 크기가 잘못되었습니다.')
     }
+    const character = version === 1 ? DEFAULT_USER_CHARACTER : item.character
+    const theme = version === 1 ? DEFAULT_USER_THEME : item.theme
+    if (!isUserEmoticonCharacter(character)) throw new Error('내 캐릭터 분류가 잘못되었습니다.')
+    if (!isEmoticonTheme(theme)) throw new Error('내 캐릭터 주제가 잘못되었습니다.')
     ids.add(item.id)
     hashes.add(item.hash)
     return {
@@ -152,22 +186,38 @@ export function parseUserEmoticonManifest(value: unknown): UserEmoticonManifest 
       name: item.name.trim(),
       hash: item.hash,
       width: item.width as number,
-      height: item.height as number
+      height: item.height as number,
+      character,
+      theme
     }
   })
-  return { schemaVersion: 1, emoticons }
+  return { schemaVersion: 2, emoticons }
 }
 
+const ALLOWED_ADD_KEYS = new Set(['items', 'character', 'theme'])
 export function validUserEmoticonAddRequest(value: unknown): value is UserEmoticonAddRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
-  if (Object.keys(v).join(',') !== 'items' || !Array.isArray(v.items) || v.items.length < 1 || v.items.length > MAX_MAKER_ITEMS) return false
+  const keys = Object.keys(v)
+  if (!keys.includes('items') || !keys.every(key => ALLOWED_ADD_KEYS.has(key))) return false
+  if (v.character !== undefined && !isUserEmoticonCharacter(v.character)) return false
+  if (v.theme !== undefined && !isEmoticonTheme(v.theme)) return false
+  if (!Array.isArray(v.items) || v.items.length < 1 || v.items.length > MAX_MAKER_ITEMS) return false
   return v.items.every(item => !!item && typeof item === 'object' && !Array.isArray(item)
     && Object.keys(item).sort().join(',') === 'name,png'
     && isText((item as Record<string, unknown>).name, 60)
     && (item as Record<string, unknown>).png instanceof Uint8Array
     && ((item as Record<string, unknown>).png as Uint8Array).byteLength > 0
     && ((item as Record<string, unknown>).png as Uint8Array).byteLength <= MAX_MAKER_PNG_BYTES)
+}
+
+export function validUserEmoticonMetadata(value: unknown): value is UserEmoticonMetadata {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const v = value as Record<string, unknown>
+  return Object.keys(v).sort().join(',') === 'character,name,theme'
+    && isText(v.name, 80)
+    && isUserEmoticonCharacter(v.character)
+    && isEmoticonTheme(v.theme)
 }
 
 // ---------- Emoticon editor spec & state migration ----------

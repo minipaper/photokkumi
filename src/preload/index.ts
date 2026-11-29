@@ -80,7 +80,8 @@ const api: PhotoApi = {
   addMakerStickers: request => ipcRenderer.invoke('maker:library', request),
   copyImage: png => ipcRenderer.invoke('clipboard:copy-image', png),
   listEmoticons: () => ipcRenderer.invoke('emoticons:list'),
-  addEmoticons: items => ipcRenderer.invoke('emoticons:add', { items }),
+  addEmoticons: (items, meta) => ipcRenderer.invoke('emoticons:add', meta ? { items, ...meta } : { items }),
+  updateEmoticon: (id, metadata) => ipcRenderer.invoke('emoticons:update', id, metadata),
   readEmoticon: id => ipcRenderer.invoke('emoticons:read', id),
   deleteEmoticon: id => ipcRenderer.invoke('emoticons:delete', id)
 }

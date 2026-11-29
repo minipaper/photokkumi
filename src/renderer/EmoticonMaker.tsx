@@ -11,7 +11,7 @@ import {
 } from '../shared/maker-extra'
 import { FontSelect, Range } from './MakerExtraPanels'
 import { PictureImport, openPicture, type OpenedPicture } from './PictureImport'
-import { fontBold, renderCaption, type CaptionImage } from './maker-extra-draw'
+import { fontBold, renderCaption, resizeEmoticonCanvas, type CaptionImage } from './maker-extra-draw'
 import { loadPref, savePref } from './remember'
 import { stickerPng } from './sticker-draw'
 import { ensureFont } from './text'
@@ -20,6 +20,7 @@ import { ColorField } from './TextPanel'
 interface Props {
   active: boolean
   outputFolder: string | null
+  outputSize: number
   onSaved(folderLabel: string): void
   onStatus(text: string): void
   onError(text: string): void
@@ -90,7 +91,7 @@ function EmoticonMineCard({ spec, presets, label, disabled, onClick }: {
   </button>
 }
 
-export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError, onBusyChange }: Props) {
+export function EmoticonMaker({ active, outputFolder, outputSize, onSaved, onStatus, onError, onBusyChange }: Props) {
   const api = window.photokkumi
   const [presets, setPresets] = useState<EmoticonPreset[]>([])
   const [presetsError, setPresetsError] = useState('')
@@ -200,6 +201,14 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
     return renderCaption(spec, characterImage)
   }, [spec, characterImage])
 
+  const renderExport = useCallback(async (): Promise<HTMLCanvasElement | null> => {
+    await captionFonts(spec)
+    if (!characterImage && !spec.text.trim()) return null
+    const renderCanvasSize = CAPTION_CANVASES.find(c => c >= Math.max(spec.canvas, outputSize)) ?? 800
+    const rendered = renderCaption({ ...spec, canvas: renderCanvasSize }, characterImage)
+    return resizeEmoticonCanvas(rendered, outputSize)
+  }, [spec, characterImage, outputSize])
+
   useEffect(() => {
     let alive = true
     void renderCurrent().then(canvas => {
@@ -231,7 +240,7 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
   const saveCurrent = () => {
     if (busy || !size) return
     void act('save', async () => {
-      const canvas = await renderCurrent()
+      const canvas = await renderExport()
       if (!canvas) throw new Error('그릴 내용이 없습니다. 캐릭터를 고르거나 글자를 입력해 주세요.')
       const png = await stickerPng(canvas)
       const result = await api.saveMakerStickers({ items: [{ name: currentName, png }], category: '이모티콘' })
@@ -245,7 +254,7 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
   const copyCurrent = () => {
     if (busy || !size) return
     void act('copy', async () => {
-      const canvas = await renderCurrent()
+      const canvas = await renderExport()
       if (!canvas) throw new Error('그릴 내용이 없습니다. 캐릭터를 고르거나 글자를 입력해 주세요.')
       const png = await stickerPng(canvas)
       const result = await api.copyImage(png)
@@ -400,7 +409,7 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
         <span className="hint">미리보기 바탕</span>
         {([['white', '흰색'], ['checker', '투명'], ['dark', '어두운 색']] as const).map(([value, label]) =>
           <button key={value} aria-pressed={backdrop === value} onClick={() => setBackdrop(value)}>{label}</button>)}
-        <span className="maker-size" data-testid="emoticon-size">{size ? `${size.width} × ${size.height} px · 투명 PNG` : ''}</span>
+        <span className="maker-size" data-testid="emoticon-size">{size ? `${outputSize} × ${outputSize} px · 투명 PNG` : ''}</span>
       </div>
     </div>
     <aside className="maker-side">
@@ -498,7 +507,7 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
         <Range label="세로 위치" value={Math.round(spec.offsetY * 100)} min={CAPTION_LIMITS.offset[0] * 100} max={CAPTION_LIMITS.offset[1] * 100} disabled={busy} onChange={value => setSpec({ offsetY: value / 100 })} />
         <label className="check"><input type="checkbox" checked={spec.border > 0} disabled={busy} onChange={e => setSpec({ border: e.target.checked ? 12 : 0 })} />흰 테두리(칼선)</label>
         {spec.border > 0 && <Range label="테두리 두께" value={spec.border} min={1} max={CAPTION_LIMITS.border[1]} disabled={busy} unit="px" onChange={border => setSpec({ border })} />}
-        <p className="hint">정사각형 투명 PNG(400·600·800px)로 저장하거나 클립보드에 복사해 블로그에 바로 붙여넣을 수 있어요.</p>
+        <p className="hint">정사각형 투명 PNG(상단 출력 크기 · 40~800px)로 저장하거나 클립보드에 복사해 블로그에 바로 붙여넣을 수 있어요.</p>
       </section> : <section className="maker-panel" aria-label="내 이모티콘 목록">
         <div className="maker-grid" aria-label="내 이모티콘">
           <button className="maker-card save" disabled={busy || !size || mine.length >= MAX_MY_EMOTICONS} onClick={saveMine}
@@ -513,6 +522,7 @@ export function EmoticonMaker({ active, outputFolder, onSaved, onStatus, onError
         <p className="hint">자주 쓰는 캐릭터와 문구 조합을 저장해 두고 다시 쓰세요.</p>
       </section>}
       <div className="maker-footer">
+        {outputSize < 160 && <p className="hint emoticon-small-hint">작은 크기({outputSize}px)에서는 짧은 문구가 더 잘 읽혀요.</p>}
         <div className="gif-output"><span>출력 폴더</span><span className="folder-name" title={outputFolder ?? undefined}>{outputFolder ?? '미지정 · 저장 시 선택'}</span></div>
         <div className="maker-primary-actions">
           <button className="primary maker-save" disabled={busy || !size} onClick={saveCurrent} title="투명 PNG로 출력 폴더에 저장 (Ctrl+S)">{work === 'save' ? '저장 중…' : 'PNG로 저장'}</button>

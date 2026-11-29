@@ -9,6 +9,10 @@ import { EditorCanvas } from './EditorCanvas'
 import { GifMaker } from './GifMaker'
 import { StickerMaker } from './StickerMaker'
 import { EmoticonMaker } from './EmoticonMaker'
+import {
+  DEFAULT_EMOTICON_OUTPUT_SIZE, EMOTICON_OUTPUT_MAX, EMOTICON_OUTPUT_MIN, EMOTICON_OUTPUT_PRESETS,
+  clampEmoticonOutputSize, validEmoticonOutputSize
+} from '../shared/emoticon'
 import { CollageMaker } from './CollageMaker'
 import type { VideoRef } from '../shared/gif'
 import type { UpdateState } from '../shared/update'
@@ -173,6 +177,31 @@ function App() {
   const [gifBusy, setGifBusy] = useState(false)
   const [makerBusy, setMakerBusy] = useState(false)
   const [emoticonBusy, setEmoticonBusy] = useState(false)
+  const [emoticonOutputSize, setEmoticonOutputSize] = useState<number>(() =>
+    loadPref('pk.emoticonOutputSize', DEFAULT_EMOTICON_OUTPUT_SIZE, validEmoticonOutputSize)
+  )
+  const [emoticonSizeText, setEmoticonSizeText] = useState<string>(() => String(emoticonOutputSize))
+  const applyEmoticonOutputSize = (next: number) => {
+    const clamped = clampEmoticonOutputSize(next, emoticonOutputSize)
+    setEmoticonOutputSize(clamped)
+    setEmoticonSizeText(String(clamped))
+    savePref('pk.emoticonOutputSize', clamped)
+  }
+  const handleEmoticonSizeInput = (raw: string) => {
+    setEmoticonSizeText(raw)
+    const trimmed = raw.trim()
+    if (!/^\d+$/.test(trimmed)) return
+    const parsed = Number(trimmed)
+    if (validEmoticonOutputSize(parsed)) {
+      setEmoticonOutputSize(parsed)
+      savePref('pk.emoticonOutputSize', parsed)
+    }
+  }
+  const commitEmoticonSizeInput = () => {
+    const trimmed = emoticonSizeText.trim()
+    if (!trimmed) { setEmoticonSizeText(String(emoticonOutputSize)); return }
+    applyEmoticonOutputSize(Number(trimmed))
+  }
   const [collageBusy, setCollageBusy] = useState(false)
   const showError = useCallback((text: string) => setError(text), [])
   const showStatus = useCallback((text: string) => setStatus(text), [])
@@ -1224,8 +1253,27 @@ function App() {
     </nav>
     <div className="app-content">
     <header className="toolbar">
-      <h1>포토꾸미</h1>
-      {mode !== 'photo' && mode !== 'thumb' && <span className="toolbar-mode">{MODES.find(item => item.id === mode)?.name}</span>}
+      {mode !== 'photo' && mode !== 'thumb' && mode !== 'emoticon' && <span className="toolbar-mode">{MODES.find(item => item.id === mode)?.name}</span>}
+      <div className="photo-tools" hidden={mode !== 'emoticon'}>
+        <div className="toolbar-group emoticon-size-bar" role="group" aria-label="이모티콘 출력 크기">
+          <span className="emoticon-size-label"><span className="label">출력 크기</span><span className="label-short">크기</span></span>
+          <div className="emoticon-size-presets" role="radiogroup" aria-label="출력 크기 프리셋">
+            {EMOTICON_OUTPUT_PRESETS.map(preset => (
+              <button key={preset} role="radio" aria-checked={emoticonOutputSize === preset} disabled={emoticonBusy}
+                onClick={() => applyEmoticonOutputSize(preset)}>{preset}</button>
+            ))}
+          </div>
+          <label className="emoticon-size-custom">
+            <input type="number" aria-label="직접 입력 크기" min={EMOTICON_OUTPUT_MIN} max={EMOTICON_OUTPUT_MAX} step={1}
+              disabled={emoticonBusy} value={emoticonSizeText}
+              onChange={e => handleEmoticonSizeInput(e.target.value)}
+              onBlur={commitEmoticonSizeInput}
+              onKeyDown={e => { if (e.key === 'Enter') { commitEmoticonSizeInput(); e.currentTarget.blur() } }} />
+            <span>px</span>
+          </label>
+        </div>
+        <div className="toolbar-spacer" />
+      </div>
       <div className="photo-tools" hidden={mode !== 'thumb'}>
         <nav aria-label="썸네일 사진" className="toolbar-group">
           <button onClick={openThumbPhoto} disabled={busy} title="배경에 넣을 사진을 고릅니다">사진 넣기</button>
@@ -1305,7 +1353,7 @@ function App() {
         onLibrary={setLibraryItems} onStatus={showStatus} onError={showError} />
     </div>
     <div className="gif-host" hidden={mode !== 'emoticon'}>
-      <EmoticonMaker active={mode === 'emoticon'} outputFolder={outputFolder} onBusyChange={setEmoticonBusy} onSaved={setOutputFolder}
+      <EmoticonMaker active={mode === 'emoticon'} outputFolder={outputFolder} outputSize={emoticonOutputSize} onBusyChange={setEmoticonBusy} onSaved={setOutputFolder}
         onStatus={showStatus} onError={showError} />
     </div>
     <div className="gif-host" hidden={mode !== 'collage'}>

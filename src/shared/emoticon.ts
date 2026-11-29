@@ -326,3 +326,156 @@ export function emoticonName(spec: EmoticonSpec, assetName = '') {
 }
 
 export const emoticonFonts = () => BUNDLED_FONTS
+
+// ---------- Emoticon output size & premultiplied-alpha resampling ----------
+export const EMOTICON_OUTPUT_PRESETS = [100, 120, 160, 240, 400, 600] as const
+export const EMOTICON_OUTPUT_MIN = 40
+export const EMOTICON_OUTPUT_MAX = 800
+export const DEFAULT_EMOTICON_OUTPUT_SIZE = 120
+
+export function validEmoticonOutputSize(value: unknown): value is number {
+  return typeof value === 'number'
+    && Number.isFinite(value)
+    && Number.isInteger(value)
+    && value >= EMOTICON_OUTPUT_MIN
+    && value <= EMOTICON_OUTPUT_MAX
+}
+
+export function clampEmoticonOutputSize(value: number, fallback = DEFAULT_EMOTICON_OUTPUT_SIZE): number {
+  if (!Number.isFinite(value)) return fallback
+  return Math.min(EMOTICON_OUTPUT_MAX, Math.max(EMOTICON_OUTPUT_MIN, Math.round(value)))
+}
+
+export interface EmoticonRgba {
+  data: Uint8ClampedArray
+  width: number
+  height: number
+}
+
+/**
+ * Resamples an RGBA buffer in premultiplied-alpha space using exact area averaging when downscaling
+ * (and bilinear interpolation when upscaling). Premultiplying prevents dark fringes around transparent
+ * edges and keeps transparent corners at alpha 0.
+ */
+export function resampleRgbaPremul(source: EmoticonRgba, targetWidth: number, targetHeight: number): EmoticonRgba {
+  const srcW = source.width
+  const srcH = source.height
+  const dstW = Math.max(1, Math.round(targetWidth))
+  const dstH = Math.max(1, Math.round(targetHeight))
+  if (srcW === dstW && srcH === dstH) {
+    return { data: new Uint8ClampedArray(source.data), width: dstW, height: dstH }
+  }
+
+  const horiz = new Float32Array(dstW * srcH * 4)
+  const src = source.data
+  if (dstW < srcW) {
+    const scale = srcW / dstW
+    for (let x = 0; x < dstW; x++) {
+      const x0 = x * scale
+      const x1 = (x + 1) * scale
+      const sStart = Math.floor(x0)
+      const sEnd = Math.min(srcW - 1, Math.ceil(x1) - 1)
+      const invW = 1 / (x1 - x0)
+      for (let y = 0; y < srcH; y++) {
+        let r = 0, g = 0, b = 0, a = 0
+        const rowOffset = y * srcW * 4
+        for (let sx = sStart; sx <= sEnd; sx++) {
+          const w = (Math.min(x1, sx + 1) - Math.max(x0, sx)) * invW
+          const p = rowOffset + sx * 4
+          const wa = w * (src[p + 3] / 255)
+          r += src[p] * wa
+          g += src[p + 1] * wa
+          b += src[p + 2] * wa
+          a += wa
+        }
+        const out = (y * dstW + x) * 4
+        horiz[out] = r
+        horiz[out + 1] = g
+        horiz[out + 2] = b
+        horiz[out + 3] = a
+      }
+    }
+  } else {
+    for (let x = 0; x < dstW; x++) {
+      const pos = dstW === srcW ? x : ((x + 0.5) * srcW) / dstW - 0.5
+      const s0 = Math.max(0, Math.min(srcW - 1, Math.floor(pos)))
+      const s1 = Math.max(0, Math.min(srcW - 1, s0 + 1))
+      const t = Math.max(0, Math.min(1, pos - s0))
+      const w0 = 1 - t
+      const w1 = t
+      for (let y = 0; y < srcH; y++) {
+        const p0 = (y * srcW + s0) * 4
+        const p1 = (y * srcW + s1) * 4
+        const a0 = (src[p0 + 3] / 255) * w0
+        const a1 = (src[p1 + 3] / 255) * w1
+        const out = (y * dstW + x) * 4
+        horiz[out] = src[p0] * a0 + src[p1] * a1
+        horiz[out + 1] = src[p0 + 1] * a0 + src[p1 + 1] * a1
+        horiz[out + 2] = src[p0 + 2] * a0 + src[p1 + 2] * a1
+        horiz[out + 3] = a0 + a1
+      }
+    }
+  }
+
+  const out = new Uint8ClampedArray(dstW * dstH * 4)
+  if (dstH < srcH) {
+    const scale = srcH / dstH
+    for (let y = 0; y < dstH; y++) {
+      const y0 = y * scale
+      const y1 = (y + 1) * scale
+      const sStart = Math.floor(y0)
+      const sEnd = Math.min(srcH - 1, Math.ceil(y1) - 1)
+      const invH = 1 / (y1 - y0)
+      for (let x = 0; x < dstW; x++) {
+        let r = 0, g = 0, b = 0, a = 0
+        for (let sy = sStart; sy <= sEnd; sy++) {
+          const w = (Math.min(y1, sy + 1) - Math.max(y0, sy)) * invH
+          const p = (sy * dstW + x) * 4
+          r += horiz[p] * w
+          g += horiz[p + 1] * w
+          b += horiz[p + 2] * w
+          a += horiz[p + 3] * w
+        }
+        const dp = (y * dstW + x) * 4
+        const alpha = Math.round(a * 255)
+        if (alpha <= 0 || a <= 0) {
+          out[dp] = 0; out[dp + 1] = 0; out[dp + 2] = 0; out[dp + 3] = 0
+        } else {
+          out[dp] = Math.round(r / a)
+          out[dp + 1] = Math.round(g / a)
+          out[dp + 2] = Math.round(b / a)
+          out[dp + 3] = alpha
+        }
+      }
+    }
+  } else {
+    for (let y = 0; y < dstH; y++) {
+      const pos = dstH === srcH ? y : ((y + 0.5) * srcH) / dstH - 0.5
+      const s0 = Math.max(0, Math.min(srcH - 1, Math.floor(pos)))
+      const s1 = Math.max(0, Math.min(srcH - 1, s0 + 1))
+      const t = Math.max(0, Math.min(1, pos - s0))
+      const w0 = 1 - t
+      const w1 = t
+      for (let x = 0; x < dstW; x++) {
+        const p0 = (s0 * dstW + x) * 4
+        const p1 = (s1 * dstW + x) * 4
+        const r = horiz[p0] * w0 + horiz[p1] * w1
+        const g = horiz[p0 + 1] * w0 + horiz[p1 + 1] * w1
+        const b = horiz[p0 + 2] * w0 + horiz[p1 + 2] * w1
+        const a = horiz[p0 + 3] * w0 + horiz[p1 + 3] * w1
+        const dp = (y * dstW + x) * 4
+        const alpha = Math.round(a * 255)
+        if (alpha <= 0 || a <= 0) {
+          out[dp] = 0; out[dp + 1] = 0; out[dp + 2] = 0; out[dp + 3] = 0
+        } else {
+          out[dp] = Math.round(r / a)
+          out[dp + 1] = Math.round(g / a)
+          out[dp + 2] = Math.round(b / a)
+          out[dp + 3] = alpha
+        }
+      }
+    }
+  }
+
+  return { data: out, width: dstW, height: dstH }
+}

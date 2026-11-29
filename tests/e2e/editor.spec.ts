@@ -2479,7 +2479,15 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
   await host.getByRole('radio', { name: '엄마 고양이', exact: true }).click()
   await themeGroup.getByRole('radio', { name: /^전체 주제/ }).click()
   await host.getByRole('radio', { name: '프리셋: 엄마 하트 뿅뿅', exact: true }).click()
-  await expect(page.getByTestId('emoticon-size')).toContainText('600 × 600 px')
+  // Default output size is 120px, controlled from the top toolbar.
+  const sizePresets = page.getByRole('radiogroup', { name: '출력 크기 프리셋' })
+  await expect(sizePresets.getByRole('radio', { name: '120', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByTestId('emoticon-size')).toContainText('120 × 120 px')
+  // Pick another preset then back to 120 to verify toolbar preset switching.
+  await sizePresets.getByRole('radio', { name: '240', exact: true }).click()
+  await expect(page.getByTestId('emoticon-size')).toContainText('240 × 240 px')
+  await sizePresets.getByRole('radio', { name: '120', exact: true }).click()
+  await expect(page.getByTestId('emoticon-size')).toContainText('120 × 120 px')
 
   // Edit caption: text, bubble, position, drag + reset, white die-cut border.
   await host.getByRole('tab', { name: '글자', exact: true }).click()
@@ -2495,18 +2503,18 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
   await host.getByRole('tab', { name: '배치', exact: true }).click()
   await host.getByRole('checkbox', { name: '흰 테두리(칼선)' }).check()
 
-  // Save PNG to output folder & verify transparent corners and 600×600 dimensions.
+  // Save PNG to output folder & verify transparent corners and 120×120 dimensions.
   const out = join(directory, '이모티콘 결과')
   await mkdir(out)
   await select(out)
   await host.getByRole('button', { name: 'PNG로 저장', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('이모티콘 저장 완료 · 고마워요.png')
   const saved = PNG.sync.read(await readFile(join(out, '고마워요.png')))
-  expect([saved.width, saved.height]).toEqual([600, 600])
+  expect([saved.width, saved.height]).toEqual([120, 120])
   const at = (image: PNG, x: number, y: number) => [...image.data.subarray((y * image.width + x) * 4, (y * image.width + x) * 4 + 4)]
-  for (const [x, y] of [[0, 0], [599, 0], [0, 599], [599, 599]]) expect(at(saved, x, y)[3]).toBe(0)
+  for (const [x, y] of [[0, 0], [119, 0], [0, 119], [119, 119]]) expect(at(saved, x, y)[3]).toBe(0)
 
-  // Copy to clipboard & verify transparent 600×600 PNG.
+  // Copy to clipboard & verify transparent 120×120 PNG.
   await host.getByRole('button', { name: '클립보드 복사', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('클립보드에 복사했습니다')
   const clipBytes = await app.evaluate(async ({ clipboard }) => {
@@ -2515,8 +2523,19 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
   })
   expect(clipBytes).not.toBeNull()
   const clipPng = PNG.sync.read(Buffer.from(clipBytes!))
-  expect([clipPng.width, clipPng.height]).toEqual([600, 600])
+  expect([clipPng.width, clipPng.height]).toEqual([120, 120])
   expect(at(clipPng, 0, 0)[3]).toBe(0)
+
+  // Set custom output size 90 -> save -> 90×90 PNG with transparent corners.
+  const customSize = page.getByRole('spinbutton', { name: '직접 입력 크기', exact: true })
+  await customSize.fill('90')
+  await customSize.press('Enter')
+  await expect(page.getByTestId('emoticon-size')).toContainText('90 × 90 px')
+  await host.getByRole('button', { name: 'PNG로 저장', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('이모티콘 저장 완료 · 고마워요_1.png')
+  const saved90 = PNG.sync.read(await readFile(join(out, '고마워요_1.png')))
+  expect([saved90.width, saved90.height]).toEqual([90, 90])
+  for (const [x, y] of [[0, 0], [89, 0], [0, 89], [89, 89]]) expect(at(saved90, x, y)[3]).toBe(0)
 
   // Add a 내 캐릭터 from a generated white-background PNG via 그림 가져오기 with character & theme.
   const whiteBgChar = join(directory, '내캐릭터그림.png')
@@ -2584,10 +2603,12 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
     expect(check, `이모티콘 ${tabName}`).toEqual({ horiz: 0, doubleScroll: false })
   }
 
-  // Survives restart: 내 캐릭터 (with edited category/theme) and last text are preserved.
+  // Survives restart: 내 캐릭터 (with edited category/theme), last text, and custom output size 90 are preserved.
   await restartWithLibrary()
   const reopened = page.locator('[aria-label="이모티콘 만들기"]')
   await page.getByRole('tab', { name: '이모티콘 만들기', exact: true }).click()
+  await expect(page.getByRole('spinbutton', { name: '직접 입력 크기', exact: true })).toHaveValue('90')
+  await expect(page.getByTestId('emoticon-size')).toContainText('90 × 90 px')
   await reopened.getByRole('radiogroup', { name: '캐릭터 분류' }).getByRole('radio', { name: /^내 캐릭터/ }).click()
   await reopened.getByRole('radiogroup', { name: '주제 분류' }).getByRole('radio', { name: /^공부/ }).click()
   await expect(reopened.getByRole('radio', { name: '내 캐릭터: 내캐릭터그림', exact: true })).toBeVisible()
@@ -2615,10 +2636,12 @@ test('왼쪽 모드 레일 탐색(위·아래 키)과 760×580·1024×768·1180�
   await expect(firstTab).toHaveAttribute('aria-selected', 'true')
 
   const spares: Record<string, Record<string, number>> = {}
+  const heights: Record<string, Record<string, number>> = {}
   for (const [w, h] of [[760, 580], [1024, 768], [1180, 820]] as const) {
     await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0].setContentSize(width, height), [w, h])
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     spares[`${w}x${h}`] = {}
+    heights[`${w}x${h}`] = {}
     for (const name of modes) {
       const tab = page.getByRole('tab', { name, exact: true })
       await tab.click()
@@ -2638,17 +2661,24 @@ test('왼쪽 모드 레일 탐색(위·아래 키)과 760×580·1024×768·1180�
         }
         return {
           wide: toolbar.scrollWidth > toolbar.clientWidth + 1,
+          height: Math.round(toolbar.getBoundingClientRect().height * 10) / 10,
           tall: toolbar.getBoundingClientRect().height > 52,
+          hasTitleHeading: !!toolbar.querySelector('h1'),
           railOverflow: railNode.scrollHeight > railNode.clientHeight + 1 || railNode.scrollWidth > railNode.clientWidth + 1,
           scrollLeft: document.scrollingElement?.scrollLeft ?? 0,
           spare: Math.round(spare)
         }
       })
       spares[`${w}x${h}`][name] = bar.spare
-      expect({ wide: bar.wide, tall: bar.tall, railOverflow: bar.railOverflow, scrollLeft: bar.scrollLeft }, `${w}x${h} ${name}`).toEqual({ wide: false, tall: false, railOverflow: false, scrollLeft: 0 })
+      heights[`${w}x${h}`][name] = bar.height
+      expect({ wide: bar.wide, tall: bar.tall, hasTitleHeading: bar.hasTitleHeading, railOverflow: bar.railOverflow, scrollLeft: bar.scrollLeft }, `${w}x${h} ${name}`).toEqual({ wide: false, tall: false, hasTitleHeading: false, railOverflow: false, scrollLeft: 0 })
       // Windows' Malgun Gothic is wider than macOS fonts: keep >=80px spare room on macOS so Windows fits too.
       if (process.platform === 'darwin') expect(bar.spare, `${w}x${h} ${name}`).toBeGreaterThanOrEqual(80)
     }
+    // Toolbar height must be identical across all six modes at every viewport size.
+    const uniqueHeights = new Set(Object.values(heights[`${w}x${h}`]))
+    expect(uniqueHeights.size, `${w}x${h} toolbar heights ${JSON.stringify(heights[`${w}x${h}`])}`).toBe(1)
   }
   test.info().annotations.push({ type: 'toolbar-spare', description: JSON.stringify(spares) })
+  test.info().annotations.push({ type: 'toolbar-heights', description: JSON.stringify(heights) })
 })

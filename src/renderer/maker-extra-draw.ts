@@ -1,3 +1,4 @@
+import { clampEmoticonOutputSize, resampleRgbaPremul } from '../shared/emoticon'
 import { bundledFont, fontFamilyList } from '../shared/fonts'
 import {
   captionLines, dividerLayout, type BubbleStyle, type CaptionSpec, type DividerIcon, type DividerSpec
@@ -279,4 +280,20 @@ export function renderCaption(spec: CaptionSpec, image: CaptionImage | null): HT
   if (!context) throw new Error('Canvas를 만들 수 없습니다.')
   drawCaption(context, spec, image)
   return canvas
+}
+
+/** Downscales (or resizes) a rendered square emoticon canvas in premultiplied-alpha space without dark fringes. */
+export function resizeEmoticonCanvas(source: HTMLCanvasElement, targetSize: number): HTMLCanvasElement {
+  const size = clampEmoticonOutputSize(targetSize)
+  if (source.width === size && source.height === size) return source
+  const srcCtx = source.getContext('2d')
+  if (!srcCtx) throw new Error('Canvas를 읽을 수 없습니다.')
+  const srcData = srcCtx.getImageData(0, 0, source.width, source.height)
+  const resized = resampleRgbaPremul({ data: srcData.data, width: source.width, height: source.height }, size, size)
+  const out = document.createElement('canvas')
+  out.width = out.height = size
+  const outCtx = out.getContext('2d')
+  if (!outCtx) throw new Error('Canvas를 만들 수 없습니다.')
+  outCtx.putImageData(new ImageData(new Uint8ClampedArray(resized.data), size, size), 0, 0)
+  return out
 }

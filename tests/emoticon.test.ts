@@ -5,9 +5,11 @@ import { PNG } from 'pngjs'
 import { afterEach, describe, expect, it } from 'vitest'
 import { UserEmoticonStore } from '../src/main/emoticons'
 import {
-  DEFAULT_EMOTICON, EMOTICON_CHARACTERS, EMOTICON_THEMES, emoticonName, migrateEmoticonSpec, migrateLegacyMakerCaption,
-  parseEmoticonManifest, parseMyEmoticons, parseUserEmoticonManifest, presetAsset, userAsset, validEmoticonSpec,
-  validUserEmoticonAddRequest, validUserEmoticonMetadata
+  DEFAULT_EMOTICON, DEFAULT_EMOTICON_OUTPUT_SIZE, EMOTICON_CHARACTERS, EMOTICON_OUTPUT_MAX, EMOTICON_OUTPUT_MIN,
+  EMOTICON_OUTPUT_PRESETS, EMOTICON_THEMES, clampEmoticonOutputSize, emoticonName, migrateEmoticonSpec,
+  migrateLegacyMakerCaption, parseEmoticonManifest, parseMyEmoticons, parseUserEmoticonManifest, presetAsset,
+  resampleRgbaPremul, userAsset, validEmoticonOutputSize, validEmoticonSpec, validUserEmoticonAddRequest,
+  validUserEmoticonMetadata
 } from '../src/shared/emoticon'
 import { DEFAULT_CAPTION, DEFAULT_DIVIDER, parseExtraState, validMyExtra } from '../src/shared/maker-extra'
 
@@ -222,5 +224,80 @@ describe('상태 이관 (스티커 만들기 → 이모티콘 만들기)', () =>
     ])
     expect(mine).toHaveLength(1)
     expect(mine[0].id).toBe('ok')
+  })
+})
+
+describe('이모티콘 출력 크기 검증·클램핑 및 프리멀티플라이 알파 축소', () => {
+  it('유효한 정수 범위(40~800)만 통과하고, 범위 밖·소수·비유한 값은 안전하게 클램핑한다', () => {
+    expect(DEFAULT_EMOTICON_OUTPUT_SIZE).toBe(120)
+    expect(EMOTICON_OUTPUT_PRESETS).toEqual([100, 120, 160, 240, 400, 600])
+    expect(validEmoticonOutputSize(EMOTICON_OUTPUT_MIN)).toBe(true)
+    expect(validEmoticonOutputSize(EMOTICON_OUTPUT_MAX)).toBe(true)
+    expect(validEmoticonOutputSize(120)).toBe(true)
+    expect(validEmoticonOutputSize(39)).toBe(false)
+    expect(validEmoticonOutputSize(801)).toBe(false)
+    expect(validEmoticonOutputSize(120.5)).toBe(false)
+    expect(validEmoticonOutputSize(Number.NaN)).toBe(false)
+    expect(validEmoticonOutputSize(Number.POSITIVE_INFINITY)).toBe(false)
+    expect(validEmoticonOutputSize('120')).toBe(false)
+    expect(validEmoticonOutputSize(null)).toBe(false)
+
+    expect(clampEmoticonOutputSize(10)).toBe(40)
+    expect(clampEmoticonOutputSize(0)).toBe(40)
+    expect(clampEmoticonOutputSize(-100)).toBe(40)
+    expect(clampEmoticonOutputSize(1200)).toBe(800)
+    expect(clampEmoticonOutputSize(90.4)).toBe(90)
+    expect(clampEmoticonOutputSize(90.6)).toBe(91)
+    expect(clampEmoticonOutputSize(Number.NaN)).toBe(120)
+    expect(clampEmoticonOutputSize(Number.POSITIVE_INFINITY, 240)).toBe(240)
+  })
+
+  it('600×600 투명 배경 + 흰 원판을 100×100으로 축소할 때 모서리 알파 0을 유지하고 반투명 경계에 어두운 테두리가 생기지 않는다', () => {
+    const srcSize = 600
+    const data = new Uint8ClampedArray(srcSize * srcSize * 4)
+    const cx = srcSize / 2
+    const cy = srcSize / 2
+    const radius = 210
+    for (let y = 0; y < srcSize; y++) {
+      for (let x = 0; x < srcSize; x++) {
+        const dx = x + 0.5 - cx
+        const dy = y + 0.5 - cy
+        if (dx * dx + dy * dy <= radius * radius) {
+          const p = (y * srcSize + x) * 4
+          data[p] = 255
+          data[p + 1] = 255
+          data[p + 2] = 255
+          data[p + 3] = 255
+        }
+      }
+    }
+
+    const down = resampleRgbaPremul({ data, width: srcSize, height: srcSize }, 100, 100)
+    expect(down.width).toBe(100)
+    expect(down.height).toBe(100)
+
+    const pixelAt = (x: number, y: number) => {
+      const p = (y * down.width + x) * 4
+      return [down.data[p], down.data[p + 1], down.data[p + 2], down.data[p + 3]]
+    }
+    // Transparent corners remain fully transparent.
+    for (const [x, y] of [[0, 0], [99, 0], [0, 99], [99, 99]]) {
+      expect(pixelAt(x, y)).toEqual([0, 0, 0, 0])
+    }
+    // Center stays solid white.
+    expect(pixelAt(50, 50)).toEqual([255, 255, 255, 255])
+
+    // Every semi-transparent edge pixel (0 < alpha < 255) must stay bright white (no dark premultiplied halo).
+    let edgePixels = 0
+    for (let i = 0; i < down.data.length; i += 4) {
+      const a = down.data[i + 3]
+      if (a > 0 && a < 255) {
+        edgePixels++
+        expect(down.data[i]).toBeGreaterThanOrEqual(250)
+        expect(down.data[i + 1]).toBeGreaterThanOrEqual(250)
+        expect(down.data[i + 2]).toBeGreaterThanOrEqual(250)
+      }
+    }
+    expect(edgePixels).toBeGreaterThan(20)
   })
 })

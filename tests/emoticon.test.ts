@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { PNG } from 'pngjs'
@@ -37,7 +37,9 @@ describe('이모티콘 프리셋 manifest 검증', () => {
     const raw = JSON.parse(await readFile(join(dir, 'manifest.json'), 'utf8'))
     const manifest = parseEmoticonManifest(raw)
     expect(manifest.schemaVersion).toBe(1)
-    expect(manifest.items.length).toBe(101)
+    const pngs = (await readdir(dir)).filter(name => name.endsWith('.png'))
+    expect(manifest.items.length).toBe(pngs.length)
+    expect(manifest.items.length).toBeGreaterThanOrEqual(100)
     const chars = new Set(manifest.items.map(item => item.character))
     for (const c of EMOTICON_CHARACTERS) expect(chars.has(c.id), c.id).toBe(true)
     const themes = new Set(manifest.items.map(item => item.theme))

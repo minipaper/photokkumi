@@ -1,0 +1,1100 @@
+{
+  "schemaVersion": 1,
+  "items": [
+    {
+      "id": "cat-blog-check",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 체크 완료",
+      "file": "cat-blog-check.png",
+      "sourceFile": "cat-blog-check.png",
+      "defaultCaption": "체크 완료!",
+      "suggestedCaptions": [
+        "체크 완료!",
+        "준비 끝!",
+        "정리 완료",
+        "확인 필수"
+      ]
+    },
+    {
+      "id": "cat-blog-fighting",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 파이팅 응원",
+      "file": "cat-blog-fighting.png",
+      "sourceFile": "cat-blog-fighting.png",
+      "defaultCaption": "오늘도 파이팅!",
+      "suggestedCaptions": [
+        "오늘도 파이팅!",
+        "힘내세요!",
+        "할 수 있어!",
+        "응원해요 ♥"
+      ]
+    },
+    {
+      "id": "cat-blog-idea",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 반짝 꿀팁",
+      "file": "cat-blog-idea.png",
+      "sourceFile": "cat-blog-idea.png",
+      "defaultCaption": "꿀팁 대방출!",
+      "suggestedCaptions": [
+        "꿀팁 대방출!",
+        "좋은 생각!",
+        "팁 알려드려요",
+        "이렇게 해보세요"
+      ]
+    },
+    {
+      "id": "cat-blog-megaphone",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 확성기 공지",
+      "file": "cat-blog-megaphone.png",
+      "sourceFile": "cat-blog-megaphone.png",
+      "defaultCaption": "소식 있어요!",
+      "suggestedCaptions": [
+        "소식 있어요!",
+        "공지합니다~",
+        "꿀정보 공유",
+        "들어보세요!"
+      ]
+    },
+    {
+      "id": "cat-blog-point",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 여기 주목",
+      "file": "cat-blog-point.png",
+      "sourceFile": "cat-blog-point.png",
+      "defaultCaption": "여기 주목!",
+      "suggestedCaptions": [
+        "여기 주목!",
+        "핵심 포인트",
+        "이거 중요해요",
+        "놓치지 마세요"
+      ]
+    },
+    {
+      "id": "cat-blog-wink",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 윙크 인사",
+      "file": "cat-blog-wink.png",
+      "sourceFile": "cat-blog-wink.png",
+      "defaultCaption": "안녕하세요~",
+      "suggestedCaptions": [
+        "안녕하세요~",
+        "반가워요!",
+        "오늘도 화이팅",
+        "또 만나요 ♥"
+      ]
+    },
+    {
+      "id": "cat-camera",
+      "character": "cat",
+      "theme": "일상",
+      "name": "엄마 사진 기록",
+      "file": "cat-camera.png",
+      "sourceFile": "cat-camera.jpg",
+      "defaultCaption": "남는 건\n사진뿐",
+      "suggestedCaptions": [
+        "남는 건\n사진뿐",
+        "오늘의 기록",
+        "찰칵찰칵",
+        "내돈내산 리뷰"
+      ]
+    },
+    {
+      "id": "cat-coffee",
+      "character": "cat",
+      "theme": "일상",
+      "name": "엄마 커피 힐링",
+      "file": "cat-coffee.png",
+      "sourceFile": "cat-coffee.jpg",
+      "defaultCaption": "잠깐 힐링~",
+      "suggestedCaptions": [
+        "잠깐 힐링~",
+        "커피 수혈",
+        "여유로운 오후",
+        "육퇴 후 한잔"
+      ]
+    },
+    {
+      "id": "cat-cook-grocery",
+      "character": "cat",
+      "theme": "음식요리",
+      "name": "엄마 장보기 완료",
+      "file": "cat-cook-grocery.png",
+      "sourceFile": "cat-cook-grocery.png",
+      "defaultCaption": "장보기 완료!",
+      "suggestedCaptions": [
+        "장보기 완료!",
+        "재료 준비 끝",
+        "마트 다녀왔어요",
+        "신선한 재료"
+      ]
+    },
+    {
+      "id": "cat-cook-prep",
+      "character": "cat",
+      "theme": "음식요리",
+      "name": "엄마 재료 손질",
+      "file": "cat-cook-prep.png",
+      "sourceFile": "cat-cook-prep.png",
+      "defaultCaption": "요리 시작!",
+      "suggestedCaptions": [
+        "요리 시작!",
+        "재료 손질 중",
+        "오늘의 레시피",
+        "정성 가득"
+      ]
+    },
+    {
+      "id": "cat-cooking",
+      "character": "cat",
+      "theme": "음식요리",
+      "name": "엄마 오늘의 집밥",
+      "file": "cat-cooking.png",
+      "sourceFile": "cat-cooking.jpg",
+      "defaultCaption": "오늘의 집밥",
+      "suggestedCaptions": [
+        "오늘의 집밥",
+        "초간단 레시피",
+        "엄마표 요리",
+        "뚝딱 완성!"
+      ]
+    },
+    {
+      "id": "cat-daily-laptop",
+      "character": "cat",
+      "theme": "일상",
+      "name": "엄마 블로그 작성 중",
+      "file": "cat-daily-laptop.png",
+      "sourceFile": "cat-daily-laptop.png",
+      "defaultCaption": "포스팅 중~",
+      "suggestedCaptions": [
+        "포스팅 중~",
+        "블로그 기록",
+        "열심히 정리!",
+        "공감 환영 ♥"
+      ]
+    },
+    {
+      "id": "cat-daily-shopping",
+      "character": "cat",
+      "theme": "일상",
+      "name": "엄마 쇼핑 신남",
+      "file": "cat-daily-shopping.png",
+      "sourceFile": "cat-daily-shopping.png",
+      "defaultCaption": "득템 완료!",
+      "suggestedCaptions": [
+        "득템 완료!",
+        "쇼핑은 즐거워",
+        "지름신 강림",
+        "오늘의 하울"
+      ]
+    },
+    {
+      "id": "cat-food-dessert",
+      "character": "cat",
+      "theme": "먹방",
+      "name": "엄마 디저트 행복",
+      "file": "cat-food-dessert.png",
+      "sourceFile": "cat-food-dessert.png",
+      "defaultCaption": "당 충전 완료!",
+      "suggestedCaptions": [
+        "당 충전 완료!",
+        "디저트 배 따로",
+        "달달구리 최고",
+        "카페 투어"
+      ]
+    },
+    {
+      "id": "cat-food-full",
+      "character": "cat",
+      "theme": "먹방",
+      "name": "엄마 배부름 꺼억",
+      "file": "cat-food-full.png",
+      "sourceFile": "cat-food-full.png",
+      "defaultCaption": "배불러~ 꺼억",
+      "suggestedCaptions": [
+        "배불러~ 꺼억",
+        "완그릇 완료",
+        "행복한 포만감",
+        "잘 먹었습니다"
+      ]
+    },
+    {
+      "id": "cat-food-melt",
+      "character": "cat",
+      "theme": "먹방",
+      "name": "엄마 존맛 감동",
+      "file": "cat-food-melt.png",
+      "sourceFile": "cat-food-melt.png",
+      "defaultCaption": "입에서 살살~",
+      "suggestedCaptions": [
+        "입에서 살살~",
+        "이 맛이야!!",
+        "인생 맛집",
+        "미친 맛"
+      ]
+    },
+    {
+      "id": "cat-food-noodles",
+      "character": "cat",
+      "theme": "먹방",
+      "name": "엄마 면치기 호로록",
+      "file": "cat-food-noodles.png",
+      "sourceFile": "cat-food-noodles.png",
+      "defaultCaption": "호로록~ 냠냠",
+      "suggestedCaptions": [
+        "호로록~ 냠냠",
+        "국물이 끝내줘요",
+        "면치기 각",
+        "오늘의 한끼"
+      ]
+    },
+    {
+      "id": "cat-gen-clap",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 박수 축하",
+      "file": "cat-gen-clap.png",
+      "sourceFile": "cat-gen-clap.png",
+      "defaultCaption": "짝짝짝!",
+      "suggestedCaptions": [
+        "짝짝짝!",
+        "축하해요!",
+        "최고예요!",
+        "완전 인정"
+      ]
+    },
+    {
+      "id": "cat-gen-curious",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 물음표 갸웃",
+      "file": "cat-gen-curious.png",
+      "sourceFile": "cat-gen-curious.png",
+      "defaultCaption": "궁금해요!",
+      "suggestedCaptions": [
+        "궁금해요!",
+        "이게 뭘까?",
+        "고민 중...",
+        "솔직히 이건?"
+      ]
+    },
+    {
+      "id": "cat-gen-heart",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 하트 뿅뿅",
+      "file": "cat-gen-heart.png",
+      "sourceFile": "cat-gen-heart.png",
+      "defaultCaption": "너무 좋아요!",
+      "suggestedCaptions": [
+        "너무 좋아요!",
+        "설렌다 ♥",
+        "사랑해요",
+        "취향 저격!"
+      ]
+    },
+    {
+      "id": "cat-gen-surprised",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 깜짝 놀람",
+      "file": "cat-gen-surprised.png",
+      "sourceFile": "cat-gen-surprised.png",
+      "defaultCaption": "대박!!",
+      "suggestedCaptions": [
+        "대박!!",
+        "깜짝이야!",
+        "헐 진짜?!",
+        "세상에나"
+      ]
+    },
+    {
+      "id": "cat-gen-sweat",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 진땀 당황",
+      "file": "cat-gen-sweat.png",
+      "sourceFile": "cat-gen-sweat.png",
+      "defaultCaption": "당황스럽네..",
+      "suggestedCaptions": [
+        "당황스럽네..",
+        "헉 실수!",
+        "땀 뻘뻘",
+        "어쩌지?!"
+      ]
+    },
+    {
+      "id": "cat-gen-teary",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 감동·글썽",
+      "file": "cat-gen-teary.png",
+      "sourceFile": "cat-gen-teary.png",
+      "defaultCaption": "감동이에요..",
+      "suggestedCaptions": [
+        "감동이에요..",
+        "눈물 찔끔",
+        "아쉬워요..",
+        "진짜 고마워요"
+      ]
+    },
+    {
+      "id": "cat-lamb-bicker",
+      "character": "family",
+      "theme": "육아",
+      "name": "모자 귀엽게 투닥투닥",
+      "file": "cat-lamb-bicker.png",
+      "sourceFile": "cat-lamb-bicker.png",
+      "defaultCaption": "현실 모자 케미",
+      "suggestedCaptions": [
+        "현실 모자 케미",
+        "초4 사춘기?",
+        "투닥투닥",
+        "그래도 사랑해"
+      ]
+    },
+    {
+      "id": "cat-lamb-highfive",
+      "character": "family",
+      "theme": "육아",
+      "name": "모자 하이파이브 칭찬",
+      "file": "cat-lamb-highfive.png",
+      "sourceFile": "cat-lamb-highfive.png",
+      "defaultCaption": "잘했어 최고!",
+      "suggestedCaptions": [
+        "잘했어 최고!",
+        "하이파이브!",
+        "미션 성공",
+        "우리 아들 짱"
+      ]
+    },
+    {
+      "id": "cat-lamb-homework",
+      "character": "family",
+      "theme": "공부",
+      "name": "모자 숙제 봐주기",
+      "file": "cat-lamb-homework.png",
+      "sourceFile": "cat-lamb-homework.png",
+      "defaultCaption": "같이 공부해요",
+      "suggestedCaptions": [
+        "같이 공부해요",
+        "초4 숙제 타임",
+        "엄마표 학습",
+        "열공 모자"
+      ]
+    },
+    {
+      "id": "cat-lamb-hug",
+      "character": "family",
+      "theme": "육아",
+      "name": "모자 다정 포옹",
+      "file": "cat-lamb-hug.png",
+      "sourceFile": "cat-lamb-hug.png",
+      "defaultCaption": "사랑해 우리아들",
+      "suggestedCaptions": [
+        "사랑해 우리아들",
+        "엄마가 최고야",
+        "따뜻한 하루",
+        "육아 힐링"
+      ]
+    },
+    {
+      "id": "cat-lamb-peace",
+      "character": "family",
+      "theme": "범용",
+      "name": "모자 나란히 브이",
+      "file": "cat-lamb-peace.png",
+      "sourceFile": "cat-lamb-peace.png",
+      "defaultCaption": "오늘도 브이!",
+      "suggestedCaptions": [
+        "오늘도 브이!",
+        "모자 인증샷",
+        "기분 최고~",
+        "다정한 투샷"
+      ]
+    },
+    {
+      "id": "cat-lamb-photo",
+      "character": "family",
+      "theme": "일상",
+      "name": "엄마가 아들 찰칵",
+      "file": "cat-lamb-photo.png",
+      "sourceFile": "cat-lamb-photo.png",
+      "defaultCaption": "추억 찰칵!",
+      "suggestedCaptions": [
+        "추억 찰칵!",
+        "성장 기록",
+        "귀여운 순간",
+        "남는 건 사진뿐"
+      ]
+    },
+    {
+      "id": "cat-lamb-reading",
+      "character": "family",
+      "theme": "공부",
+      "name": "모자 함께 독서",
+      "file": "cat-lamb-reading.png",
+      "sourceFile": "cat-lamb-reading.png",
+      "defaultCaption": "독서 타임~",
+      "suggestedCaptions": [
+        "독서 타임~",
+        "함께 책 읽기",
+        "초4 추천도서",
+        "조용한 힐링"
+      ]
+    },
+    {
+      "id": "cat-lamb-walk",
+      "character": "family",
+      "theme": "육아",
+      "name": "모자 손잡고 등교·산책",
+      "file": "cat-lamb-walk.png",
+      "sourceFile": "cat-lamb-walk.png",
+      "defaultCaption": "함께 걸어요~",
+      "suggestedCaptions": [
+        "함께 걸어요~",
+        "등굣길 기록",
+        "동네 산책",
+        "오늘도 씩씩하게"
+      ]
+    },
+    {
+      "id": "cat-mukbang",
+      "character": "cat",
+      "theme": "먹방",
+      "name": "엄마 먹방 반짝",
+      "file": "cat-mukbang.png",
+      "sourceFile": "cat-mukbang.jpg",
+      "defaultCaption": "어머 이건\n먹어야해!",
+      "suggestedCaptions": [
+        "어머 이건\n먹어야해!",
+        "맛있또!",
+        "또 먹고싶다",
+        "비주얼 미쳤다!!"
+      ]
+    },
+    {
+      "id": "cat-parent-tired",
+      "character": "cat",
+      "theme": "육아",
+      "name": "엄마 체력방전 육퇴기원",
+      "file": "cat-parent-tired.png",
+      "sourceFile": "cat-parent-tired.png",
+      "defaultCaption": "체력 방전...",
+      "suggestedCaptions": [
+        "체력 방전...",
+        "육퇴 기원",
+        "오늘도 불태웠다",
+        "엄마는 피곤해"
+      ]
+    },
+    {
+      "id": "cat-recommend",
+      "character": "cat",
+      "theme": "리뷰",
+      "name": "엄마 강추 리뷰",
+      "file": "cat-recommend.png",
+      "sourceFile": "cat-recommend.jpg",
+      "defaultCaption": "강추!!",
+      "suggestedCaptions": [
+        "강추!!",
+        "만족도 100%",
+        "재구매 의사 O",
+        "진짜 좋아요"
+      ]
+    },
+    {
+      "id": "cat-rev-inspect",
+      "character": "cat",
+      "theme": "리뷰",
+      "name": "엄마 돋보기 꼼꼼리뷰",
+      "file": "cat-rev-inspect.png",
+      "sourceFile": "cat-rev-inspect.png",
+      "defaultCaption": "꼼꼼 비교!",
+      "suggestedCaptions": [
+        "꼼꼼 비교!",
+        "장단점 정리",
+        "자세히 볼까요",
+        "솔직 검증"
+      ]
+    },
+    {
+      "id": "cat-rev-price",
+      "character": "cat",
+      "theme": "리뷰",
+      "name": "엄마 가격 사악 텅장",
+      "file": "cat-rev-price.png",
+      "sourceFile": "cat-rev-price.png",
+      "defaultCaption": "가격이 사악..",
+      "suggestedCaptions": [
+        "가격이 사악..",
+        "내 지갑 눈감아",
+        "가성비는 글쎄",
+        "텅장 주의"
+      ]
+    },
+    {
+      "id": "cat-rev-stars",
+      "character": "cat",
+      "theme": "리뷰",
+      "name": "엄마 별점 5개 추천",
+      "file": "cat-rev-stars.png",
+      "sourceFile": "cat-rev-stars.png",
+      "defaultCaption": "별 다섯 개!",
+      "suggestedCaptions": [
+        "별 다섯 개!",
+        "재구매 100%",
+        "찐추천템",
+        "만족도 최상"
+      ]
+    },
+    {
+      "id": "family-full",
+      "character": "family",
+      "theme": "먹방",
+      "name": "세 식구 배부름 눕방",
+      "file": "family-full.png",
+      "sourceFile": "family-full.png",
+      "defaultCaption": "배 터지겠다~",
+      "suggestedCaptions": [
+        "배 터지겠다~",
+        "완벽한 한 끼",
+        "배불러 행복해",
+        "꺼억~"
+      ]
+    },
+    {
+      "id": "family-greeting",
+      "character": "family",
+      "theme": "육아",
+      "name": "세 식구 인사",
+      "file": "family-greeting.png",
+      "sourceFile": "family-greeting.jpg",
+      "defaultCaption": "오늘도 감사해요",
+      "suggestedCaptions": [
+        "오늘도 감사해요",
+        "또 놀러오세요",
+        "안녕하세요!",
+        "우리 가족 일상"
+      ]
+    },
+    {
+      "id": "family-meal",
+      "character": "family",
+      "theme": "먹방",
+      "name": "세 식구 식탁 외식",
+      "file": "family-meal.png",
+      "sourceFile": "family-meal.png",
+      "defaultCaption": "가족 외식!",
+      "suggestedCaptions": [
+        "가족 외식!",
+        "다 같이 냠냠",
+        "행복한 식사",
+        "오늘의 만찬"
+      ]
+    },
+    {
+      "id": "family-party",
+      "character": "family",
+      "theme": "먹방",
+      "name": "세 식구 치킨·피자 파티",
+      "file": "family-party.png",
+      "sourceFile": "family-party.png",
+      "defaultCaption": "불금 파티!!",
+      "suggestedCaptions": [
+        "불금 파티!!",
+        "피자 치킨 데이",
+        "주말엔 배달",
+        "세 식구 먹방"
+      ]
+    },
+    {
+      "id": "family-unboxing",
+      "character": "family",
+      "theme": "리뷰",
+      "name": "세 식구 언박싱",
+      "file": "family-unboxing.png",
+      "sourceFile": "family-unboxing.jpg",
+      "defaultCaption": "두근두근\n언박싱!",
+      "suggestedCaptions": [
+        "두근두근\n언박싱!",
+        "내돈내산 도착",
+        "택배 왔다!",
+        "솔직 리뷰"
+      ]
+    },
+    {
+      "id": "family-waiting",
+      "character": "family",
+      "theme": "먹방",
+      "name": "세 식구 웨이팅 필수",
+      "file": "family-waiting.png",
+      "sourceFile": "family-waiting.png",
+      "defaultCaption": "웨이팅 필수!",
+      "suggestedCaptions": [
+        "웨이팅 필수!",
+        "줄 서는 맛집",
+        "핫플 인정",
+        "세 식구 출동"
+      ]
+    },
+    {
+      "id": "lamb-backpack",
+      "character": "lamb",
+      "theme": "육아",
+      "name": "아들 책가방 등교",
+      "file": "lamb-backpack.png",
+      "sourceFile": "lamb-backpack.jpg",
+      "defaultCaption": "신나는 하루!",
+      "suggestedCaptions": [
+        "신나는 하루!",
+        "학교 다녀올게요",
+        "나들이 출발~",
+        "초4 일상"
+      ]
+    },
+    {
+      "id": "lamb-cooking",
+      "character": "lamb",
+      "theme": "음식요리",
+      "name": "꼬마 셰프 아들",
+      "file": "lamb-cooking.png",
+      "sourceFile": "lamb-cooking.jpg",
+      "defaultCaption": "꼬마 셰프!",
+      "suggestedCaptions": [
+        "꼬마 셰프!",
+        "아이랑 요리",
+        "간식 만들기",
+        "요리 성공!"
+      ]
+    },
+    {
+      "id": "lamb-daily-play",
+      "character": "lamb",
+      "theme": "일상",
+      "name": "아들 자유시간 휴식",
+      "file": "lamb-daily-play.png",
+      "sourceFile": "lamb-daily-play.png",
+      "defaultCaption": "자유시간!",
+      "suggestedCaptions": [
+        "자유시간!",
+        "잠깐 휴식",
+        "주말 만세",
+        "힐링 타임"
+      ]
+    },
+    {
+      "id": "lamb-daily-sleep",
+      "character": "lamb",
+      "theme": "육아",
+      "name": "아들 이불 속 꿀잠",
+      "file": "lamb-daily-sleep.png",
+      "sourceFile": "lamb-daily-sleep.png",
+      "defaultCaption": "꿀잠 자요~",
+      "suggestedCaptions": [
+        "꿀잠 자요~",
+        "잘 자요",
+        "꿈나라 여행",
+        "육퇴 성공!"
+      ]
+    },
+    {
+      "id": "lamb-daily-sports",
+      "character": "lamb",
+      "theme": "육아",
+      "name": "아들 체육·축구 신남",
+      "file": "lamb-daily-sports.png",
+      "sourceFile": "lamb-daily-sports.png",
+      "defaultCaption": "신나게 뛰자!",
+      "suggestedCaptions": [
+        "신나게 뛰자!",
+        "체력 뿜뿜",
+        "주말 운동",
+        "초4 에너지"
+      ]
+    },
+    {
+      "id": "lamb-food-snack",
+      "character": "lamb",
+      "theme": "먹방",
+      "name": "아들 간식 딸기우유",
+      "file": "lamb-food-snack.png",
+      "sourceFile": "lamb-food-snack.png",
+      "defaultCaption": "간식 타임!",
+      "suggestedCaptions": [
+        "간식 타임!",
+        "당 충전~",
+        "우유 호로록",
+        "하교 후 간식"
+      ]
+    },
+    {
+      "id": "lamb-gen-curious",
+      "character": "lamb",
+      "theme": "범용",
+      "name": "아들 반짝 궁금",
+      "file": "lamb-gen-curious.png",
+      "sourceFile": "lamb-gen-curious.png",
+      "defaultCaption": "이게 뭐예요?",
+      "suggestedCaptions": [
+        "이게 뭐예요?",
+        "궁금해!",
+        "오 신기하다",
+        "우와~"
+      ]
+    },
+    {
+      "id": "lamb-gen-heart",
+      "character": "lamb",
+      "theme": "범용",
+      "name": "아들 하트 꼬옥",
+      "file": "lamb-gen-heart.png",
+      "sourceFile": "lamb-gen-heart.png",
+      "defaultCaption": "사랑해요 ♥",
+      "suggestedCaptions": [
+        "사랑해요 ♥",
+        "고마워요!",
+        "너무 좋아",
+        "심쿵!"
+      ]
+    },
+    {
+      "id": "lamb-gen-pout",
+      "character": "lamb",
+      "theme": "범용",
+      "name": "아들 볼빵빵 삐짐",
+      "file": "lamb-gen-pout.png",
+      "sourceFile": "lamb-gen-pout.png",
+      "defaultCaption": "흥! 삐졌어",
+      "suggestedCaptions": [
+        "흥! 삐졌어",
+        "아쉬워...",
+        "그건 좀...",
+        "시무룩"
+      ]
+    },
+    {
+      "id": "lamb-gen-sleepy",
+      "character": "lamb",
+      "theme": "범용",
+      "name": "아들 졸림 꾸벅",
+      "file": "lamb-gen-sleepy.png",
+      "sourceFile": "lamb-gen-sleepy.png",
+      "defaultCaption": "졸려요...",
+      "suggestedCaptions": [
+        "졸려요...",
+        "피곤해~",
+        "자고 싶다",
+        "꿈나라 직전"
+      ]
+    },
+    {
+      "id": "lamb-gen-thumbsup",
+      "character": "lamb",
+      "theme": "범용",
+      "name": "아들 엄지척 최고",
+      "file": "lamb-gen-thumbsup.png",
+      "sourceFile": "lamb-gen-thumbsup.png",
+      "defaultCaption": "완전 최고!",
+      "suggestedCaptions": [
+        "완전 최고!",
+        "인정!!",
+        "굿굿!",
+        "강추해요"
+      ]
+    },
+    {
+      "id": "lamb-gen-yay",
+      "character": "lamb",
+      "theme": "범용",
+      "name": "아들 만세 신남",
+      "file": "lamb-gen-yay.png",
+      "sourceFile": "lamb-gen-yay.png",
+      "defaultCaption": "야호! 신난다!",
+      "suggestedCaptions": [
+        "야호! 신난다!",
+        "최고야!!",
+        "기분 좋아~",
+        "매우 신남"
+      ]
+    },
+    {
+      "id": "lamb-study-hard",
+      "character": "lamb",
+      "theme": "공부",
+      "name": "아들 문제집 어려워",
+      "file": "lamb-study-hard.png",
+      "sourceFile": "lamb-study-hard.png",
+      "defaultCaption": "어렵다...",
+      "suggestedCaptions": [
+        "어렵다...",
+        "복습 시급!",
+        "머리 아파요",
+        "이게 맞나?"
+      ]
+    },
+    {
+      "id": "lamb-study-success",
+      "character": "lamb",
+      "theme": "공부",
+      "name": "아들 100점 숙제끝",
+      "file": "lamb-study-success.png",
+      "sourceFile": "lamb-study-success.png",
+      "defaultCaption": "숙제 끝!!",
+      "suggestedCaptions": [
+        "숙제 끝!!",
+        "칭찬해 주세요",
+        "오늘 공부 완료",
+        "성공했다!"
+      ]
+    },
+    {
+      "id": "lamb-study",
+      "character": "lamb",
+      "theme": "공부",
+      "name": "초4 아들 열공",
+      "file": "lamb-study.png",
+      "sourceFile": "lamb-study.jpg",
+      "defaultCaption": "열공 모드!",
+      "suggestedCaptions": [
+        "열공 모드!",
+        "초4 공부 기록",
+        "오늘도 화이팅",
+        "숙제 끝내자!"
+      ]
+    },
+    {
+      "id": "lamb-yummy",
+      "character": "lamb",
+      "theme": "먹방",
+      "name": "아들 냠냠 행복",
+      "file": "lamb-yummy.png",
+      "sourceFile": "lamb-yummy.jpg",
+      "defaultCaption": "엄마 최고!",
+      "suggestedCaptions": [
+        "엄마 최고!",
+        "너무 맛있어~",
+        "간식 타임",
+        "입안 가득 행복"
+      ]
+    },
+    {
+      "id": "raccoon-daily-bags",
+      "character": "raccoon",
+      "theme": "일상",
+      "name": "아빠 짐꾼 쇼핑백",
+      "file": "raccoon-daily-bags.png",
+      "sourceFile": "raccoon-daily-bags.png",
+      "defaultCaption": "짐은 아빠에게!",
+      "suggestedCaptions": [
+        "짐은 아빠에게!",
+        "장보기 완수",
+        "든든한 남편",
+        "한가득 샀어요"
+      ]
+    },
+    {
+      "id": "raccoon-daily-chores",
+      "character": "raccoon",
+      "theme": "일상",
+      "name": "아빠 설거지 집안일",
+      "file": "raccoon-daily-chores.png",
+      "sourceFile": "raccoon-daily-chores.png",
+      "defaultCaption": "설거지 담당!",
+      "suggestedCaptions": [
+        "설거지 담당!",
+        "집안일 완료",
+        "아빠 찬스",
+        "깔끔하게 쓱싹"
+      ]
+    },
+    {
+      "id": "raccoon-daily-travel",
+      "character": "raccoon",
+      "theme": "일상",
+      "name": "아빠 여행 캐리어 출발",
+      "file": "raccoon-daily-travel.png",
+      "sourceFile": "raccoon-daily-travel.png",
+      "defaultCaption": "떠나자!",
+      "suggestedCaptions": [
+        "떠나자!",
+        "가족여행 출발",
+        "짐 싸기 완료",
+        "주말 나들이"
+      ]
+    },
+    {
+      "id": "raccoon-drive",
+      "character": "raccoon",
+      "theme": "일상",
+      "name": "아빠 핫플투어",
+      "file": "raccoon-drive.png",
+      "sourceFile": "raccoon-drive.jpg",
+      "defaultCaption": "핫플투어!",
+      "suggestedCaptions": [
+        "핫플투어!",
+        "주말 나들이",
+        "떠나자~!",
+        "아빠 운전 찬스"
+      ]
+    },
+    {
+      "id": "raccoon-food-bbq",
+      "character": "raccoon",
+      "theme": "먹방",
+      "name": "아빠 고기 굽기 장인",
+      "file": "raccoon-food-bbq.png",
+      "sourceFile": "raccoon-food-bbq.png",
+      "defaultCaption": "저기압일땐\n고기앞으로!",
+      "suggestedCaptions": [
+        "저기압일땐\n고기앞으로!",
+        "고기 굽기 장인",
+        "지글지글~",
+        "오늘 저녁 고기!"
+      ]
+    },
+    {
+      "id": "raccoon-food-night",
+      "character": "raccoon",
+      "theme": "먹방",
+      "name": "아빠 야식 힐링 타임",
+      "file": "raccoon-food-night.png",
+      "sourceFile": "raccoon-food-night.png",
+      "defaultCaption": "오늘 하루 끝!",
+      "suggestedCaptions": [
+        "오늘 하루 끝!",
+        "시원하게 한잔",
+        "야식 타임",
+        "수고했어요"
+      ]
+    },
+    {
+      "id": "raccoon-gen-cheer",
+      "character": "raccoon",
+      "theme": "범용",
+      "name": "아빠 하트 응원",
+      "file": "raccoon-gen-cheer.png",
+      "sourceFile": "raccoon-gen-cheer.png",
+      "defaultCaption": "항상 응원해!",
+      "suggestedCaptions": [
+        "항상 응원해!",
+        "화이팅!!",
+        "고생했어요",
+        "든든한 아빠"
+      ]
+    },
+    {
+      "id": "raccoon-gen-cool",
+      "character": "raccoon",
+      "theme": "범용",
+      "name": "아빠 선글라스 멋짐",
+      "file": "raccoon-gen-cool.png",
+      "sourceFile": "raccoon-gen-cool.png",
+      "defaultCaption": "나 좀 멋지죠?",
+      "suggestedCaptions": [
+        "나 좀 멋지죠?",
+        "여유 만점",
+        "쿨하게 해결",
+        "휴가 모드"
+      ]
+    },
+    {
+      "id": "raccoon-gen-laugh",
+      "character": "raccoon",
+      "theme": "범용",
+      "name": "아빠 하하 폭소",
+      "file": "raccoon-gen-laugh.png",
+      "sourceFile": "raccoon-gen-laugh.png",
+      "defaultCaption": "빵 터졌어요!",
+      "suggestedCaptions": [
+        "빵 터졌어요!",
+        "하하하!",
+        "너무 웃겨",
+        "유쾌한 하루"
+      ]
+    },
+    {
+      "id": "raccoon-gen-nod",
+      "character": "raccoon",
+      "theme": "범용",
+      "name": "아빠 끄덕 공감",
+      "file": "raccoon-gen-nod.png",
+      "sourceFile": "raccoon-gen-nod.png",
+      "defaultCaption": "완전 공감!",
+      "suggestedCaptions": [
+        "완전 공감!",
+        "맞아요 맞아",
+        "그렇구나~",
+        "이해 완료"
+      ]
+    },
+    {
+      "id": "raccoon-gen-sweat",
+      "character": "raccoon",
+      "theme": "범용",
+      "name": "아빠 진땀 뻘뻘",
+      "file": "raccoon-gen-sweat.png",
+      "sourceFile": "raccoon-gen-sweat.png",
+      "defaultCaption": "진땀 나네..",
+      "suggestedCaptions": [
+        "진땀 나네..",
+        "헉 어쩌지",
+        "힘들다..",
+        "체력 방전"
+      ]
+    },
+    {
+      "id": "raccoon-gen-thumbsup",
+      "character": "raccoon",
+      "theme": "범용",
+      "name": "아빠 엄지척 인정",
+      "file": "raccoon-gen-thumbsup.png",
+      "sourceFile": "raccoon-gen-thumbsup.png",
+      "defaultCaption": "아빠 인정!",
+      "suggestedCaptions": [
+        "아빠 인정!",
+        "최고네요!",
+        "굿 초이스",
+        "강추합니다"
+      ]
+    },
+    {
+      "id": "raccoon-rev-wallet",
+      "character": "raccoon",
+      "theme": "리뷰",
+      "name": "아빠 내돈내산 지갑",
+      "file": "raccoon-rev-wallet.png",
+      "sourceFile": "raccoon-rev-wallet.png",
+      "defaultCaption": "내돈내산!",
+      "suggestedCaptions": [
+        "내돈내산!",
+        "아빠가 쏜다!",
+        "솔직 리뷰",
+        "지갑 열었다"
+      ]
+    },
+    {
+      "id": "raccoon-study",
+      "character": "raccoon",
+      "theme": "공부",
+      "name": "아빠 꿀팁 메모",
+      "file": "raccoon-study.png",
+      "sourceFile": "raccoon-study.jpg",
+      "defaultCaption": "꿀팁 정리",
+      "suggestedCaptions": [
+        "꿀팁 정리",
+        "메모 필수!",
+        "솔직 후기",
+        "핵심 요약"
+      ]
+    }
+  ]
+}

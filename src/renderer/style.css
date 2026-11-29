@@ -39,6 +39,8 @@ fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
 label { display: flex; align-items: center; gap: 6px; }
 
 main { display: flex; flex-direction: column; height: 100vh; }
+.app-body { flex: 1; min-height: 0; display: flex; }
+.app-content { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 
 /* Toolbar */
 .toolbar {
@@ -67,10 +69,26 @@ main { display: flex; flex-direction: column; height: 100vh; }
 .settings-result { display: flex; justify-content: space-between; padding-top: 10px; border-top: 1px solid var(--line); color: var(--muted); }
 .settings-result strong { color: var(--text); font-weight: 600; }
 
-/* Mode tabs */
-.mode-tabs { display: flex; padding: 2px; gap: 2px; border-radius: 8px; background: var(--surface-2); border: 1px solid var(--line); }
-.mode-tabs button { height: 28px; border: 0; background: none; color: var(--muted); font-weight: 600; }
-.mode-tabs button[aria-selected=true] { background: var(--surface); color: var(--accent); box-shadow: 0 1px 3px #1a1f2b26; }
+/* Left mode rail */
+.mode-rail {
+  flex: none; width: 64px; display: flex; flex-direction: column; gap: 4px; padding: 8px 6px;
+  background: var(--surface-2); border-right: 1px solid var(--line);
+}
+.mode-rail button {
+  position: relative; width: 100%; height: auto; padding: 7px 2px; border: 0; border-radius: 8px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  background: none; color: var(--muted); font-size: 11px; font-weight: 500; line-height: 1.2;
+}
+.mode-rail button:hover:not(:disabled) { background: var(--bg); color: var(--text); }
+.mode-rail button[aria-selected=true] { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.mode-rail button[aria-selected=true]::before {
+  content: ''; position: absolute; left: -6px; top: 8px; bottom: 8px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--accent);
+}
+.mode-rail button svg { flex: none; }
+.mode-rail button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rail-sep { height: 1px; margin: 4px 6px; background: var(--line); flex: none; }
+.toolbar-mode { padding-left: 8px; border-left: 1px solid var(--line); font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .photo-tools { display: contents; }
 
 /* GIF maker */
@@ -395,29 +413,16 @@ aside .thumb-panel[aria-label=꾸미기] { flex: none; max-height: 52%; border-b
 .show-photo { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .thumb-format { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .thumb-format select { height: 30px; }
-/* Windows' Malgun Gothic is wider than macOS fonts. With six mode tabs, compact the toolbar in steps so macOS keeps >=80px spare room at every width (760, 1024, 1180, 1280) and Windows never overflows:
-   <=1460px uses short tab names; <=1240px drops the title, settings summary and long tool labels; <=960px compacts the remaining labels (names kept in aria-label) and narrows the sidebar for 760px. */
-@media (max-width: 1460px) {
-  .toolbar .mode-tabs button { padding: 0 8px; }
-  .mode-tabs .label { display: none; }
-  .mode-tabs .label-short { display: inline; }
-}
-@media (max-width: 1240px) {
-  .toolbar { gap: 4px; padding: 6px 6px; }
-  .toolbar-group { padding-left: 5px; }
-  .toolbar button:not(.icon) { padding: 0 7px; }
-  .toolbar .mode-tabs button { padding: 0 5px; font-size: 12px; }
-  .toolbar h1 { display: none; }
-  .settings-toggle .summary { display: none; }
-  .draw-toggle .label, .text-toggle .label { display: none; }
-  .draw-toggle .label-short { display: inline; }
-}
+/* Windows' Malgun Gothic is wider than macOS fonts. With mode tabs moved to the 64px left rail,
+   1024px+ shows full toolbar labels; <=960px (down to 760px) compacts toolbar labels and narrows the sidebar
+   so macOS keeps >=80px spare room at every width (760, 1024, 1180) and Windows never overflows. */
 @media (max-width: 960px) {
-  .toolbar .mode-tabs button { padding: 0 4px; }
-  .draw-toggle .label-short { display: none; }
-  .folder-open .label-short, .photo-open .label-short, .thumb-copy .label-short, .thumb-save .label-short { display: inline; }
-  .settings-toggle .label-short { display: inline-block; }
-  .folder-open .label, .photo-open .label, .settings-toggle .label, .thumb-copy .label, .thumb-save .label { display: none; }
+  .toolbar { gap: 5px; padding: 6px 8px; }
+  .toolbar-group { padding-left: 5px; }
+  .toolbar button:not(.icon) { padding: 0 8px; }
+  .settings-toggle .summary { display: none; }
+  .draw-toggle .label, .photo-open .label, .folder-open .label, .thumb-copy .label, .thumb-save .label { display: none; }
+  .draw-toggle .label-short, .photo-open .label-short, .folder-open .label-short, .thumb-copy .label-short, .thumb-save .label-short { display: inline; }
   .text-fields .field-row .segmented.three { grid-template-columns: repeat(3, 24px); }
   .text-fields .color-label { display: none; }
   .text-fields .bold-toggle { width: 26px; }

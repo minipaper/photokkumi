@@ -162,16 +162,18 @@ test('사진 합치기: 2×2·세로 이어붙이기 저장 픽셀, 편집 반�
   expect(mismatch.result).toEqual({ ok: false, error: '합친 사진의 크기가 요청과 다릅니다.' })
   expect(await page.locator('.photo-item').count()).toBe(4)
 
-  // The smallest window: five mode tabs and the collage panel fit without clipping or scrolling.
+  // The smallest window: the left mode rail and the collage panel fit without clipping or scrolling.
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(760, 580))
   await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(580)
   const layout = await page.evaluate(() => {
     const overflow = (element: Element | null) => !!element && element.scrollHeight > element.clientHeight + 1
-    const tabs = [...document.querySelectorAll('.mode-tabs button')]
+    const rail = document.querySelector('.mode-rail')!
+    const tabs = [...rail.querySelectorAll('button')]
     const toolbar = document.querySelector('.toolbar')!
     return {
       page: document.documentElement.scrollHeight > window.innerHeight || document.documentElement.scrollWidth > window.innerWidth,
       aside: overflow(document.querySelector('.collage-side')), panel: overflow(document.querySelector('.collage-panel')),
+      rail: rail.scrollHeight > rail.clientHeight + 1 || rail.scrollWidth > rail.clientWidth + 1,
       toolbar: toolbar.scrollWidth > toolbar.clientWidth + 1 || toolbar.getBoundingClientRect().height > 52,
       tabs: tabs.some(item => item.scrollWidth > item.clientWidth + 1),
       stage: document.querySelector('[data-testid=collage-stage]')!.getBoundingClientRect().height,
@@ -181,7 +183,7 @@ test('사진 합치기: 2×2·세로 이어붙이기 저장 픽셀, 편집 반�
   })
   test.info().annotations.push({ type: 'min-window', description: JSON.stringify(layout) })
   await page.screenshot({ path: test.info().outputPath('collage-minimum-window.png') })
-  expect(layout).toMatchObject({ page: false, aside: false, panel: false, toolbar: false, tabs: false })
+  expect(layout).toMatchObject({ page: false, aside: false, panel: false, rail: false, toolbar: false, tabs: false })
   expect(layout.stage).toBeGreaterThan(200)
   expect(layout.spare).toBeGreaterThanOrEqual(16)
   expect(await page.getByRole('tab', { name: '사진 합치기' }).evaluate(element => (element as HTMLElement).innerText)).toBe('합치기')

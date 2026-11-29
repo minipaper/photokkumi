@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type DragEvent } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent, type DragEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ImageAsset, PhotoApi, PhotoInfo, Placement, RegionShape, RegionStyle } from '../shared/model'
 import { validPlacement } from '../shared/model'
@@ -49,7 +49,16 @@ function selectedKind(scene: Scene): 'stickers' | 'regions' | 'text' | 'shapes' 
 }
 
 declare global { interface Window { photokkumi: PhotoApi } }
-type Mode = 'photo' | 'gif' | 'thumb' | 'maker' | 'emoticon' | 'collage'
+type Mode = 'photo' | 'collage' | 'gif' | 'thumb' | 'maker' | 'emoticon'
+interface ModeItem { id: Mode; label: string; name: string; group: 'photo' | 'blog'; icon: string }
+const MODES: readonly ModeItem[] = [
+  { id: 'photo', label: '편집', name: '사진 편집', group: 'photo', icon: 'M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2z M7.2 9.5a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z M4.5 17l4.3-4.3 3 2.8 2.8-2.8 4.9 4.3' },
+  { id: 'collage', label: '합치기', name: '사진 합치기', group: 'photo', icon: 'M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2z M11.5 4.5v15 M11.5 12h9' },
+  { id: 'gif', label: '동영상', name: '동영상', group: 'photo', icon: 'M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 17V7A1.5 1.5 0 0 1 5 5.5z M10 9v6l5-3z' },
+  { id: 'thumb', label: '썸네일', name: '썸네일 만들기', group: 'blog', icon: 'M5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4z M4 13.5h16 M7.5 8.5h5 M7.5 16.8h9' },
+  { id: 'maker', label: '스티커', name: '스티커 만들기', group: 'blog', icon: 'M6 4h12a2 2 0 0 1 2 2v8l-6 6H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M14 20v-4.5a1.5 1.5 0 0 1 1.5-1.5H20' },
+  { id: 'emoticon', label: '이모티콘', name: '이모티콘 만들기', group: 'blog', icon: 'M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0z M8.5 14a4 4 0 0 0 7 0 M9 9.8h.01 M15 9.8h.01' }
+]
 const THUMB = THUMB_SESSION_ID
 const blobUrl = (blob: Blob) => new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result as string); reader.onerror = () => reject(new Error('미리보기를 만들 수 없습니다.')); reader.readAsDataURL(blob) })
 interface DecodedAsset extends Omit<ImageAsset, 'bytes'> { bitmap: ImageBitmap }
@@ -926,6 +935,32 @@ function App() {
     const next = emptyHistory()
     currentHistory.current = next; setHistory(next); setDirty(false); setStatus('사진을 열어 시작하세요.')
   }
+  const railRefs = useRef<Partial<Record<Mode, HTMLButtonElement | null>>>({})
+  const modeDisabled = (id: Mode) => id === 'photo' ? (gifBusy || makerBusy || emoticonBusy || collageBusy)
+    : id === 'collage' ? (busy || gifBusy || makerBusy || emoticonBusy)
+    : id === 'gif' ? (busy || makerBusy || emoticonBusy || collageBusy)
+    : id === 'maker' ? (busy || gifBusy || emoticonBusy || collageBusy)
+    : id === 'emoticon' ? (busy || gifBusy || makerBusy || collageBusy)
+    : (busy || gifBusy || makerBusy || emoticonBusy || collageBusy)
+  function handleRailKey(event: KeyboardEvent<HTMLElement>) {
+    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+    const jump = event.key === 'Home' ? 0 : event.key === 'End' ? MODES.length - 1 : -1
+    if (!step && jump < 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    if (jump >= 0) {
+      for (let i = 0; i < MODES.length; i++) {
+        const next = MODES[jump === 0 ? i : MODES.length - 1 - i]
+        if (!modeDisabled(next.id)) { switchMode(next.id); railRefs.current[next.id]?.focus(); return }
+      }
+      return
+    }
+    const active = MODES.findIndex(item => item.id === mode)
+    for (let i = 1; i <= MODES.length; i++) {
+      const next = MODES[(active + step * i + MODES.length) % MODES.length]
+      if (!modeDisabled(next.id)) { switchMode(next.id); railRefs.current[next.id]?.focus(); return }
+    }
+  }
   const switchMode = (next: Mode) => {
     if (next === mode) return
     setSettingsOpen(false)
@@ -1175,16 +1210,22 @@ function App() {
         <button disabled={busy} autoFocus onClick={cancelClose}>취소</button>
       </div>
     </dialog>
+    <div className="app-body">
+    <nav className="mode-rail" role="tablist" aria-orientation="vertical" aria-label="작업 모드" onKeyDown={handleRailKey}>
+      {MODES.map((item, index) => <Fragment key={item.id}>
+        {index > 0 && item.group !== MODES[index - 1].group && <div className="rail-sep" role="separator" aria-hidden="true" />}
+        <button ref={node => { railRefs.current[item.id] = node }} role="tab" aria-label={item.name} title={item.name}
+          aria-selected={mode === item.id} tabIndex={mode === item.id ? 0 : -1} disabled={modeDisabled(item.id)}
+          onClick={() => switchMode(item.id)}>
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={item.icon} /></svg>
+          <span>{item.label}</span>
+        </button>
+      </Fragment>)}
+    </nav>
+    <div className="app-content">
     <header className="toolbar">
       <h1>포토꾸미</h1>
-      <div className="mode-tabs" role="tablist" aria-label="작업 모드">
-        <button role="tab" aria-label="사진 편집" aria-selected={mode === 'photo'} disabled={gifBusy || makerBusy || emoticonBusy || collageBusy} onClick={() => switchMode('photo')}><span className="label">사진 편집</span><span className="label-short">사진</span></button>
-        <button role="tab" aria-label="썸네일 만들기" aria-selected={mode === 'thumb'} disabled={busy || gifBusy || makerBusy || emoticonBusy || collageBusy} onClick={() => switchMode('thumb')}><span className="label">썸네일 만들기</span><span className="label-short">썸네일</span></button>
-        <button role="tab" aria-label="사진 합치기" aria-selected={mode === 'collage'} disabled={busy || gifBusy || makerBusy || emoticonBusy} onClick={() => switchMode('collage')}><span className="label">사진 합치기</span><span className="label-short">합치기</span></button>
-        <button role="tab" aria-label="스티커 만들기" aria-selected={mode === 'maker'} disabled={busy || gifBusy || emoticonBusy || collageBusy} onClick={() => switchMode('maker')}><span className="label">스티커 만들기</span><span className="label-short">스티커</span></button>
-        <button role="tab" aria-label="이모티콘 만들기" aria-selected={mode === 'emoticon'} disabled={busy || gifBusy || makerBusy || collageBusy} onClick={() => switchMode('emoticon')}><span className="label">이모티콘 만들기</span><span className="label-short">이모티콘</span></button>
-        <button role="tab" aria-label="동영상" aria-selected={mode === 'gif'} disabled={busy || makerBusy || emoticonBusy || collageBusy} onClick={() => switchMode('gif')}><span className="label">동영상</span><span className="label-short">영상</span></button>
-      </div>
+      {mode !== 'photo' && mode !== 'thumb' && <span className="toolbar-mode">{MODES.find(item => item.id === mode)?.name}</span>}
       <div className="photo-tools" hidden={mode !== 'thumb'}>
         <nav aria-label="썸네일 사진" className="toolbar-group">
           <button onClick={openThumbPhoto} disabled={busy} title="배경에 넣을 사진을 고릅니다">사진 넣기</button>
@@ -1436,6 +1477,8 @@ function App() {
         })}
       </div>
     </section>}
+    </div>
+    </div>
     <footer className="statusbar"><p role="status" aria-live="polite">{status || (mode === 'photo' && photo ? <span className="shortcuts">Ctrl+S 저장 · Ctrl+Z 실행 취소 · Ctrl+D 복제 · Delete 삭제 · B 블러·모자이크 · T 글자 · C 자르기 · Ctrl+휠 확대</span>
   : mode === 'thumb' ? <span className="shortcuts">Ctrl+S 썸네일 저장 · Ctrl+Z 실행 취소 · Ctrl+D 복제 · Delete 삭제 · T 글자</span>
   : mode === 'maker' ? <span className="shortcuts">Ctrl+S PNG로 저장 · 문장에서 [ ]로 감싼 글자는 강조됩니다</span>

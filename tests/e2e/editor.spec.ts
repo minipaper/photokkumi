@@ -1142,21 +1142,24 @@ test('최소 창 크기에서도 페이지·우측 패널은 스크롤하지 않
   })
   expect(crop).toEqual({ clipped: false, panel: false, aside: false })
   await expect(page.getByRole('button', { name: '완료', exact: true })).toBeInViewport()
-  // Every toolbar mode tab fits inside 760px width without horizontal overflow or wrapping.
-  const modeTabs = ['사진 편집', '썸네일 만들기', '사진 합치기', '스티커 만들기', '이모티콘 만들기', '동영상']
+  // Every mode in the left rail fits inside 760px width without horizontal overflow or wrapping.
+  const modeTabs = ['사진 편집', '사진 합치기', '동영상', '썸네일 만들기', '스티커 만들기', '이모티콘 만들기']
   for (const name of modeTabs) {
     await page.getByRole('tab', { name }).click()
     const fit = await page.evaluate(() => {
       const bar = document.querySelector('.toolbar')!
+      const rail = document.querySelector('.mode-rail')!
       return {
         pageX: document.documentElement.scrollWidth > window.innerWidth + 1,
         barX: bar.scrollWidth > bar.clientWidth + 1,
-        barHeight: bar.getBoundingClientRect().height
+        barHeight: bar.getBoundingClientRect().height,
+        railOverflow: rail.scrollHeight > rail.clientHeight + 1 || rail.scrollWidth > rail.clientWidth + 1
       }
     })
     expect(fit.pageX, `${name} pageX`).toBe(false)
     expect(fit.barX, `${name} barX`).toBe(false)
     expect(fit.barHeight, `${name} barHeight`).toBeLessThanOrEqual(52)
+    expect(fit.railOverflow, `${name} railOverflow`).toBe(false)
   }
 })
 
@@ -2592,17 +2595,37 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
   await expect(reopened.getByRole('textbox', { name: '이모티콘 문구', exact: true })).toHaveValue('고마워요')
 })
 
-test('6개 모드 탭에서 1024×768과 1180×820 창의 툴바가 넘치지 않고 한 줄로 유지된다', async () => {
-  const modes = ['사진 편집', '썸네일 만들기', '사진 합치기', '스티커 만들기', '이모티콘 만들기', '동영상'] as const
-  for (const [w, h] of [[1024, 768], [1180, 820]] as const) {
+test('왼쪽 모드 레일 탐색(위·아래 키)과 760×580·1024×768·1180×820 전 모드 툴바 여유 공간을 유지한다', async () => {
+  const modes = ['사진 편집', '사진 합치기', '동영상', '썸네일 만들기', '스티커 만들기', '이모티콘 만들기'] as const
+  const rail = page.getByRole('tablist', { name: '작업 모드' })
+  await expect(rail).toHaveAttribute('aria-orientation', 'vertical')
+  const railWidth = await rail.evaluate(node => Math.round(node.getBoundingClientRect().width))
+  expect(railWidth).toBe(64)
+
+  // ArrowDown / ArrowUp move through the vertical rail in order and wrap around.
+  const firstTab = rail.getByRole('tab', { name: modes[0], exact: true })
+  await firstTab.focus()
+  await page.keyboard.press('ArrowDown')
+  await expect(rail.getByRole('tab', { name: modes[1], exact: true })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('ArrowUp')
+  await expect(firstTab).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('ArrowUp')
+  await expect(rail.getByRole('tab', { name: modes[modes.length - 1], exact: true })).toHaveAttribute('aria-selected', 'true')
+  await page.keyboard.press('ArrowDown')
+  await expect(firstTab).toHaveAttribute('aria-selected', 'true')
+
+  const spares: Record<string, Record<string, number>> = {}
+  for (const [w, h] of [[760, 580], [1024, 768], [1180, 820]] as const) {
     await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0].setContentSize(width, height), [w, h])
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+    spares[`${w}x${h}`] = {}
     for (const name of modes) {
       const tab = page.getByRole('tab', { name, exact: true })
       await tab.click()
       await expect(tab).toHaveAttribute('aria-selected', 'true')
       const bar = await page.evaluate(() => {
         const toolbar = document.querySelector('.toolbar')!
+        const railNode = document.querySelector('.mode-rail')!
         const spacer = [...toolbar.querySelectorAll('.toolbar-spacer')].find(item => (item as HTMLElement).offsetParent)
         let spare: number
         if (spacer) {
@@ -2616,13 +2639,16 @@ test('6개 모드 탭에서 1024×768과 1180×820 창의 툴바가 넘치지 �
         return {
           wide: toolbar.scrollWidth > toolbar.clientWidth + 1,
           tall: toolbar.getBoundingClientRect().height > 52,
+          railOverflow: railNode.scrollHeight > railNode.clientHeight + 1 || railNode.scrollWidth > railNode.clientWidth + 1,
           scrollLeft: document.scrollingElement?.scrollLeft ?? 0,
-          spare
+          spare: Math.round(spare)
         }
       })
-      expect({ wide: bar.wide, tall: bar.tall, scrollLeft: bar.scrollLeft }, `${w}x${h} ${name}`).toEqual({ wide: false, tall: false, scrollLeft: 0 })
+      spares[`${w}x${h}`][name] = bar.spare
+      expect({ wide: bar.wide, tall: bar.tall, railOverflow: bar.railOverflow, scrollLeft: bar.scrollLeft }, `${w}x${h} ${name}`).toEqual({ wide: false, tall: false, railOverflow: false, scrollLeft: 0 })
       // Windows' Malgun Gothic is wider than macOS fonts: keep >=80px spare room on macOS so Windows fits too.
       if (process.platform === 'darwin') expect(bar.spare, `${w}x${h} ${name}`).toBeGreaterThanOrEqual(80)
     }
   }
+  test.info().annotations.push({ type: 'toolbar-spare', description: JSON.stringify(spares) })
 })

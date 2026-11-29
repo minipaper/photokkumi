@@ -10,7 +10,7 @@
   - `이모티콘 만들기` 첫 실행 시 `pk.emoticon`이 없으면 이전 `pk.makerExtra.caption`의 문구·글꼴·말풍선·테두리·위치 설정을 이관하되, 사진 라이브러리 UUID였던 `asset`은 비우고 첫 기본 프리셋으로 연다.
 - **기본 캐릭터 프리셋(읽기 전용)**:
   - 작성자(minipaper)가 AI 도구(Gemini·ChatGPT)를 활용해 제작한 가족 캐릭터(고양이·양·너구리·가족/조합) 73장을 사용자 승인 아래 앱에 번들(`src/renderer/public/emoticons/` + `manifest.json`, `schemaVersion: 1`). 오픈소스 라이선스는 적용되지 않으며, 포토꾸미로 만든 이모티콘의 블로그·SNS 게시(개인·수익 블로그 포함)는 자유롭게 허용하되 캐릭터 그림 파일 자체의 추출·재배포·판매·이모티콘 마켓 등록·AI 학습 사용은 금지한다(`src/renderer/public/emoticons/LICENSE.md`).
-  - 총 번들 용량: **9.35 MiB (9,808,602 bytes)** (최대 변 420px 알파 PNG, 15 MB 미만).
+  - 총 번들 용량: **12.04 MiB (12,628,753 bytes)** (최대 변 420px 알파 PNG, 15 MB 미만).
   - 시트 원본(`public/sheets/`), `my-character/`, `pilot/`, 타 작가 유료 샘플(`sample_emoticon.png`)은 포함하지 않는다.
   - `app://bundle/emoticons/` 경로에서 `.json`/`.png`/`.webp`만 허용한다(`src/main/security.ts`).
 - **내 캐릭터(사용자 풀, 사진 스티커와 완전 분리)**:
@@ -36,7 +36,7 @@ npm run emoticons:sync -- /path/to/emoticon-generator/public/stickers
 ```
 
 - 직접 들어 있는 `.png`/`.jpg`/`.jpeg`만 읽으며 `sample_emoticon.*`와 하위 폴더는 건너뛴다.
-- JPG는 `src/shared/picture-import.ts`의 `cutout` + `trimTransparent`로 흰 배경을 제거하고, PNG는 투명 여백을 잘라 긴 변 ≤420px로 축소해 저장한다.
+- 확장자가 아닌 픽셀 내용(가장자리 50% 이상이 불투명한 흰색 계열)으로 배경 제거 필요 여부를 판단해 `src/shared/picture-import.ts`의 `cutout` + `trimTransparent`로 투명화하고, 이미 투명한 PNG는 그대로 여백만 잘라 긴 변 ≤420px로 축소해 저장한다(`LICENSE.md`는 유지).
 - 형제 경로 `../../src/data/stickers.ts`가 있으면 한국어 제목·캐릭터·테마·추천 문구를 가져오고, 없으면 파일명(`cat-`, `lamb-`, `raccoon-`, `family-`, `cat-lamb-` 및 테마 접두사)에서 자동 유도한다.
 
 ## 제한

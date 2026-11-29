@@ -145,6 +145,19 @@ function deriveMeta(id, meta) {
   return { character, theme, name, defaultCaption, suggestedCaptions }
 }
 
+function needsCutout(image) {
+  const { data, width, height } = image
+  let borderTotal = 0, borderOpaqueWhite = 0
+  const check = (x, y) => {
+    const p = (y * width + x) * 4
+    borderTotal++
+    if (data[p + 3] > 200 && data[p] >= 220 && data[p + 1] >= 220 && data[p + 2] >= 220) borderOpaqueWhite++
+  }
+  for (let x = 0; x < width; x++) { check(x, 0); check(x, height - 1) }
+  for (let y = 1; y < height - 1; y++) { check(0, y); check(width - 1, y) }
+  return borderTotal > 0 && borderOpaqueWhite / borderTotal >= 0.5
+}
+
 async function main() {
   const sourceDir = resolve(process.argv[2] ?? DEFAULT_SOURCE)
   const entries = await fs.readdir(sourceDir, { withFileTypes: true })
@@ -167,6 +180,8 @@ async function main() {
 
   const items = []
   let totalBytes = 0
+  let cutoutCount = 0
+  let keptCount = 0
   for (const fileName of files) {
     const ext = extname(fileName).toLowerCase()
     const id = basename(fileName, ext).toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-|-$/g, '')
@@ -175,10 +190,16 @@ async function main() {
     let rgba
     if (ext === '.jpg' || ext === '.jpeg') {
       const decoded = jpeg.decode(raw, { useTArray: true })
-      rgba = cutout({ data: new Uint8ClampedArray(decoded.data), width: decoded.width, height: decoded.height }, { tolerance: CUTOUT_TOLERANCE, innerWhite: false })
+      rgba = { data: new Uint8ClampedArray(decoded.data), width: decoded.width, height: decoded.height }
     } else {
       const decoded = PNG.sync.read(raw)
       rgba = { data: new Uint8ClampedArray(decoded.data), width: decoded.width, height: decoded.height }
+    }
+    if (needsCutout(rgba)) {
+      rgba = cutout(rgba, { tolerance: CUTOUT_TOLERANCE, innerWhite: false })
+      cutoutCount++
+    } else {
+      keptCount++
     }
     const trimmed = trimTransparent(rgba, TRIM_PAD)
     if (!trimmed) {
@@ -209,7 +230,7 @@ async function main() {
   await fs.writeFile(join(OUT_DIR, 'manifest.json'), manifestBytes)
   totalBytes += manifestBytes.byteLength
 
-  process.stdout.write(`Synced ${items.length} emoticons from ${sourceDir} -> ${OUT_DIR} (${(totalBytes / 1024 / 1024).toFixed(2)} MiB, ${totalBytes} bytes)\n`)
+  process.stdout.write(`Synced ${items.length} emoticons (${cutoutCount} cut out, ${keptCount} already transparent) from ${sourceDir} -> ${OUT_DIR} (${(totalBytes / 1024 / 1024).toFixed(2)} MiB, ${totalBytes} bytes)\n`)
 }
 
 main().catch(error => {

@@ -40,6 +40,14 @@ describe('이모티콘 프리셋 manifest 검증', () => {
       const bytes = await readFile(join(dir, item.file))
       const decoded = PNG.sync.read(bytes)
       expect(Math.max(decoded.width, decoded.height), item.file).toBeLessThanOrEqual(512)
+      const alphaAt = (x: number, y: number) => decoded.data[(y * decoded.width + x) * 4 + 3]
+      for (const [x, y] of [[0, 0], [decoded.width - 1, 0], [0, decoded.height - 1], [decoded.width - 1, decoded.height - 1]]) {
+        expect(alphaAt(x, y), `${item.file} corner (${x},${y})`).toBe(0)
+      }
+      let transparent = 0
+      const total = decoded.width * decoded.height
+      for (let i = 3; i < decoded.data.length; i += 4) if (decoded.data[i] === 0) transparent++
+      expect(transparent / total, `${item.file} transparent ratio`).toBeGreaterThan(0.08)
     }
   })
 

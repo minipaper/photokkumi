@@ -38,6 +38,7 @@ import { PrefsStore, type WindowBounds } from './prefs'
 import { MAX_BACKUP_BYTES, validAssetId, validMetadata } from '../shared/library'
 import { validMakerLibraryRequest, validMakerRequest, type MakerRequest, type MakerSaveReceipt } from '../shared/sticker-maker'
 import { COLLAGE_JPEG_QUALITY, validCollageSaveRequest, type CollageSaveRequest } from '../shared/collage'
+import { safeInfoCardName, validInfoCardSaveRequest, type InfoCardSaveRequest } from '../shared/info-card'
 
 const profile = app.commandLine.getSwitchValue('user-data-dir')
 if (profile) { mkdirSync(resolve(profile), { recursive: true }); app.setPath('userData', resolve(profile)) }
@@ -453,6 +454,36 @@ async function saveMakerStickers(request: MakerRequest): Promise<MakerSaveReceip
   return { names, folderLabel: target }
 }
 
+/** Info card PNG: decoded and re-encoded (no incoming metadata copied), saved as <name>.png without overwriting. */
+async function saveInfoCard(request: InfoCardSaveRequest): Promise<SaveReceipt | null> {
+  if (!validInfoCardSaveRequest(request)) throw new Error('유효하지 않은 요약 카드 저장 요청입니다.')
+  if (request.png.byteLength > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
+  const info = inspectImage(request.png, 'photo', true)
+  const decoded = nativeImage.createFromBuffer(Buffer.from(request.png))
+  const size = decoded.getSize()
+  if (decoded.isEmpty() || size.width !== info.width || size.height !== info.height) throw new Error('요약 카드 이미지가 손상되었습니다.')
+  // Re-encode decoded pixels; nothing from the incoming PNG chunks is copied.
+  const encoded = decoded.toPNG()
+  if (!encoded.length || encoded.length > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
+  inspectImage(encoded, 'photo', true)
+  let directory = outputDirectory
+  if (!directory) {
+    const selected = await dialog.showOpenDialog(win!, { title: '요약 카드를 저장할 폴더', properties: ['openDirectory', 'createDirectory'] })
+    if (selected.canceled || !selected.filePaths[0]) return null
+    directory = selected.filePaths[0]
+  }
+  try {
+    const target = await realpath(directory)
+    const safeName = safeInfoCardName(request.name)
+    const name = basename(await saveUnique(target, `${safeName}.png`, encoded, '.png', ''))
+    setOutputDirectory(target)
+    return { name, folderLabel: target }
+  } catch (error) {
+    if (error instanceof SaveCleanupError) throw error
+    throw new Error('요약 카드를 저장하지 못했습니다. 폴더 권한·여유 공간을 확인하세요.', { cause: error })
+  }
+}
+
 /** Validates, decodes, re-encodes, and writes a PNG image to the system clipboard. */
 async function copyImage(png: Uint8Array): Promise<null> {
   if (!validCopyImageRequest(png)) throw new Error('유효하지 않은 클립보드 이미지입니다.')
@@ -594,17 +625,18 @@ app.whenReady().then(() => {
     !!win && webContents?.id === win.webContents.id && allowedPermission(permission, origin, pageUrl))
   for (const [channel, action] of [
     ['photo:choose', choosePhotos], ['photo:folder', choosePhotoFolder], ['output:folder', chooseOutputFolder], ['photo:save', save], ['photo:read', (id: string) => photos.read(id)],
-    ['photo:drop', dropFiles], ['photo:remove', removePhoto], ['thumb:save', saveThumbnail], ['collage:save', saveCollage], ['clipboard:copy-image', copyImage]
+    ['photo:drop', dropFiles], ['photo:remove', removePhoto], ['thumb:save', saveThumbnail], ['collage:save', saveCollage], ['card:save', saveInfoCard], ['clipboard:copy-image', copyImage]
   ] as const) {
     ipcMain.handle(channel, async (event, ...args: unknown[]): Promise<Result<unknown>> => {
       if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) {
         return { ok: false, error: '허용되지 않은 요청입니다.' }
       }
       if (busy) return { ok: false, error: '현재 작업이 끝난 뒤 다시 시도하세요.' }
-      if (!['photo:save', 'photo:read', 'photo:drop', 'photo:remove', 'thumb:save', 'collage:save', 'clipboard:copy-image'].includes(channel) && args.length) return { ok: false, error: '유효하지 않은 요청입니다.' }
+      if (!['photo:save', 'photo:read', 'photo:drop', 'photo:remove', 'thumb:save', 'collage:save', 'card:save', 'clipboard:copy-image'].includes(channel) && args.length) return { ok: false, error: '유효하지 않은 요청입니다.' }
       if (channel === 'clipboard:copy-image' && (args.length !== 1 || !validCopyImageRequest(args[0]))) return { ok: false, error: '유효하지 않은 클립보드 이미지입니다.' }
       if (channel === 'thumb:save' && (args.length !== 1 || !validThumbSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }
       if (channel === 'collage:save' && (args.length !== 1 || !validCollageSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }
+      if (channel === 'card:save' && (args.length !== 1 || !validInfoCardSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 요약 카드 저장 요청입니다.' }
       if (channel === 'photo:save' && (args.length !== 1 || !validSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }
       if (channel === 'photo:drop' && (args.length !== 1 || !validDroppedPaths(args[0]))) return { ok: false, error: '끌어 놓은 항목을 확인할 수 없습니다.' }
       if ((channel === 'photo:read' || channel === 'photo:remove') && (args.length !== 1 || !validAssetId(args[0]))) return { ok: false, error: '유효하지 않은 사진 요청입니다.' }

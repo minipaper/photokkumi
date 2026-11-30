@@ -214,7 +214,7 @@ test('안전한 창 설정·IPC 거부·잘못된 이미지 거부', async () =>
     return { sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration }
   })
   expect(prefs).toEqual({ sandbox: true, contextIsolation: true, nodeIntegration: false })
-  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addEmoticons', 'addMakerStickers', 'backupLibrary', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'choosePicture', 'copyImage', 'createGif', 'deleteEmoticon', 'deleteSticker', 'downloadUpdate', 'exportMp4', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listEmoticons', 'listStickers', 'loadVideo', 'locateGifTool', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'readEmoticon', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveMakerStickers', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateEmoticon', 'updateOutputSettings', 'updateSticker', 'useSticker'])
+  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addEmoticons', 'addMakerStickers', 'backupLibrary', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'choosePicture', 'copyImage', 'createGif', 'deleteEmoticon', 'deleteSticker', 'downloadUpdate', 'exportMp4', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listEmoticons', 'listStickers', 'loadVideo', 'locateGifTool', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'readEmoticon', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveInfoCard', 'saveMakerStickers', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateEmoticon', 'updateOutputSettings', 'updateSticker', 'useSticker'])
   expect(await page.evaluate(() => typeof (window as unknown as { require?: unknown }).require)).toBe('undefined')
   const invalid = await page.evaluate(() => window.photokkumi.saveImage({ photoId: '../../anything', png: new Uint8Array(), output: { format: 'png', resizeEnabled: false, resizeBasis: 'width', landscapeSize: 1600, portraitSize: 900, preventUpscale: true, quality: 100 } }))
   expect(invalid.ok).toBe(false)
@@ -1143,7 +1143,7 @@ test('최소 창 크기에서도 페이지·우측 패널은 스크롤하지 않
   expect(crop).toEqual({ clipped: false, panel: false, aside: false })
   await expect(page.getByRole('button', { name: '완료', exact: true })).toBeInViewport()
   // Every mode in the left rail fits inside 760px width without horizontal overflow or wrapping.
-  const modeTabs = ['사진 편집', '사진 합치기', '동영상', '썸네일 만들기', '스티커 만들기', '이모티콘 만들기']
+  const modeTabs = ['사진 편집', '사진 합치기', '동영상', '썸네일 만들기', '스티커 만들기', '이모티콘 만들기', '요약 카드 만들기']
   for (const name of modeTabs) {
     await page.getByRole('tab', { name }).click()
     const fit = await page.evaluate(() => {
@@ -2617,7 +2617,7 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
 })
 
 test('왼쪽 모드 레일 탐색(위·아래 키)과 760×580·1024×768·1180×820 전 모드 툴바 여유 공간을 유지한다', async () => {
-  const modes = ['사진 편집', '사진 합치기', '동영상', '썸네일 만들기', '스티커 만들기', '이모티콘 만들기'] as const
+  const modes = ['사진 편집', '사진 합치기', '동영상', '썸네일 만들기', '스티커 만들기', '이모티콘 만들기', '요약 카드 만들기'] as const
   const rail = page.getByRole('tablist', { name: '작업 모드' })
   await expect(rail).toHaveAttribute('aria-orientation', 'vertical')
   const railWidth = await rail.evaluate(node => Math.round(node.getBoundingClientRect().width))
@@ -2693,7 +2693,8 @@ test('전 모드 상단 툴바 출력 버튼 통일(클립보드 복사 → 저�
     ['사진 합치기', '합친 사진 저장'],
     ['썸네일 만들기', '썸네일 저장'],
     ['스티커 만들기', 'PNG로 저장'],
-    ['이모티콘 만들기', 'PNG로 저장']
+    ['이모티콘 만들기', 'PNG로 저장'],
+    ['요약 카드 만들기', 'PNG로 저장']
   ]
   const toolbar = page.locator('.toolbar')
   for (const [modeName, saveName] of expected) {

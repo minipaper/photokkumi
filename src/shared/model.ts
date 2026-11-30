@@ -22,7 +22,18 @@ export interface ImageAsset {
 }
 /** 그림 가져오기: a drawing chosen in the main-process dialog (checked like a photo input), sent without its path. */
 export interface PictureFile { name: string; width: number; height: number; mime: 'image/png' | 'image/jpeg'; bytes: Uint8Array }
-export interface PhotoInfo extends Omit<ImageAsset, 'bytes'> { thumbnail: string }
+export interface PhotoExif {
+  takenAt?: number
+  takenAtText?: string
+  make?: string
+  model?: string
+  lens?: string
+  focalLength?: string
+  fNumber?: string
+  exposureTime?: string
+  iso?: number
+}
+export interface PhotoInfo extends Omit<ImageAsset, 'bytes'> { thumbnail: string; exif?: PhotoExif }
 export interface Placement {
   x: number
   y: number

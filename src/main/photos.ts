@@ -5,6 +5,7 @@ import type { ImageAsset, PhotoInfo } from '../shared/model'
 import { inspectImage, MAX_FILE_BYTES } from './images'
 import { readBounded } from './library'
 import { HEIC_EXTENSIONS, isHeic } from './heic'
+import { readExif } from './exif'
 
 /** `converted`: the JPEG made from a HEIC original, kept in the app's cache folder while the photo is open. */
 interface ManagedPhoto { info: PhotoInfo; path: string; hash: string; converted?: string }
@@ -62,11 +63,12 @@ export class PhotoStore {
         let converted: string | undefined
         try {
           const bytes = await readBounded(path, MAX_FILE_BYTES)
+          const exif = readExif(bytes)
           const image = await this.decodable(bytes)
           if ((converted = image.converted)) staged.push(converted)
           const dimensions = inspectImage(image.bytes, 'photo')
           const thumbnail = this.thumbnail(image.bytes) // Decode one candidate at a time; retain only a small thumbnail.
-          const info: PhotoInfo = { id: randomUUID(), name: basename(path), ...dimensions, thumbnail }
+          const info: PhotoInfo = { id: randomUUID(), name: basename(path), ...dimensions, thumbnail, ...(exif ? { exif } : {}) }
           candidates.set(path, { info, path, hash: createHash('sha256').update(bytes).digest('hex'), converted })
         } catch (error) {
           if (converted) { void rm(converted, { force: true }).catch(() => undefined); staged.pop() }

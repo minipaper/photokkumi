@@ -29,7 +29,7 @@ const validRegionEffect = (value: unknown): value is { style: 'blur' | 'mosaic';
   return !!v && typeof v === 'object' && ['blur', 'mosaic'].includes(v.style as string) && typeof v.strength === 'number' && validStrength(v.strength) && ['ellipse', 'rect'].includes(v.shape as string)
 }
 import { addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, updateSelectedShape, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
-import { createPhotoSession, editPhotoSession, savePhotoSession, discardPhotoSession, sessionAssets, type PhotoSession } from '../shared/photo-session'
+import { createPhotoSession, editPhotoSession, savePhotoSession, discardPhotoSession, sessionAssets, isPhotoSaved, reorderPhotos, sortPhotos, type PhotoSession, type PhotoSortMode } from '../shared/photo-session'
 import { DEFAULT_OUTPUT, validOutput, outputSize, outputKey, type OutputSettings } from '../shared/output'
 import { composeBitmap, composePng } from './export'
 import { ADJUSTMENT_KEYS, isNeutral, sameAdjustments, NEUTRAL_ADJUSTMENTS, type Adjustments } from '../shared/filters'
@@ -64,6 +64,7 @@ const MODES: readonly ModeItem[] = [
   { id: 'emoticon', label: '이모티콘', name: '이모티콘 만들기', group: 'blog', icon: 'M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0z M8.5 14a4 4 0 0 0 7 0 M9 9.8h.01 M15 9.8h.01' }
 ]
 const THUMB = THUMB_SESSION_ID
+const PHOTO_DRAG_MIME = 'application/x-photokkumi-photo'
 const blobUrl = (blob: Blob) => new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result as string); reader.onerror = () => reject(new Error('미리보기를 만들 수 없습니다.')); reader.readAsDataURL(blob) })
 interface DecodedAsset extends Omit<ImageAsset, 'bytes'> { bitmap: ImageBitmap }
 async function decode(asset: ImageAsset): Promise<DecodedAsset> {
@@ -105,6 +106,11 @@ function App() {
   const dragDepth = useRef(0)
   const libraryDialog = useRef<HTMLDialogElement>(null)
   const [photos, setPhotos] = useState<PhotoInfo[]>([])
+  const [sortMode, setSortMode] = useState<PhotoSortMode | null>(null)
+  const [dragPhotoId, setDragPhotoId] = useState<string | null>(null)
+  const [dropPhotoId, setDropPhotoId] = useState<string | null>(null)
+  const draggingPhotoId = useRef<string | null>(null)
+  const [, setSessionTick] = useState(0)
   const sessions = useRef(new Map<string, PhotoSession>())
   const activeId = useRef<string | null>(null)
   const [pendingPhoto, setPendingPhoto] = useState<string | null>(null)
@@ -747,7 +753,13 @@ function App() {
   async function acceptBatch(imported: PhotoInfo[], rejected: string[]) {
     const added = imported.filter(item => !sessions.current.has(item.id)).length
     for (const item of imported) if (!sessions.current.has(item.id)) sessions.current.set(item.id, createPhotoSession())
-    setPhotos(imported)
+    setPhotos(current => {
+      const byId = new Map(imported.map(item => [item.id, item]))
+      const kept = current.filter(item => byId.has(item.id)).map(item => byId.get(item.id)!)
+      const keptIds = new Set(kept.map(item => item.id))
+      return [...kept, ...imported.filter(item => !keptIds.has(item.id))]
+    })
+    if (added) setSortMode(null)
     if (!activeId.current && imported[0]) await activatePhoto(imported[0].id)
     setStatus(`사진 ${added}장 추가 · 전체 ${imported.length}장.${rejected.length ? ` 지원하지 않거나 읽을 수 없는 파일 ${rejected.length}개 제외: ${rejected.slice(0, 3).join(', ')}${rejected.length > 3 ? ' 외' : ''}` : ''}`)
   }
@@ -798,7 +810,8 @@ function App() {
       if (activeId.current === THUMB) applyHistory(scrubbed)
       else sessions.current.set(THUMB, editPhotoSession(thumb, scrubbed))
     }
-    setPhotos(result.value)
+    const remainingIds = new Set(result.value.map(item => item.id))
+    setPhotos(current => current.filter(item => remainingIds.has(item.id)))
     setStatus(`${target.name}을(를) 목록에서 제거했습니다. 원본 파일은 그대로입니다.`)
   })
   const chooseOutputFolder = () => run(async () => {
@@ -862,11 +875,139 @@ function App() {
     if (!photo) return
     commitCrop()
     const session = sessions.current.get(photo.id)!
-    if ((session.dirty || !session.saved || session.outputKey !== outputKey(output) || session.savedFolder !== outputFolder) && !await saveCurrent()) return
+    if (!isPhotoSaved(session, outputKey(output), outputFolder) && !await saveCurrent()) return
     const next = photos[photoIndex + 1]
     if (next) await activatePhoto(next.id)
     else setStatus('마지막 사진까지 저장했습니다. 작업이 완료되었습니다.')
   })
+  const saveAllUnsaved = () => run(async () => {
+    if (!photos.length) return
+    if (!outputLoaded) throw new Error('출력 설정을 불러온 뒤 저장할 수 있습니다.')
+    if (!validOutput(output)) throw new Error('출력 길이는 1~8192 정수로 입력하세요. JPG 품질은 100입니다.')
+    commitLive(); commitCrop()
+    const currentKey = outputKey(output)
+    let folder = outputFolder
+    const initialTargets = photos.filter(item => !isPhotoSaved(sessions.current.get(item.id), currentKey, folder))
+    if (!initialTargets.length) {
+      setStatus('모든 사진이 이미 저장되어 있습니다.')
+      return
+    }
+    if (!folder) {
+      const chosen = await window.photokkumi.chooseOutputFolder()
+      if (!chosen.ok) throw new Error(chosen.error)
+      if (!chosen.value) {
+        setStatus('저장이 취소되었습니다. 편집 내용은 유지됩니다.')
+        return
+      }
+      folder = chosen.value
+      setOutputFolder(folder)
+    }
+    const targets = photos.filter(item => !isPhotoSaved(sessions.current.get(item.id), currentKey, folder))
+    if (!targets.length) {
+      setStatus('모든 사진이 이미 저장되어 있습니다.')
+      return
+    }
+    const persisted = await window.photokkumi.updateOutputSettings(output)
+    if (!persisted.ok) throw new Error(persisted.error)
+    let savedCount = 0
+    try {
+      for (let index = 0; index < targets.length; index++) {
+        const item = targets[index]
+        const session = sessions.current.get(item.id)
+        if (!session) continue
+        const present = session.history.present
+        setStatus(`모두 저장 중… (${index + 1} / ${targets.length})`)
+        const read = await window.photokkumi.readPhoto(item.id)
+        if (!read.ok) throw new Error(read.error)
+        const raw = await decode(read.value)
+        let oriented: ImageBitmap | null = null
+        let png: Uint8Array
+        let crop: CropRect | undefined
+        try {
+          const base = present.turn || present.straighten
+            ? (oriented = renderOriented(raw.bitmap, present.turn, present.straighten))
+            : raw.bitmap
+          const logical = turnedSize(raw, present.turn)
+          const area = cropArea(present.crop, logical)
+          outputSize(area.width, area.height, output)
+          if (present.crop) crop = area
+          png = await composePng(base, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop)
+        } finally {
+          raw.bitmap.close()
+          oriented?.close()
+        }
+        const saved = await window.photokkumi.saveImage({
+          photoId: item.id,
+          png,
+          output,
+          ...(crop ? { crop } : {}),
+          ...(present.turn ? { turn: present.turn } : {})
+        })
+        if (!saved.ok) throw new Error(saved.error)
+        if (!saved.value) {
+          setStatus(savedCount ? `${savedCount}장 저장 후 취소되었습니다.` : '저장이 취소되었습니다. 편집 내용은 유지됩니다.')
+          return
+        }
+        folder = saved.value.folderLabel
+        setOutputFolder(folder)
+        sessions.current.set(item.id, savePhotoSession(sessions.current.get(item.id)!, currentKey, folder))
+        if (item.id === activeId.current) setDirty(false)
+        savedCount++
+        setSessionTick(tick => tick + 1)
+        await syncReferences(item.id)
+      }
+      setStatus(`${savedCount}장 모두 저장 완료`)
+    } catch (error) {
+      setStatus(savedCount ? `${savedCount}장 저장 후 중단되었습니다.` : '')
+      throw error
+    }
+  })
+  function applyPhotoSort(nextMode: PhotoSortMode) {
+    if (busy || photos.length < 2) return
+    const hasExifTime = photos.some(item => typeof item.exif?.takenAt === 'number' && Number.isFinite(item.exif.takenAt))
+    setPhotos(current => sortPhotos(current, nextMode))
+    setSortMode(nextMode)
+    setStatus(nextMode === 'takenAt'
+      ? (hasExifTime ? 'EXIF 촬영 시각순으로 정렬했습니다.' : 'EXIF 촬영 시각 정보가 없어 이름순으로 정렬했습니다.')
+      : '이름순으로 정렬했습니다.')
+  }
+  function handlePhotoDragStart(event: DragEvent, id: string) {
+    if (busy || photos.length < 2) { event.preventDefault(); return }
+    draggingPhotoId.current = id
+    setDragPhotoId(id)
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData(PHOTO_DRAG_MIME, id)
+  }
+  function handlePhotoDragOver(event: DragEvent, id: string) {
+    if (event.dataTransfer.files.length > 0) return
+    if (busy || (!draggingPhotoId.current && !Array.from(event.dataTransfer.types).includes(PHOTO_DRAG_MIME))) return
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'move'
+    if (draggingPhotoId.current !== id && dropPhotoId !== id) setDropPhotoId(id)
+  }
+  function handlePhotoDragLeave(id: string) {
+    if (dropPhotoId === id) setDropPhotoId(null)
+  }
+  function handlePhotoDrop(event: DragEvent, targetId: string) {
+    if (event.dataTransfer.files.length > 0) return
+    const fromId = event.dataTransfer.getData(PHOTO_DRAG_MIME) || draggingPhotoId.current
+    if (busy || !fromId) return
+    event.preventDefault()
+    event.stopPropagation()
+    draggingPhotoId.current = null
+    setDragPhotoId(null)
+    setDropPhotoId(null)
+    if (fromId !== targetId) {
+      setPhotos(current => reorderPhotos(current, fromId, targetId))
+      setSortMode(null)
+    }
+  }
+  function handlePhotoDragEnd() {
+    draggingPhotoId.current = null
+    setDragPhotoId(null)
+    setDropPhotoId(null)
+  }
   async function resolveClose(action: 'close' | 'cancel') {
     if (!closeRequest) return
     // A failed preference write must not trap the user in the app. Image saves
@@ -1138,7 +1279,9 @@ function App() {
     onUse: useSticker, onImport: importStickers, onBackup: backupLibrary, onRestore: restoreLibrary,
     onUpdate: updateSticker, onDelete: deleteSticker }
   const outputSummary = `${output.format === 'jpg' ? 'JPG' : 'PNG'} · ${output.resizeEnabled ? `${output.resizeBasis === 'width' ? '가로' : '긴 축'} ${output.landscapeSize}/${output.portraitSize}px` : '원본 크기'}`
-  const photoState = (session: PhotoSession) => session.dirty ? (session.saved ? '저장 후 수정' : '수정됨') : session.saved ? (session.outputKey !== outputKey(output) ? '출력 설정 변경' : session.savedFolder !== outputFolder ? '출력 폴더 변경' : '저장 완료') : '미작업'
+  const currentOutputKey = outputKey(output)
+  const photoState = (session: PhotoSession) => session.dirty ? (session.saved ? '저장 후 수정' : '수정됨') : session.saved ? (session.outputKey !== currentOutputKey ? '출력 설정 변경' : session.savedFolder !== outputFolder ? '출력 폴더 변경' : '저장 완료') : '미작업'
+  const unsavedCount = photos.filter(item => !isPhotoSaved(sessions.current.get(item.id), currentOutputKey, outputFolder) || (item.id === photo?.id && cropPending)).length
   const canSave = !busy && !!photo && outputLoaded && !outputError
   // Ctrl/Cmd+S saves the current photo in place (no move); the toolbar keeps only 저장하고 다음.
   const saveShortcut = useRef(() => {})
@@ -1157,7 +1300,7 @@ function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
-  const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes('Files')
+  const hasFiles = (event: DragEvent) => !draggingPhotoId.current && !Array.from(event.dataTransfer.types).includes(PHOTO_DRAG_MIME) && Array.from(event.dataTransfer.types).includes('Files')
   const dropBlocked = busy || gifBusy || makerBusy || emoticonBusy || collageBusy || !!pendingPhoto || !!closeRequest || libraryOpen
   const effect: RegionEffect = region ? { style: region.style, strength: region.strength, shape: region.shape ?? 'ellipse' } : regionDefaults
   const numericFields = selection ? <div className="placement-detail">
@@ -1505,17 +1648,37 @@ function App() {
     </section>
     {!!photos.length && mode === 'photo' && <section className="photo-list" aria-label="사진 목록">
       <div className="photo-nav">
-        <button className="icon nav" aria-label="이전 사진" disabled={busy || photoIndex <= 0} onClick={() => requestPhoto(photos[photoIndex - 1].id)}>‹</button>
-        <h2>{photoIndex + 1} / {photos.length}</h2>
-        <button className="icon nav" aria-label="다음 사진" disabled={busy || photoIndex >= photos.length - 1} onClick={() => requestPhoto(photos[photoIndex + 1].id)}>›</button>
+        <div className="photo-nav-row">
+          <button className="icon nav" aria-label="이전 사진" disabled={busy || photoIndex <= 0} onClick={() => requestPhoto(photos[photoIndex - 1].id)}>‹</button>
+          <h2>{photoIndex + 1} / {photos.length}</h2>
+          <button className="icon nav" aria-label="다음 사진" disabled={busy || photoIndex >= photos.length - 1} onClick={() => requestPhoto(photos[photoIndex + 1].id)}>›</button>
+        </div>
+        <div className="photo-sort" role="group" aria-label="사진 정렬">
+          <button type="button" className="sort-btn" disabled={busy || photos.length < 2} aria-pressed={sortMode === 'name'} title="파일 이름순 정렬" onClick={() => applyPhotoSort('name')}>이름순</button>
+          <button type="button" className="sort-btn" disabled={busy || photos.length < 2} aria-pressed={sortMode === 'takenAt'} title="EXIF 촬영 시각순 정렬" onClick={() => applyPhotoSort('takenAt')}>촬영순</button>
+        </div>
       </div>
       <div className="photo-strip">
         {photos.map((item, index) => {
           const session = sessions.current.get(item.id)!
           const state = photoState(session)
+          const itemTitle = `${item.name}${item.exif?.takenAtText ? ` · ${item.exif.takenAtText}` : ''} · ${state}`
           return <div key={item.id} className="photo-cell">
-            <button className="photo-item" data-state={state} disabled={busy} aria-label={`사진 ${index + 1}: ${item.name}`} aria-pressed={photo?.id === item.id} onClick={() => requestPhoto(item.id)} title={`${item.name} · ${state}`}>
-              <img src={item.thumbnail} alt="" width="80" height="60" loading="lazy" data-turn={session.history.present.turn}
+            <button
+              className={`photo-item${dragPhotoId === item.id ? ' is-dragging' : ''}${dropPhotoId === item.id ? ' is-drop-target' : ''}`}
+              data-state={state}
+              disabled={busy}
+              draggable={!busy && photos.length > 1}
+              aria-label={`사진 ${index + 1}: ${item.name}`}
+              aria-pressed={photo?.id === item.id}
+              onClick={() => requestPhoto(item.id)}
+              onDragStart={event => handlePhotoDragStart(event, item.id)}
+              onDragOver={event => handlePhotoDragOver(event, item.id)}
+              onDragLeave={() => handlePhotoDragLeave(item.id)}
+              onDrop={event => handlePhotoDrop(event, item.id)}
+              onDragEnd={handlePhotoDragEnd}
+              title={itemTitle}>
+              <img src={item.thumbnail} alt="" width="80" height="60" loading="lazy" draggable={false} data-turn={session.history.present.turn}
                 style={session.history.present.turn ? { transform: `rotate(${session.history.present.turn * 90}deg)` } : undefined} />
               <span>{index + 1}. {item.name}</span>
               <small>{state}</small>
@@ -1523,6 +1686,16 @@ function App() {
             <button className="photo-remove" disabled={busy || !!pendingPhoto} aria-label={`${item.name} 목록에서 제거`} title="목록에서 제거 (원본 파일은 유지)" onClick={() => removePhoto(item.id)}>×</button>
           </div>
         })}
+      </div>
+      <div className="photo-batch">
+        <button
+          type="button"
+          className="primary photo-save-all"
+          disabled={busy || !outputLoaded || unsavedCount === 0 || !!outputError}
+          title={unsavedCount > 0 ? `미저장 사진 ${unsavedCount}장을 순서대로 저장합니다` : '모든 사진이 저장되었습니다'}
+          onClick={saveAllUnsaved}>
+          {unsavedCount > 0 ? `모두 저장 (${unsavedCount})` : '모두 저장'}
+        </button>
       </div>
     </section>}
     </div>

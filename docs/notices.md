@@ -27,6 +27,13 @@
 - OpenCV Zoo의 [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) 얼굴 감지 모델(MIT, Shiqi Yu)을 [ONNX Runtime Web](https://github.com/microsoft/onnxruntime)(MIT, Microsoft)으로 PC 내부에서 실행합니다.
 - YuNet은 [WIDER FACE](http://shuoyang1213.me/WIDERFACE/) 데이터셋(비상업 연구 조건)으로 학습되었으며, 포토꾸미는 비상업 무료 앱으로 모델 가중치만 포함하고 데이터셋은 포함하지 않습니다. 라이선스 원문은 `src/renderer/public/models/`(설치본은 앱 번들의 `models/`)에 있습니다([face-blur.md](./face-blur.md)).
 
+## 온디맨드 로컬 AI 모델 (Apache License 2.0)
+
+AI 지우개와 AI 배경 제거 모델은 앱 설치 파일에 포함되지 않으며, 사용자가 해당 기능을 처음 사용할 때 1회 다운로드해 PC 내부에서 오프라인으로 실행합니다([ai-tools.md](./ai-tools.md)).
+
+- **AI 지우개 (LaMa)**: [advimman/lama](https://github.com/advimman/lama) 기반 [Carve/LaMa-ONNX](https://huggingface.co/Carve/LaMa-ONNX) (`lama_fp32.onnx`, Apache License 2.0)
+- **AI 배경 제거 (ORMBG)**: [schirrmacher/ormbg](https://huggingface.co/schirrmacher/ormbg) 기반 [onnx-community/ormbg-ONNX](https://huggingface.co/onnx-community/ormbg-ONNX) (`onnx/model_fp16.onnx`, Apache License 2.0)
+
 ## HEIC 사진 지원 (GNU LGPL 3.0)
 
 - [libheif](https://github.com/strukturag/libheif) · [libde265](https://github.com/strukturag/libde265)(struktur AG)의 WebAssembly 빌드인 [libheif-js](https://github.com/catdad-experiments/libheif-js)를 사용합니다.

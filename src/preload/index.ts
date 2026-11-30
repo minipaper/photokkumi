@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { PhotoApi } from '../shared/model'
 import { validUpdateState } from '../shared/update'
+import { validAiModelProgress } from '../shared/ai-models'
 let closeCallback: ((requestId: string) => void) | null = null
 let queuedClose: string | null = null
 ipcRenderer.on('window:close-requested', (_event, requestId: unknown) => {
@@ -86,6 +87,15 @@ const api: PhotoApi = {
   addEmoticons: (items, meta) => ipcRenderer.invoke('emoticons:add', meta ? { items, ...meta } : { items }),
   updateEmoticon: (id, metadata) => ipcRenderer.invoke('emoticons:update', id, metadata),
   readEmoticon: id => ipcRenderer.invoke('emoticons:read', id),
-  deleteEmoticon: id => ipcRenderer.invoke('emoticons:delete', id)
+  deleteEmoticon: id => ipcRenderer.invoke('emoticons:delete', id),
+  aiModelStatus: () => ipcRenderer.invoke('ai:model-status'),
+  downloadAiModel: id => ipcRenderer.invoke('ai:model-download', id),
+  cancelAiModelDownload: id => ipcRenderer.invoke('ai:model-cancel', id),
+  deleteAiModel: id => ipcRenderer.invoke('ai:model-delete', id),
+  onAiModelProgress: callback => {
+    const listener = (_event: unknown, progress: unknown) => { if (validAiModelProgress(progress)) callback(progress) }
+    ipcRenderer.on('ai:model-progress', listener)
+    return () => { ipcRenderer.removeListener('ai:model-progress', listener) }
+  }
 }
 contextBridge.exposeInMainWorld('photokkumi', api)

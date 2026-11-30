@@ -14,6 +14,7 @@ import type { CollageSaveRequest } from './collage'
 import type { PhotoGifSaveRequest } from './photo-gif'
 import type { InfoCardSaveRequest } from './info-card'
 import type { Motion } from './motion'
+import type { AiModelId, AiModelInfo, AiModelProgress } from './ai-models'
 export type AssetKind = 'photo' | 'sticker'
 export interface ImageAsset {
   id: string
@@ -146,6 +147,12 @@ export interface PhotoApi {
   updateEmoticon(id: string, metadata: UserEmoticonMetadata): Promise<Result<UserEmoticon[]>>
   readEmoticon(id: string): Promise<Result<ImageAsset>>
   deleteEmoticon(id: string): Promise<Result<UserEmoticon[]>>
+  /** On-demand local AI models stored under userData/models/ with SHA-256 verification. */
+  aiModelStatus(): Promise<Result<AiModelInfo[]>>
+  downloadAiModel(id: AiModelId): Promise<Result<AiModelInfo[]>>
+  cancelAiModelDownload(id: AiModelId): Promise<Result<null>>
+  deleteAiModel(id: AiModelId): Promise<Result<AiModelInfo[]>>
+  onAiModelProgress(callback: (progress: AiModelProgress) => void): () => void
 }
 export function fitScale(width: number, height: number, availableWidth: number, availableHeight: number): number {
   return Math.min(1, Math.max(1, availableWidth) / width, Math.max(1, availableHeight) / height)

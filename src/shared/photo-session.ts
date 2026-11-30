@@ -1,5 +1,5 @@
 import type { PhotoInfo } from './model'
-import { emptyHistory, referencedAssets, type Scene, type SceneHistory } from './scene'
+import { emptyHistory, referencedAiLayers, referencedAssets, sceneAiLayerIds, type Scene, type SceneHistory } from './scene'
 export type PhotoSortMode = 'name' | 'takenAt'
 export interface PhotoSession { history: SceneHistory; checkpoint: Scene; dirty: boolean; saved: boolean; outputKey: string | null; savedFolder: string | null }
 export function createPhotoSession(): PhotoSession {
@@ -17,6 +17,9 @@ export function discardPhotoSession(session: PhotoSession): PhotoSession {
 }
 export function sessionAssets(session: PhotoSession): string[] {
   return [...new Set([...referencedAssets(session.history), ...session.checkpoint.stickers.map(item => item.assetId)])]
+}
+export function sessionAiLayers(session: PhotoSession): string[] {
+  return [...new Set([...referencedAiLayers(session.history), ...sceneAiLayerIds(session.checkpoint)])]
 }
 export function isPhotoSaved(session: PhotoSession | undefined, currentOutputKey: string, currentOutputFolder: string | null): boolean {
   return !!session && !session.dirty && session.saved && session.outputKey === currentOutputKey && session.savedFolder === currentOutputFolder

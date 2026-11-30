@@ -3,8 +3,11 @@ import { Stage, Layer, Image as CanvasImage, Transformer, Group, Ellipse, Rect, 
 import type Konva from 'konva'
 import { isColorRegionStyle, type BlurRegion, type PhotoExif, type Placement, type RegionShape } from '../shared/model'
 import { buildRegionPatch, drawColorRegion, regionPath, regionKey, type RegionPatch } from './regions'
-import { renderAdjusted, releaseCanvas } from './filters'
+import { releaseCanvas } from './filters'
 import { isNeutral } from '../shared/filters'
+import type { BrushStroke } from '../shared/ai-edit'
+import type { AiLayerEntry } from './ai-engine'
+import { hasAiEdits, renderPhotoBase } from './ai-compose'
 import type { Scene } from '../shared/scene'
 import { fitScale } from '../shared/model'
 import type { TextItem } from '../shared/text'
@@ -47,6 +50,14 @@ interface Props {
   watermarkBitmap?: ImageBitmap | null
   /** EXIF metadata of the current photo for live EXIF frame preview. */
   exif?: PhotoExif
+  /** In-memory AI patches and background-removal mattes for the current photo. */
+  aiLayers?: ReadonlyMap<string, AiLayerEntry>
+  aiLayerVersion?: number
+  /** AI Eraser brush mode: dragging on the photo paints a mask stroke; items are locked. */
+  eraserMode?: boolean
+  eraserRadius?: number
+  eraserStrokes?: readonly BrushStroke[]
+  onAddEraserStroke?(stroke: BrushStroke): void
 }
 type Point = { x: number; y: number }
 type Draft = { start: Point; end: Point; circle: boolean; client: Point; moved: boolean }
@@ -96,9 +107,10 @@ function buildDraftAnnotation(
     }
   }
 }
-export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, annotationTool = null, onAddAnnotation, onUpdateAnnotation, selectionTools, crop, cropEdit, watermark, watermarkBitmap, exif }: Props) {
+export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, annotationTool = null, onAddAnnotation, onUpdateAnnotation, selectionTools, crop, cropEdit, watermark, watermarkBitmap, exif, aiLayers, aiLayerVersion = 0, eraserMode: eraserRequested = false, eraserRadius = 32, eraserStrokes = [], onAddEraserStroke }: Props) {
   const drawMode = drawRequested && !cropEdit
-  const annotationMode = !!annotationTool && !drawMode && !cropEdit
+  const eraserMode = eraserRequested && !drawMode && !cropEdit
+  const annotationMode = !!annotationTool && !drawMode && !eraserMode && !cropEdit
   const annotations = useMemo(() => scene.annotations ?? [], [scene.annotations])
   // The visible part of the photo, in photo pixels: the crop (or all of it while cropping).
   const frame = cropArea(cropEdit ? undefined : crop, photo)
@@ -131,23 +143,35 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   const [draft, setDraft] = useState<Draft | null>(null)
   const [annotationDraft, setAnnotationDraft] = useState<AnnotationDraft | null>(null)
   const [annotationLive, setAnnotationLive] = useState<AnnotationItem | null>(null)
+  const [eraserDraft, setEraserDraft] = useState<BrushStroke | null>(null)
   const [moving, setMoving] = useState<string | null>(null)
-  // Adjusted photo: a reduced copy right away for live slider feedback, full resolution once input settles.
+  // Adjusted + AI-edited photo: reduced copy right away for live slider feedback, full resolution once input settles.
   const [adjusted, setAdjusted] = useState<{ canvas: HTMLCanvasElement; full: boolean } | null>(null)
   const adjustKey = JSON.stringify(scene.adjust)
+  const aiKey = JSON.stringify({ p: scene.inpaintPatches ?? null, b: scene.bgRemoval ?? null, v: aiLayerVersion })
+  const aiLayersRef = useRef(aiLayers)
+  aiLayersRef.current = aiLayers
+  const emptyAiMap = useMemo(() => new Map<string, AiLayerEntry>(), [])
   useEffect(() => {
     const adjust = JSON.parse(adjustKey) as Scene['adjust']
-    if (isNeutral(adjust)) { setAdjusted(null); return }
-    const quick = renderAdjusted(photo.bitmap, adjust, 1200)!
+    const layers = aiLayersRef.current ?? emptyAiMap
+    const aiActive = hasAiEdits(scene.inpaintPatches, scene.bgRemoval)
+    if (isNeutral(adjust) && !aiActive) { setAdjusted(null); return }
+    const quick = renderPhotoBase(photo.bitmap, adjust, scene.inpaintPatches, scene.bgRemoval, layers, 1200)
+    if (!quick) { setAdjusted(null); return }
     setAdjusted({ canvas: quick, full: quick.width === photo.width })
     if (quick.width === photo.width) return
-    const timer = window.setTimeout(() => setAdjusted({ canvas: renderAdjusted(photo.bitmap, adjust)!, full: true }), 220)
+    const timer = window.setTimeout(() => {
+      const fullCanvas = renderPhotoBase(photo.bitmap, adjust, scene.inpaintPatches, scene.bgRemoval, aiLayersRef.current ?? emptyAiMap)
+      if (fullCanvas) setAdjusted({ canvas: fullCanvas, full: true })
+    }, 220)
     return () => window.clearTimeout(timer)
-  }, [adjustKey, photo.bitmap, photo.width])
+  }, [adjustKey, aiKey, photo.bitmap, photo.width, emptyAiMap, scene.inpaintPatches, scene.bgRemoval])
   const shown = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => { if (shown.current && shown.current !== adjusted?.canvas) releaseCanvas(shown.current); shown.current = adjusted?.canvas ?? null }, [adjusted])
   useEffect(() => () => releaseCanvas(shown.current), [])
-  const patchSource = adjusted?.full ? adjusted.canvas : isNeutral(scene.adjust) ? photo.bitmap : null
+  const hasBaseEffect = !isNeutral(scene.adjust) || hasAiEdits(scene.inpaintPatches, scene.bgRemoval)
+  const patchSource = adjusted?.full ? adjusted.canvas : !hasBaseEffect ? photo.bitmap : null
   const patchCache = useRef({ source: null as unknown, entries: new Map<string, { key: string; patch: RegionPatch | null }>() })
   const patches = useMemo(() => {
     const cache = patchCache.current.source === patchSource ? patchCache.current.entries : new Map<string, { key: string; patch: RegionPatch | null }>()
@@ -210,7 +234,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   const selectedShape = scene.shapes.some(item => item.id === scene.selectedId)
   const selectedAnnotation = annotations.find(item => item.id === scene.selectedId) ?? null
   const selectedCallout = selectedAnnotation?.kind === 'callout'
-  const selectedOnLayer = !!scene.selectedId && (
+  const selectedOnLayer = !!scene.selectedId && !eraserMode && (
     drawMode ? selectedRegion
       : annotationMode ? !!selectedAnnotation
       : [...scene.stickers, ...scene.shapes, ...scene.texts, ...annotations].some(item => item.id === scene.selectedId)
@@ -309,6 +333,39 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', finish) }
   }, [annotationDrafting, onAddAnnotation, onSelect])
   useEffect(() => { if (!annotationMode) { annotationDraftRef.current = null; setAnnotationDraft(null); setAnnotationLive(null) } }, [annotationMode])
+  const eraserDraftRef = useRef<BrushStroke | null>(null)
+  const eraserRadiusRef = useRef(eraserRadius)
+  eraserRadiusRef.current = eraserRadius
+  const startEraserDraft = (event: MouseEvent) => {
+    const point = toPhoto(event.clientX, event.clientY)
+    if (!point) return
+    const next: BrushStroke = { points: [point], radius: eraserRadiusRef.current }
+    eraserDraftRef.current = next
+    setEraserDraft(next)
+  }
+  const eraserDrafting = !!eraserDraft
+  useEffect(() => {
+    if (!eraserDrafting) return
+    const move = (event: MouseEvent) => {
+      const current = eraserDraftRef.current, pt = toPhoto(event.clientX, event.clientY)
+      if (!current || !pt) return
+      const last = current.points[current.points.length - 1]
+      if (last && Math.hypot(pt.x - last.x, pt.y - last.y) < Math.max(2, current.radius * 0.15)) return
+      const next: BrushStroke = { ...current, points: [...current.points, pt] }
+      eraserDraftRef.current = next
+      setEraserDraft(next)
+    }
+    const finish = () => {
+      const current = eraserDraftRef.current
+      eraserDraftRef.current = null
+      setEraserDraft(null)
+      if (current && current.points.length > 0) onAddEraserStroke?.(current)
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', finish)
+    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', finish) }
+  }, [eraserDrafting, onAddEraserStroke])
+  useEffect(() => { if (!eraserMode) { eraserDraftRef.current = null; setEraserDraft(null) } }, [eraserMode])
   // Entering/leaving the crop tool or changing the crop shows the new area fitted.
   useEffect(() => { setZoom(null); setPan({ x: 0, y: 0 }) }, [frameKey])
   // The crop tool keeps a margin around the photo so handles on the photo's edge stay whole and easy to grab.
@@ -345,11 +402,11 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     toolbarAt = { left: Math.max(90, Math.min(viewport.width - 90, cx)), top: y }
   }
   const deselect = (event: Konva.KonvaEventObject<Event>) => {
-    if (!disabled && !panMode && !drawMode && !annotationMode && !cropEdit && event.target === event.target.getStage()) onSelect(null)
+    if (!disabled && !panMode && !drawMode && !eraserMode && !annotationMode && !cropEdit && event.target === event.target.getStage()) onSelect(null)
   }
-  const interactive = !disabled && !panMode && !drawMode && !annotationMode && !cropEdit
+  const interactive = !disabled && !panMode && !drawMode && !eraserMode && !annotationMode && !cropEdit
   const regionsInteractive = !disabled && !panMode && drawMode
-  const annotationsInteractive = !disabled && !panMode && !drawMode && !cropEdit
+  const annotationsInteractive = !disabled && !panMode && !drawMode && !eraserMode && !cropEdit
   const hoverCursor = (cursor: string) => (event: Konva.KonvaEventObject<MouseEvent>) => { const container = event.target.getStage()?.container(); if (container) container.style.cursor = cursor }
   const transformEnd = (id: string) => {
     const node = images.current.get(id)!
@@ -574,14 +631,15 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   }
   return <section className="canvas-editor">
     <div ref={area} className="canvas-area" data-testid="canvas-area" tabIndex={0} aria-label="사진 편집 캔버스"
-    style={{ cursor: (drawMode || annotationMode) && !disabled ? 'crosshair' : undefined }}
+    style={{ cursor: (drawMode || annotationMode || eraserMode) && !disabled ? 'crosshair' : undefined }}
     onMouseDownCapture={() => area.current?.focus({ preventScroll: true })}
     onMouseDown={event => {
       if (disabled || event.button !== 0 || event.target !== area.current) return
       if (drawMode) startDraft(event.nativeEvent)
+      else if (eraserMode) startEraserDraft(event.nativeEvent)
       else if (annotationMode && (annotationTool?.tool === 'arrow' || annotationTool?.tool === 'callout')) startAnnotationDraft(event.nativeEvent)
     }}>
-    <div className={`canvas-frame${cropEdit ? ' cropping' : ''}`} data-testid="canvas-frame" data-scale={scale} data-pan-x={position.x} data-pan-y={position.y} data-frame={frameKey} style={{ cursor: panMode ? 'grab' : (drawMode || annotationMode) ? 'crosshair' : undefined }}>
+    <div className={`canvas-frame${cropEdit ? ' cropping' : ''}`} data-testid="canvas-frame" data-scale={scale} data-pan-x={position.x} data-pan-y={position.y} data-frame={frameKey} style={{ cursor: panMode ? 'grab' : (drawMode || annotationMode || eraserMode) ? 'crosshair' : undefined }}>
       {toolbarAt && <div className="selection-bar" role="toolbar" aria-label="선택 항목 도구" style={{ left: toolbarAt.left, top: toolbarAt.top }}
         onMouseDown={event => event.stopPropagation()}>{selectionTools}</div>}
       <Stage ref={stage} width={viewport.width} height={viewport.height} x={position.x + pad} y={position.y + pad} scaleX={scale} scaleY={scale}
@@ -593,6 +651,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
           changeZoom(scale * (event.evt.deltaY < 0 ? 1.1 : 1 / 1.1), stage.current?.getPointerPosition() ?? undefined)
         }} onMouseDown={event => {
           if (drawMode && !disabled && !panMode && event.evt.button === 0) { if (event.target === stage.current) startDraft(event.evt); return }
+          if (eraserMode && !disabled && !panMode && event.evt.button === 0) { startEraserDraft(event.evt); return }
           if (annotationMode && !disabled && !panMode && event.evt.button === 0) { if (event.target === stage.current) startAnnotationDraft(event.evt); return }
           deselect(event)
         }}
@@ -600,6 +659,20 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
         <Layer ref={layer => { layer?.getNativeCanvasElement().setAttribute('data-testid', 'photo-content') }}>
           {activeFrame && <Shape listening={false} sceneFunc={context => drawFrameBackdrop(context._context, mat, activeFrame, activeFrame.radius)} />}
           <Group x={mat.photoX - frame.x} y={mat.photoY - frame.y} clipFunc={context => roundedRectPath(context, frame.x, frame.y, frame.width, frame.height, activeFrame ? activeFrame.radius : 0)}>
+            {scene.bgRemoval?.mode === 'transparent' && (
+              <Shape listening={false} sceneFunc={context => {
+                const ctx = context._context
+                const step = Math.max(8, Math.round(14 / Math.max(0.1, scale)))
+                ctx.fillStyle = '#ffffff'
+                ctx.fillRect(0, 0, photo.width, photo.height)
+                ctx.fillStyle = '#e5e7eb'
+                for (let y = 0; y < photo.height; y += step) {
+                  for (let x = ((Math.floor(y / step) % 2) * step); x < photo.width; x += step * 2) {
+                    ctx.fillRect(x, y, step, step)
+                  }
+                }
+              }} />
+            )}
             <CanvasImage image={adjusted?.canvas ?? photo.bitmap} width={photo.width} height={photo.height} listening={false} />
             {scene.regions.map(region => {
               if (moving === region.id) return null
@@ -632,6 +705,32 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
               const preview = buildDraftAnnotation(annotationDraft, annotationTool, annotations, frame, 'draft')
               return preview ? <Shape listening={false} opacity={0.85} sceneFunc={context => drawAnnotation(context._context, preview, loupeSource, photoSize)} /> : null
             })()}
+            {(eraserStrokes.length > 0 || eraserDraft) && (
+              <Shape listening={false} sceneFunc={context => {
+                const ctx = context._context
+                const all = eraserDraft ? [...eraserStrokes, eraserDraft] : eraserStrokes
+                ctx.save()
+                ctx.strokeStyle = 'rgba(239, 68, 68, 0.5)'
+                ctx.fillStyle = 'rgba(239, 68, 68, 0.5)'
+                ctx.lineCap = 'round'
+                ctx.lineJoin = 'round'
+                for (const stroke of all) {
+                  if (!stroke.points.length) continue
+                  if (stroke.points.length === 1) {
+                    ctx.beginPath()
+                    ctx.arc(stroke.points[0].x, stroke.points[0].y, stroke.radius, 0, Math.PI * 2)
+                    ctx.fill()
+                    continue
+                  }
+                  ctx.lineWidth = stroke.radius * 2
+                  ctx.beginPath()
+                  ctx.moveTo(stroke.points[0].x, stroke.points[0].y)
+                  for (let i = 1; i < stroke.points.length; i++) ctx.lineTo(stroke.points[i].x, stroke.points[i].y)
+                  ctx.stroke()
+                }
+                ctx.restore()
+              }} />
+            )}
           </Group>
           {watermark?.enabled && !cropEdit && <Shape name="watermark-preview" x={mat.photoX} y={mat.photoY} listening={false} sceneFunc={context => {
             const sticker = watermarkBitmap ?? (watermark.kind === 'sticker' && watermark.stickerId ? assets.get(watermark.stickerId)?.bitmap ?? null : null)

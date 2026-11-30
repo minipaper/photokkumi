@@ -40,6 +40,8 @@ import { validMakerLibraryRequest, validMakerRequest, type MakerRequest, type Ma
 import { COLLAGE_JPEG_QUALITY, validCollageSaveRequest, type CollageSaveRequest } from '../shared/collage'
 import { photoGifArgs, validPhotoGifRequest, type PhotoGifSaveRequest } from '../shared/photo-gif'
 import { safeInfoCardName, validInfoCardSaveRequest, type InfoCardSaveRequest } from '../shared/info-card'
+import { validAiModelId, type AiModelId } from '../shared/ai-models'
+import { AiModelStore, type AiModelSpecOverrides } from './ai-models'
 
 const profile = app.commandLine.getSwitchValue('user-data-dir')
 if (profile) { mkdirSync(resolve(profile), { recursive: true }); app.setPath('userData', resolve(profile)) }
@@ -88,6 +90,13 @@ const defaultStickerRoot = app.isPackaged ? join(process.resourcesPath, 'default
   : defaultStickerOverride === 'none' ? null : defaultStickerOverride ? resolve(defaultStickerOverride) : join(__dirname, '../../resources/default-stickers')
 const candidateOverride = !app.isPackaged ? process.env.PHOTOKKUMI_FFMPEG_CANDIDATES : undefined
 const tools = new ToolStore(app.getPath('userData'), candidateOverride === undefined ? undefined : async () => candidateOverride.split(delimiter).filter(Boolean))
+const aiModelManifestPath = !app.isPackaged ? process.env.PHOTOKKUMI_AI_MODEL_MANIFEST : undefined
+const aiModelOverrides: AiModelSpecOverrides | undefined = (() => {
+  if (!aiModelManifestPath) return undefined
+  try { return JSON.parse(readFileSync(resolve(aiModelManifestPath), 'utf8')) as AiModelSpecOverrides }
+  catch { return undefined }
+})()
+const aiModels = new AiModelStore(app.getPath('userData'), aiModelOverrides ? { overrides: aiModelOverrides, allowLoopback: true } : undefined)
 const videos = new VideoStore()
 let gifJob: { child?: ChildProcess; temporary?: string; cancelled?: boolean } | null = null
 const photoReferences = new Map<string, string[]>()
@@ -615,7 +624,7 @@ function createWindow(saved: WindowBounds | null = null) {
   win.webContents.on('will-navigate', event => event.preventDefault())
   win.webContents.on('will-attach-webview', event => event.preventDefault())
   win.on('closed', () => { if (installOnClose) { installOnClose = false; updates.install() }
-    cancelGif(); videos.clear(); win = null; photos.clear(); photoReferences.clear(); pendingClose = null; activeStickerIds.clear(); permittedStickerIds.clear() })
+    cancelGif(); aiModels.cancelAll(); videos.clear(); win = null; photos.clear(); photoReferences.clear(); pendingClose = null; activeStickerIds.clear(); permittedStickerIds.clear() })
   void win.loadURL(pageUrl)
 }
 
@@ -685,6 +694,12 @@ app.whenReady().then(() => {
       })
       thumbnailWork = task.then(() => undefined, () => undefined)
       return task
+    }
+    const aiModelRoute = /^\/ai-models\/([a-z0-9-]+)\.onnx$/.exec(url.pathname)
+    if (url.host === 'bundle' && aiModelRoute && validAiModelId(aiModelRoute[1])) {
+      const bytes = await aiModels.readModelBytes(aiModelRoute[1])
+      if (!bytes) return new Response(null, { status: 404 })
+      return new Response(new Uint8Array(bytes), { headers: { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store' } })
     }
     const file = resolve(bundleRoot, '.' + decodeURIComponent(url.pathname))
     const mime = bundleFileType(url.pathname, extname(file))
@@ -949,6 +964,32 @@ app.whenReady().then(() => {
     if (args.length) return { ok: false, error: '유효하지 않은 요청입니다.' }
     return { ok: true, value: outputDirectory }
   })
+  const aiModelActions: Record<string, { count: number; valid?(args: unknown[]): boolean; run(...args: unknown[]): Promise<unknown> | unknown }> = {
+    'ai:model-status': { count: 0, run: () => aiModels.status() },
+    'ai:model-download': {
+      count: 1,
+      valid: args => validAiModelId(args[0]),
+      run: id => aiModels.download(id as AiModelId, progress => win?.webContents.send('ai:model-progress', progress))
+    },
+    'ai:model-cancel': {
+      count: 1,
+      valid: args => validAiModelId(args[0]),
+      run: id => { aiModels.cancel(id as AiModelId); return null }
+    },
+    'ai:model-delete': {
+      count: 1,
+      valid: args => validAiModelId(args[0]),
+      run: id => aiModels.remove(id as AiModelId)
+    }
+  }
+  for (const [channel, action] of Object.entries(aiModelActions)) {
+    ipcMain.handle(channel, async (event, ...args: unknown[]): Promise<Result<unknown>> => {
+      if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) return { ok: false, error: '허용되지 않은 요청입니다.' }
+      if (args.length !== action.count || (action.valid && !action.valid(args))) return { ok: false, error: '유효하지 않은 AI 모델 요청입니다.' }
+      try { return { ok: true, value: await action.run(...args) } }
+      catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'AI 모델 작업에 실패했습니다.' } }
+    })
+  }
   // The saved output folder is used again only if it still exists; otherwise the first save asks as before.
   void prefs.get().then(async saved => {
     if (saved.outputFolder && await isDirectory(saved.outputFolder)) outputDirectory = await realpath(saved.outputFolder).catch(() => null)

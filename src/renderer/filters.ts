@@ -5,7 +5,7 @@ export type PhotoSource = ImageBitmap | HTMLCanvasElement
  * without it the result is full resolution (logical photo pixels) for export and region patches.
  * Returns null for neutral adjustments so callers keep using the original bitmap untouched.
  */
-export function renderAdjusted(photo: ImageBitmap, adjust: Adjustments, maxSide?: number): HTMLCanvasElement | null {
+export function renderAdjusted(photo: PhotoSource, adjust: Adjustments, maxSide?: number): HTMLCanvasElement | null {
   if (isNeutral(adjust)) return null
   const factor = maxSide ? Math.min(1, maxSide / Math.max(photo.width, photo.height)) : 1
   const canvas = document.createElement('canvas')

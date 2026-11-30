@@ -7,6 +7,7 @@ import type { Turn } from './turn'
 import { isNoFrame, validPhotoFrame, type PhotoFrame } from './frame'
 import { MAX_SHAPES, SHAPE_STYLE_KEYS, validBackground, validShapeItem, type Palette, type ShapeItem, type ShapeStyle, type ThumbBackground } from './shapes'
 import { MAX_ANNOTATIONS, offsetAnnotation, validAnnotation, type AnnotationItem } from './annotations'
+import { MAX_INPAINT_PATCHES, validBgRemoval, validInpaintPatch, type BgRemoval, type InpaintPatch } from './ai-edit'
 export const MAX_INSTANCES = 200
 export const MAX_DECODED_STICKER_PIXELS = 32_000_000
 export const MAX_REGIONS = 50
@@ -30,6 +31,10 @@ export interface Scene {
   straighten?: number
   /** Photo border / Polaroid / EXIF frame (see frame.ts); undefined = no frame. Photo editor only. */
   frame?: PhotoFrame
+  /** Non-destructive AI Eraser (LaMa) patches applied onto the photo before adjustments/regions. */
+  inpaintPatches?: InpaintPatch[]
+  /** Non-destructive AI Background Removal (ORMBG) matte & mode. */
+  bgRemoval?: BgRemoval
 }
 export interface SceneHistory { present: Scene; past: Scene[]; future: Scene[] }
 export const emptyHistory = (): SceneHistory => ({ present: { stickers: [], regions: [], shapes: [], texts: [], annotations: [], adjust: { ...NEUTRAL_ADJUSTMENTS }, selectedId: null }, past: [], future: [] })
@@ -47,6 +52,28 @@ export function setFrame(scene: Scene, frame: PhotoFrame | undefined): Scene {
     return next
   }
   return { ...scene, frame: { ...frame!, color: frame!.color.toLowerCase() } }
+}
+export function addInpaintPatch(scene: Scene, patch: InpaintPatch): Scene {
+  const list = scene.inpaintPatches ?? []
+  if (list.length >= MAX_INPAINT_PATCHES) throw new Error(`사진 한 장에는 AI 지우개를 최대 ${MAX_INPAINT_PATCHES}번 적용할 수 있습니다.`)
+  if (!validInpaintPatch(patch) || list.some(item => item.id === patch.id)) throw new Error('잘못된 AI 지우개 영역입니다.')
+  return { ...scene, inpaintPatches: [...list, patch] }
+}
+export function clearInpaintPatches(scene: Scene): Scene {
+  if (!scene.inpaintPatches?.length) return scene
+  const next: Scene = { ...scene }
+  delete next.inpaintPatches
+  return next
+}
+export function setBgRemoval(scene: Scene, bgRemoval: BgRemoval | undefined): Scene {
+  if (bgRemoval === undefined) {
+    if (!scene.bgRemoval) return scene
+    const next: Scene = { ...scene }
+    delete next.bgRemoval
+    return next
+  }
+  if (!validBgRemoval(bgRemoval)) throw new Error('배경 제거 설정을 확인하세요.')
+  return { ...scene, bgRemoval: { ...bgRemoval, color: bgRemoval.color.toLowerCase() } }
 }
 export const validStrength = (value: number) => Number.isInteger(value) && value >= 1 && value <= 100
 const validOptionalColor = (color: unknown) => color === undefined || validRegionColor(color)
@@ -243,4 +270,13 @@ export function redoScene(history: SceneHistory): SceneHistory {
 }
 export function referencedAssets(history: SceneHistory): string[] {
   return [...new Set([...history.past, history.present, ...history.future].flatMap(scene => scene.stickers.map(item => item.assetId)))]
+}
+export function sceneAiLayerIds(scene: Scene): string[] {
+  const ids: string[] = []
+  if (scene.inpaintPatches) for (const patch of scene.inpaintPatches) ids.push(patch.layerId)
+  if (scene.bgRemoval) ids.push(scene.bgRemoval.matteId)
+  return ids
+}
+export function referencedAiLayers(history: SceneHistory): string[] {
+  return [...new Set([...history.past, history.present, ...history.future].flatMap(sceneAiLayerIds))]
 }

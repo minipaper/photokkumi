@@ -348,7 +348,7 @@ test('EXIF·폴라로이드·그림자 프레임 적용·저장 픽셀·메타�
     }
   })
   expect(layout).toMatchObject({
-    tabCount: 7,
+    tabCount: 8,
     sideTabsOverflowX: false,
     clippedTab: false,
     pageOverflow: false,

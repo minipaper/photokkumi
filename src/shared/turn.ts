@@ -36,6 +36,8 @@ export function turnScene(scene: Scene, frame: Size, clockwise: boolean): Scene 
     shapes: scene.shapes.map(item => turnPlacement(item, frame, clockwise)),
     texts: scene.texts.map(item => turnPlacement(item, frame, clockwise)),
     ...(scene.annotations !== undefined ? { annotations: scene.annotations.map(item => turnAnnotation(item, frame, clockwise)) } : {}),
+    ...(scene.inpaintPatches !== undefined ? { inpaintPatches: scene.inpaintPatches.map(item => turnPlacement(item, frame, clockwise)) } : {}),
+    ...(scene.bgRemoval !== undefined ? { bgRemoval: { ...scene.bgRemoval, rotation: (scene.bgRemoval.rotation + (clockwise ? 90 : 270)) % 360 } } : {}),
     crop: scene.crop && turnCrop(scene.crop, frame, clockwise),
     turn: turn || undefined
   }

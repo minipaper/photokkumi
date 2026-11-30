@@ -572,9 +572,9 @@ aside .thumb-panel[aria-label=꾸미기] { flex: none; max-height: 52%; border-b
   .annotation-panel { padding: 8px 10px; gap: 6px; }
   .annotation-tools button { height: 28px; font-size: 11.5px; }
   aside { width: 248px; }
-  .side-tabs button { padding: 0 2px; font-size: 11.5px; }
+  .side-tabs button { height: 34px; padding: 0 1px; font-size: 10.5px; letter-spacing: -0.03em; }
   .side-tabs .tab-dot { width: 5px; height: 5px; margin-left: 2px; }
-  .side-tabs .tab-count { margin-left: 2px; padding: 0 4px; font-size: 10px; }
+  .side-tabs .tab-count { margin-left: 1px; padding: 0 3px; font-size: 9.5px; }
   .frame-panel { gap: 8px; padding: 10px; }
   .frame-swatches { gap: 4px; }
   .frame-swatches .swatch { width: 18px; height: 18px; }
@@ -924,4 +924,39 @@ dialog.emoticon-edit-dialog { width: min(320px, 90vw); padding: 14px; border: 1p
   .info-card-kinds button { font-size: 10.5px; }
   .card-row-pair { grid-template-columns: 62px minmax(0, 1fr); }
   .info-card-themes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.ai-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow-y: auto; scrollbar-width: thin; }
+.ai-subtabs { width: 100%; }
+.ai-subtabs button { height: 30px; font-size: 12px; }
+.ai-section { display: flex; flex-direction: column; gap: 10px; }
+.ai-model-card { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.ai-model-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ai-model-head strong { font-size: 13px; color: var(--text); }
+.ai-model-badge { font-size: 11px; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 2px 7px; border-radius: 999px; white-space: nowrap; }
+.ai-progress-box { display: grid; gap: 6px; }
+.ai-progress-box progress { width: 100%; height: 8px; accent-color: var(--accent); }
+.ai-progress-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11.5px; color: var(--muted); }
+.ai-progress-row button { height: 24px; padding: 0 8px; font-size: 11px; }
+.ai-fields { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.ai-fields .field-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.ai-range { display: grid; grid-template-columns: 42px minmax(0, 1fr) 36px; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.ai-range input[type=range] { width: 100%; min-width: 0; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.ai-range .slider-value { text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text); }
+.ai-btn-row { display: flex; gap: 6px; }
+.ai-action-btn { flex: 1; height: 32px; font-size: 12px; font-weight: 600; }
+.ai-bg-modes button { font-size: 11px; padding: 0 3px; height: 26px; }
+.ai-colors { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.ai-swatches { display: flex; align-items: center; gap: 4px; }
+.ai-swatches .swatch { width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid #00000033; flex: none; }
+.ai-swatches .swatch[aria-checked=true] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ai-colors input.color { width: 26px; height: 22px; }
+.ai-tip-box { display: grid; gap: 6px; padding: 8px; border-radius: 6px; background: var(--accent-soft); color: var(--text); font-size: 11.5px; line-height: 1.4; }
+.ai-tip-box button { justify-self: start; height: 26px; padding: 0 10px; font-size: 11.5px; }
+.ai-model-footer { margin-top: auto; padding-top: 8px; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); }
+.picture-ai-box { display: grid; gap: 6px; margin-top: 6px; }
+.picture-ai-box small { color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+@media (max-width: 960px) {
+  .ai-panel { padding: 10px; gap: 8px; }
+  .ai-bg-modes button { font-size: 10.5px; padding: 0 2px; }
+  .ai-swatches .swatch { width: 16px; height: 16px; }
 }

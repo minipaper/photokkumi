@@ -34,10 +34,15 @@ const validRegionEffect = (value: unknown): value is RegionEffect => {
   return !!v && typeof v === 'object' && REGION_STYLES.includes(v.style as RegionStyle) && typeof v.strength === 'number' && validStrength(v.strength)
     && ['ellipse', 'rect'].includes(v.shape as string) && (v.color === undefined || validRegionColor(v.color))
 }
-import { addAnnotation, addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, setFrame, updateAnnotation, updateSelectedShape, clearAnnotations, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
+import { addAnnotation, addInpaintPatch, addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, setBgRemoval, setFrame, updateAnnotation, updateSelectedShape, clearAnnotations, clearInpaintPatches, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
 import { DEFAULT_ANNOTATION_SETTINGS, moveAnnotation, validAnnotationDefaults, type AnnotationDefaults, type AnnotationItem, type AnnotationKind } from '../shared/annotations'
 import { AnnotationPanel } from './AnnotationPanel'
-import { createPhotoSession, editPhotoSession, savePhotoSession, discardPhotoSession, sessionAssets, isPhotoSaved, reorderPhotos, sortPhotos, type PhotoSession, type PhotoSortMode } from '../shared/photo-session'
+import { AiPanel, type AiSubTab } from './AiPanel'
+import type { AiModelId, AiModelInfo, AiModelProgress } from '../shared/ai-models'
+import { DEFAULT_BG_BLUR, DEFAULT_BG_COLOR, MAX_AI_LAYER_PIXELS, type BgRemoval, type BgRemovalMode, type BrushStroke } from '../shared/ai-edit'
+import { resetAiModelSession, runAiBackgroundMatte, runAiInpaint, stopAiWorker, type AiLayerEntry } from './ai-engine'
+import { renderPhotoWithPatches } from './ai-compose'
+import { createPhotoSession, editPhotoSession, savePhotoSession, discardPhotoSession, sessionAiLayers, sessionAssets, isPhotoSaved, reorderPhotos, sortPhotos, type PhotoSession, type PhotoSortMode } from '../shared/photo-session'
 import { DEFAULT_OUTPUT, validOutput, outputSize, outputKey, type OutputSettings } from '../shared/output'
 import { BUNDLED_FONTS } from '../shared/fonts'
 import { DEFAULT_WATERMARK, WATERMARK_COLORS, WATERMARK_POSITION_LABELS, WATERMARK_POSITIONS, validWatermark, type WatermarkSettings } from '../shared/watermark'
@@ -166,8 +171,18 @@ function App() {
   const [regionDefaults, setRegionDefaults] = useState<RegionEffect>(() => loadPref('pk.regionDefaults', { style: 'blur', strength: 50, shape: 'ellipse' }, validRegionEffect))
   const [annotationDefaults, setAnnotationDefaults] = useState<AnnotationDefaults>(() => loadPref('pk.annotationDefaults', { ...DEFAULT_ANNOTATION_SETTINGS }, validAnnotationDefaults))
   const liveBase = useRef<Scene | null>(null)
-  type SideTab = 'stickers' | 'regions' | 'text' | 'annotations' | 'adjust' | 'crop' | 'frame'
+  type SideTab = 'stickers' | 'regions' | 'ai' | 'text' | 'annotations' | 'adjust' | 'crop' | 'frame'
   const [sideTab, setSideTab] = useState<SideTab>('stickers')
+  const [aiSubTab, setAiSubTab] = useState<AiSubTab>('eraser')
+  const [aiModels, setAiModels] = useState<AiModelInfo[]>([])
+  const [aiProgress, setAiProgress] = useState<Partial<Record<AiModelId, AiModelProgress>>>({})
+  const aiDownloadingRef = useRef(new Set<AiModelId>())
+  const [aiWorking, setAiWorking] = useState(false)
+  const [eraserRadius, setEraserRadius] = useState(32)
+  const [eraserStrokes, setEraserStrokes] = useState<BrushStroke[]>([])
+  const [bgDefaults, setBgDefaults] = useState<{ mode: BgRemovalMode; blur: number; color: string }>({ mode: 'transparent', blur: DEFAULT_BG_BLUR, color: DEFAULT_BG_COLOR })
+  const aiLayers = useRef(new Map<string, AiLayerEntry>())
+  const [aiLayerVersion, setAiLayerVersion] = useState(0)
   // Look of the next text; relSize is the font size relative to the photo's short edge so captions match across photos.
   type TextDefaults = { style: TextStyle; relSize: number }
   const [textDefaults, setTextDefaults] = useState<TextDefaults>(() => loadPref('pk.textDefaults', { style: { ...DEFAULT_TEXT_STYLE }, relSize: 0.08 }, validTextDefaults))
@@ -191,6 +206,8 @@ function App() {
   useEffect(() => { if (textTabOpen && systemFonts === null) void listSystemFonts().then(setSystemFonts) }, [textTabOpen, systemFonts])
   // The region tab is the blur/mosaic tool: it stays on until another tab, Esc or the toolbar button.
   const drawMode = sideTab === 'regions' && mode === 'photo' && !!photo
+  const lamaInstalled = !!aiModels.find(item => item.id === 'lama')?.installed
+  const eraserMode = sideTab === 'ai' && aiSubTab === 'eraser' && lamaInstalled && mode === 'photo' && !!photo && !aiWorking
   // The annotation tab draws arrows, callouts, numbered badges and loupes directly on the photo.
   const annotationMode = sideTab === 'annotations' && mode === 'photo' && !!photo
   // The crop tab is the crop tool: the canvas shows the whole photo with the crop box until the tab closes.
@@ -307,11 +324,38 @@ function App() {
     const keep = new Set([...sessions.current.values()].flatMap(sessionAssets))
     if (watermarkStickerId) keep.add(watermarkStickerId)
     for (const [id, asset] of assets.current) if (!keep.has(id)) { asset.bitmap.close(); assets.current.delete(id) }
+    const keepAi = new Set([...sessions.current.values()].flatMap(sessionAiLayers))
+    for (const [id, layer] of aiLayers.current) if (!keepAi.has(id)) { layer.bitmap.close(); aiLayers.current.delete(id) }
   }, [history, photo, dirty, photos, watermarkStickerId])
   useEffect(() => {
     const cache = assets.current
-    return () => { for (const asset of cache.values()) asset.bitmap.close(); cache.clear() }
+    const aiCache = aiLayers.current
+    return () => {
+      for (const asset of cache.values()) asset.bitmap.close(); cache.clear()
+      for (const layer of aiCache.values()) layer.bitmap.close(); aiCache.clear()
+      stopAiWorker()
+    }
   }, [])
+  useEffect(() => {
+    let alive = true
+    const loadModels = () => {
+      void window.photokkumi.aiModelStatus().then(result => {
+        if (alive && result.ok) setAiModels(result.value)
+      })
+    }
+    loadModels()
+    const off = window.photokkumi.onAiModelProgress(prog => {
+      if (!aiDownloadingRef.current.has(prog.id)) return
+      setAiProgress(current => ({ ...current, [prog.id]: prog }))
+    })
+    return () => { alive = false; off() }
+  }, [])
+  useEffect(() => {
+    if (sideTab === 'ai' || !libraryOpen) {
+      void window.photokkumi.aiModelStatus().then(result => { if (result.ok) setAiModels(result.value) })
+    }
+  }, [sideTab, libraryOpen])
+  useEffect(() => { setEraserStrokes([]) }, [photo?.id, sideTab, aiSubTab])
   const watermarkFontId = output.watermark?.enabled && output.watermark.kind === 'text' ? output.watermark.fontId : null
   useEffect(() => {
     if (watermarkFontId) void ensureWatermarkFont(output.watermark).catch(() => undefined)
@@ -637,6 +681,99 @@ function App() {
     if (tab !== 'crop') commitCrop()
     setSideTab(tab)
   }
+  const addEraserStroke = useCallback((stroke: BrushStroke) => {
+    setEraserStrokes(current => [...current, stroke])
+  }, [])
+  async function downloadAiModel(id: AiModelId) {
+    setError('')
+    const info = aiModels.find(item => item.id === id)
+    aiDownloadingRef.current.add(id)
+    setAiProgress(current => ({ ...current, [id]: { id, received: 0, total: info?.bytes ?? 1, ratio: 0, phase: 'downloading' } }))
+    try {
+      const result = await window.photokkumi.downloadAiModel(id)
+      if (!result.ok) { setError(result.error); return }
+      setAiModels(result.value)
+      setStatus(`${info?.featureLabel ?? 'AI'} 모델 설치를 완료했습니다. 이제 오프라인에서도 바로 사용할 수 있습니다.`)
+    } finally {
+      aiDownloadingRef.current.delete(id)
+      setAiProgress(current => { const next = { ...current }; delete next[id]; return next })
+    }
+  }
+  function cancelAiModelDownload(id: AiModelId) {
+    void window.photokkumi.cancelAiModelDownload(id)
+  }
+  async function deleteAiModel(id: AiModelId) {
+    setError('')
+    await resetAiModelSession(id)
+    const result = await window.photokkumi.deleteAiModel(id)
+    if (!result.ok) { setError(result.error); return }
+    setAiModels(result.value)
+    setStatus('설치된 AI 모델 파일을 삭제해 저장 공간을 확보했습니다.')
+  }
+  function checkAiLayerMemory(addPixels: number) {
+    const total = [...aiLayers.current.values()].reduce((sum, item) => sum + item.width * item.height, 0)
+    if (total + addPixels > MAX_AI_LAYER_PIXELS) {
+      throw new Error('AI 편집 메모리 한도에 도달했습니다. 불필요한 사진 편집을 저장·정리한 뒤 다시 시도하세요.')
+    }
+  }
+  const runEraser = () => run(async () => {
+    if (!photo || photo.id === THUMB || mode !== 'photo' || !eraserStrokes.length) return
+    commitLive()
+    const targetId = photo.id
+    const strokes = [...eraserStrokes]
+    setAiWorking(true)
+    setStatus('AI 지우개로 선택한 영역을 자연스럽게 지우는 중…')
+    const patchedCanvas = renderPhotoWithPatches(photo.bitmap, currentHistory.current.present.inpaintPatches, aiLayers.current)
+    try {
+      const { patch, layer } = await runAiInpaint(patchedCanvas ?? photo.bitmap, strokes)
+      if (activeId.current !== targetId) { layer.bitmap.close(); return }
+      checkAiLayerMemory(layer.width * layer.height)
+      aiLayers.current.set(patch.layerId, layer)
+      setAiLayerVersion(v => v + 1)
+      editScene(addInpaintPatch(currentHistory.current.present, patch))
+      setEraserStrokes([])
+      setStatus('AI 지우개를 적용했습니다. Ctrl+Z로 되돌릴 수 있습니다.')
+    } finally {
+      if (patchedCanvas) { patchedCanvas.width = 0; patchedCanvas.height = 0 }
+      setAiWorking(false)
+    }
+  })
+  const runBgRemoval = () => run(async () => {
+    if (!photo || photo.id === THUMB || mode !== 'photo') return
+    commitLive()
+    const targetId = photo.id
+    setAiWorking(true)
+    setStatus('AI가 피사체와 배경을 분리하는 중…')
+    const patchedCanvas = renderPhotoWithPatches(photo.bitmap, currentHistory.current.present.inpaintPatches, aiLayers.current)
+    try {
+      const { matteId, layer } = await runAiBackgroundMatte(patchedCanvas ?? photo.bitmap)
+      if (activeId.current !== targetId) { layer.bitmap.close(); return }
+      checkAiLayerMemory(layer.width * layer.height)
+      aiLayers.current.set(matteId, layer)
+      setAiLayerVersion(v => v + 1)
+      const prev = currentHistory.current.present.bgRemoval
+      const nextBg: BgRemoval = {
+        matteId,
+        mode: prev?.mode ?? bgDefaults.mode,
+        blur: prev?.blur ?? bgDefaults.blur,
+        color: prev?.color ?? bgDefaults.color,
+        rotation: 0
+      }
+      editScene(setBgRemoval(currentHistory.current.present, nextBg))
+      setStatus('AI 배경 제거를 완료했습니다. 투명·흐리게·단색 배경을 바로 바꿀 수 있습니다.')
+    } finally {
+      if (patchedCanvas) { patchedCanvas.width = 0; patchedCanvas.height = 0 }
+      setAiWorking(false)
+    }
+  })
+  function updateBgRemovalOption(patch: Partial<Pick<BgRemoval, 'mode' | 'blur' | 'color'>>, live = false) {
+    setBgDefaults(current => ({ ...current, ...patch }))
+    const existing = currentHistory.current.present.bgRemoval
+    if (!existing) return
+    const next = setBgRemoval(currentHistory.current.present, { ...existing, ...patch })
+    if (live) liveEdit(next)
+    else editScene(next)
+  }
   /** Selecting on the canvas brings up the tab that edits that item. */
   function selectFromCanvas(id: string | null) {
     selectInstance(id)
@@ -856,6 +993,7 @@ function App() {
     }
     if (photo && mode === 'photo' && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'c' && !event.repeat) { event.preventDefault(); openTab('crop'); return }
     if (event.key === 'Escape' && drawMode) { event.preventDefault(); openTab('stickers'); return }
+    if (event.key === 'Escape' && eraserMode) { event.preventDefault(); if (eraserStrokes.length) setEraserStrokes([]); else openTab('stickers'); return }
     if (event.key === 'Escape' && annotationMode) { event.preventDefault(); if (currentHistory.current.present.selectedId) selectInstance(null); else openTab('stickers'); return }
     if (photo && mode === 'photo' && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'b' && !event.repeat) { event.preventDefault(); openTab(sideTab === 'regions' ? 'stickers' : 'regions'); return }
     if (photo && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 't' && !event.repeat && !drawMode && !annotationMode) { event.preventDefault(); void addTextItem(); return }
@@ -1045,7 +1183,7 @@ function App() {
     await ensureWatermarkSticker()
     const present = currentHistory.current.present
     const exif = photosRef.current.find(item => item.id === photo.id)?.exif
-    const png = await composePng(photo.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif)
+    const png = await composePng(photo.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif, { inpaintPatches: present.inpaintPatches, bgRemoval: present.bgRemoval, layers: aiLayers.current })
     const result = await window.photokkumi.saveImage({ photoId: photo.id, png, output, ...(present.crop ? { crop: cropArea(present.crop, photo) } : {}), ...(present.turn ? { turn: present.turn } : {}), ...(!isNoFrame(present.frame) ? { frame: present.frame } : {}) })
     if (!result.ok) throw new Error(result.error)
     if (!result.value) { setStatus('저장이 취소되었습니다. 편집 내용은 유지됩니다.'); return false }
@@ -1070,7 +1208,7 @@ function App() {
     try {
       await ensureWatermarkSticker()
       const exif = photosRef.current.find(item => item.id === currentPhoto.id)?.exif
-      const png = await composePng(currentPhoto.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif)
+      const png = await composePng(currentPhoto.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif, { inpaintPatches: present.inpaintPatches, bgRemoval: present.bgRemoval, layers: aiLayers.current })
       const result = await window.photokkumi.copyImage(png)
       if (!result.ok) throw new Error(result.error)
       setStatus('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
@@ -1149,7 +1287,7 @@ function App() {
           const resized = outputSize(area.width, area.height, output)
           frameLayout(resized.width, resized.height, present.frame)
           if (present.crop) crop = area
-          png = await composePng(base, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, item.exif)
+          png = await composePng(base, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, item.exif, { inpaintPatches: present.inpaintPatches, bgRemoval: present.bgRemoval, layers: aiLayers.current })
         } finally {
           raw.bitmap.close()
           oriented?.close()
@@ -1270,7 +1408,7 @@ function App() {
     try {
       if (present.turn || present.straighten) oriented = renderOriented(raw.bitmap, present.turn, present.straighten)
       const exif = photosRef.current.find(item => item.id === id)?.exif
-      return await composeBitmap(oriented ?? raw.bitmap, present.stickers, assets.current, DEFAULT_OUTPUT, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif)
+      return await composeBitmap(oriented ?? raw.bitmap, present.stickers, assets.current, DEFAULT_OUTPUT, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif, { inpaintPatches: present.inpaintPatches, bgRemoval: present.bgRemoval, layers: aiLayers.current })
     } finally { raw.bitmap.close(); oriented?.close() }
   }, [])
   const editsOf = useCallback((id: string) => sessions.current.get(id)?.history.present, [])
@@ -1913,6 +2051,8 @@ function App() {
         : photo ? <EditorCanvas key={photo.id} photo={photo} assets={assets.current} scene={scene} disabled={busy} onChange={(id, value) => change(value, id)} selectionTools={editTools}
           drawMode={drawMode} drawShape={regionDefaults.shape} onDraw={drawRegion} onSelect={selectFromCanvas}
           annotationTool={annotationMode ? annotationDefaults : null} onAddAnnotation={addAnnotationItem} onUpdateAnnotation={item => updateAnnotationItem(item, false)}
+          aiLayers={aiLayers.current} aiLayerVersion={aiLayerVersion}
+          eraserMode={eraserMode} eraserRadius={eraserRadius} eraserStrokes={eraserStrokes} onAddEraserStroke={addEraserStroke}
           crop={scene.crop} cropEdit={cropMode && cropDraft?.photoId === photo.id ? { rect: cropDraft.crop, ratio: aspectRatio(cropDraft.crop.aspect, photo), onChange: changeCropRect } : undefined}
           watermark={output.watermark} watermarkBitmap={watermarkBitmap}
           exif={photos.find(item => item.id === photo.id)?.exif}
@@ -1943,13 +2083,42 @@ function App() {
         <div className="side-tabs" role="tablist" aria-label="편집 패널">
           <button role="tab" aria-selected={sideTab === 'stickers'} onClick={() => openTab('stickers')}>스티커</button>
           <button role="tab" aria-selected={sideTab === 'regions'} onClick={() => openTab('regions')}>가림{!!scene.regions.length && <span className="tab-count">{scene.regions.length}</span>}</button>
+          <button role="tab" aria-selected={sideTab === 'ai'} title="AI 지우개 · 배경 제거" onClick={() => openTab('ai')}>AI{(!!scene.inpaintPatches?.length || !!scene.bgRemoval) && <span className="tab-dot" aria-label="(적용됨)" />}</button>
           <button role="tab" aria-selected={sideTab === 'text'} onClick={() => openTab('text')}>글자{!!scene.texts.length && <span className="tab-count">{scene.texts.length}</span>}</button>
           <button role="tab" aria-selected={sideTab === 'annotations'} onClick={() => openTab('annotations')}>주석{!!(scene.annotations?.length) && <span className="tab-count">{scene.annotations.length}</span>}</button>
           <button role="tab" aria-selected={sideTab === 'adjust'} onClick={() => openTab('adjust')}>보정{!isNeutral(scene.adjust) && <span className="tab-dot" aria-label="(적용됨)" />}</button>
           <button role="tab" aria-selected={sideTab === 'crop'} title="자르기·회전 (C)" onClick={() => openTab('crop')}>자르기{(!!scene.crop || !!scene.turn || !!scene.straighten) && <span className="tab-dot" aria-label="(적용됨)" />}</button>
           <button role="tab" aria-selected={sideTab === 'frame'} onClick={() => openTab('frame')}>프레임{!isNoFrame(scene.frame) && <span className="tab-dot" aria-label="(적용됨)" />}</button>
         </div>
-        {sideTab === 'regions' ? <section className="region-panel" aria-label="블러·모자이크">
+        {sideTab === 'ai' ? <AiPanel
+          subTab={aiSubTab}
+          onSubTabChange={setAiSubTab}
+          photoOpen={!!photo}
+          busy={busy}
+          aiWorking={aiWorking}
+          models={aiModels}
+          progress={aiProgress}
+          onDownloadModel={id => void downloadAiModel(id)}
+          onCancelDownload={cancelAiModelDownload}
+          onDeleteModel={id => void deleteAiModel(id)}
+          eraserRadius={eraserRadius}
+          onEraserRadiusChange={setEraserRadius}
+          strokeCount={eraserStrokes.length}
+          patchCount={scene.inpaintPatches?.length ?? 0}
+          onRunEraser={() => void runEraser()}
+          onClearStrokes={() => setEraserStrokes([])}
+          onClearPatches={() => editScene(clearInpaintPatches(currentHistory.current.present))}
+          bgRemoval={scene.bgRemoval}
+          bgMode={bgDefaults.mode}
+          bgBlur={bgDefaults.blur}
+          bgColor={bgDefaults.color}
+          outputFormat={output.format}
+          onRunBgRemoval={() => void runBgRemoval()}
+          onUpdateBgRemoval={updateBgRemovalOption}
+          onCommitBgRemoval={commitLive}
+          onClearBgRemoval={() => editScene(setBgRemoval(currentHistory.current.present, undefined))}
+          onSwitchOutputPng={() => { setOutput(current => ({ ...current, format: 'png' })); setStatus('출력 형식을 PNG(투명 배경 유지)로 바꿨습니다.') }}
+        /> : sideTab === 'regions' ? <section className="region-panel" aria-label="블러·모자이크">
           <button className="face-auto" disabled={busy || !photo} onClick={autoBlurFaces}
             title="사진 속 사람 얼굴을 찾아 아래 방식·강도로 가립니다. 사진은 PC 밖으로 나가지 않습니다. 작거나 옆을 본 얼굴은 놓칠 수 있습니다.">☺ 얼굴 자동 가리기</button>
           <div className="region-fields" role="group" aria-label="가림 효과">

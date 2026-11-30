@@ -9,6 +9,8 @@ import {
   BORDER_RANGE, DEFAULT_PIECE_OPTIONS, GRID_PRESETS, MAX_GRID, MAX_PIECES, TOLERANCE_RANGE, detectBoxes, gridBoxes, pieceNames, pieceScale, processPiece, scaleBoxes,
   type Box, type PieceOptions, type PreviewBackground, type Rgba, type SplitMode
 } from '../shared/picture-import'
+import { formatModelBytes, type AiModelInfo, type AiModelProgress } from '../shared/ai-models'
+import { applyMatteToBitmap, runAiBackgroundMatte } from './ai-engine'
 
 /** A chosen drawing decoded once; the bitmap is closed by the owner when it is replaced or closed. */
 export interface OpenedPicture { name: string; bitmap: ImageBitmap }
@@ -80,17 +82,69 @@ export function PictureImport({ target = 'library', picture, items = [], emotico
   const [emoticonChar, setEmoticonChar] = useState<UserEmoticonCharacter>(DEFAULT_USER_CHARACTER)
   const [emoticonTheme, setEmoticonTheme] = useState<EmoticonTheme>(DEFAULT_USER_THEME)
   const [thumbs, setThumbs] = useState<(string | null)[]>([])
+  const [bgMethod, setBgMethod] = useState<'solid' | 'ai'>('solid')
+  const [aiBitmap, setAiBitmap] = useState<ImageBitmap | null>(null)
+  const [aiBusy, setAiBusy] = useState(false)
+  const [ormbgInfo, setOrmbgInfo] = useState<AiModelInfo | null>(null)
+  const [ormbgProgress, setOrmbgProgress] = useState<AiModelProgress | null>(null)
+  const ormbgDownloadingRef = useRef(false)
+  const [aiError, setAiError] = useState('')
   const sheet = useRef<HTMLCanvasElement>(null)
-  useEffect(() => { setName(picture.name || '그림') }, [picture])
+  useEffect(() => { setName(picture.name || '그림'); setAiBitmap(null); setAiError('') }, [picture])
+  useEffect(() => () => aiBitmap?.close(), [aiBitmap])
+  useEffect(() => {
+    let alive = true
+    void window.photokkumi.aiModelStatus().then(result => {
+      if (alive && result.ok) setOrmbgInfo(result.value.find(item => item.id === 'ormbg') ?? null)
+    })
+    const off = window.photokkumi.onAiModelProgress(prog => {
+      if (prog.id === 'ormbg' && ormbgDownloadingRef.current) setOrmbgProgress(prog)
+    })
+    return () => { alive = false; off() }
+  }, [])
 
-  const fit = Math.min(1, WORK_SIDE / Math.max(bitmap.width, bitmap.height))
+  const downloadOrmbg = async () => {
+    setAiError('')
+    ormbgDownloadingRef.current = true
+    setOrmbgProgress({ id: 'ormbg', received: 0, total: ormbgInfo?.bytes ?? 1, ratio: 0, phase: 'downloading' })
+    try {
+      const result = await window.photokkumi.downloadAiModel('ormbg')
+      if (!result.ok) { setAiError(result.error); return }
+      setOrmbgInfo(result.value.find(item => item.id === 'ormbg') ?? null)
+    } finally {
+      ormbgDownloadingRef.current = false
+      setOrmbgProgress(null)
+    }
+  }
+  const cancelOrmbg = () => { void window.photokkumi.cancelAiModelDownload('ormbg') }
+  const runAiCutout = async () => {
+    setAiError('')
+    setAiBusy(true)
+    try {
+      const { layer } = await runAiBackgroundMatte(bitmap)
+      try {
+        const cutout = await applyMatteToBitmap(bitmap, layer.bitmap)
+        setAiBitmap(cutout)
+      } finally {
+        layer.bitmap.close()
+      }
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : 'AI 배경 제거에 실패했습니다.')
+    } finally {
+      setAiBusy(false)
+    }
+  }
+
+  const activeBitmap = bgMethod === 'ai' && aiBitmap ? aiBitmap : bitmap
+  const effectiveOptions: PieceOptions = bgMethod === 'ai' ? { ...options, removeBackground: false } : options
+  const fit = Math.min(1, WORK_SIDE / Math.max(activeBitmap.width, activeBitmap.height))
   // Small copy for auto-detect, made once per picture.
-  const work = useMemo(() => readBox(bitmap, { x: 0, y: 0, width: bitmap.width, height: bitmap.height }, fit), [bitmap, fit])
+  const work = useMemo(() => readBox(activeBitmap, { x: 0, y: 0, width: activeBitmap.width, height: activeBitmap.height }, fit), [activeBitmap, fit])
   const detected = useMemo(() => mode !== 'auto' ? [] : scaleBoxes(
-    detectBoxes(work, { tolerance: options.tolerance, mergeDistance: Math.max(1, merge * fit) }), 1 / fit, bitmap.width, bitmap.height,
-    Math.round(Math.max(bitmap.width, bitmap.height) * 0.006) + 2), [mode, work, options.tolerance, merge, fit, bitmap])
-  const all: Box[] = mode === 'single' ? [{ x: 0, y: 0, width: bitmap.width, height: bitmap.height }]
-    : mode === 'grid' ? gridBoxes(bitmap.width, bitmap.height, grid.cols, grid.rows, grid.margin, grid.padding) : detected
+    detectBoxes(work, { tolerance: effectiveOptions.tolerance, mergeDistance: Math.max(1, merge * fit) }), 1 / fit, activeBitmap.width, activeBitmap.height,
+    Math.round(Math.max(activeBitmap.width, activeBitmap.height) * 0.006) + 2), [mode, work, effectiveOptions.tolerance, merge, fit, activeBitmap])
+  const all: Box[] = mode === 'single' ? [{ x: 0, y: 0, width: activeBitmap.width, height: activeBitmap.height }]
+    : mode === 'grid' ? gridBoxes(activeBitmap.width, activeBitmap.height, grid.cols, grid.rows, grid.margin, grid.padding) : detected
   const boxes = all.slice(0, MAX_PIECES)
   const boxKey = JSON.stringify(boxes)
   const off = excluded.key === boxKey ? excluded.set : new Set<number>()
@@ -105,26 +159,28 @@ export function PictureImport({ target = 'library', picture, items = [], emotico
   useEffect(() => {
     const canvas = sheet.current
     if (!canvas) return
-    const scale = Math.min(1, 520 / bitmap.width, 300 / bitmap.height)
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale)); canvas.height = Math.max(1, Math.round(bitmap.height * scale))
-    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  }, [bitmap])
+    const scale = Math.min(1, 520 / activeBitmap.width, 300 / activeBitmap.height)
+    canvas.width = Math.max(1, Math.round(activeBitmap.width * scale)); canvas.height = Math.max(1, Math.round(activeBitmap.height * scale))
+    const ctx = canvas.getContext('2d')!
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(activeBitmap, 0, 0, canvas.width, canvas.height)
+  }, [activeBitmap])
 
   // Processed thumbnails (debounced); border and padding are scaled like the real piece.
-  const optionsKey = JSON.stringify(options)
+  const optionsKey = JSON.stringify(effectiveOptions)
   useEffect(() => {
     let alive = true
     const timer = setTimeout(() => {
       const next = boxes.map(box => {
-        const final = pieceScale(box.width, box.height, options.border)
+        const final = pieceScale(box.width, box.height, effectiveOptions.border)
         const scale = Math.min(final, THUMB_SIDE / Math.max(box.width, box.height))
-        const result = processPiece(readBox(bitmap, box, scale), options, scale / final)
+        const result = processPiece(readBox(activeBitmap, box, scale), effectiveOptions, scale / final)
         return result ? toCanvas(result).toDataURL('image/png') : null
       })
       if (alive) setThumbs(next)
     }, 120)
     return () => { alive = false; clearTimeout(timer) }
-  }, [boxKey, optionsKey, bitmap])
+  }, [boxKey, optionsKey, activeBitmap])
 
   const categories = [...new Set(items.map(item => item.category).filter(Boolean))].sort()
   const targetCategory = (category === NEW_CATEGORY ? newCategory : category).replace(/\p{Cc}/gu, '').trim().slice(0, 40)
@@ -134,7 +190,7 @@ export function PictureImport({ target = 'library', picture, items = [], emotico
     const results: Rgba[] = []
     for (const index of chosen) {
       const box = boxes[index]
-      const result = processPiece(readBox(bitmap, box, pieceScale(box.width, box.height, options.border)), options)
+      const result = processPiece(readBox(activeBitmap, box, pieceScale(box.width, box.height, effectiveOptions.border)), effectiveOptions)
       if (!result) continue
       if (result.width > 8192 || result.height > 8192 || result.width * result.height > 4_000_000) throw new Error('조각이 스티커 크기 제한(400만 화소)을 넘습니다. 칸을 더 나누어 주세요.')
       results.push(result)
@@ -218,10 +274,46 @@ export function PictureImport({ target = 'library', picture, items = [], emotico
         </fieldset>}
         <fieldset>
           <legend>배경</legend>
-          <label className="checkbox"><input type="checkbox" checked={options.removeBackground} disabled={busy} onChange={event => setOption('removeBackground', event.target.checked)} />배경 지우기</label>
-          <label>감도 {options.tolerance}<input type="range" aria-label="배경 감도" min={TOLERANCE_RANGE.min} max={TOLERANCE_RANGE.max} value={options.tolerance} disabled={busy || !options.removeBackground}
-            onChange={event => setOption('tolerance', Number(event.target.value))} /></label>
-          <label className="checkbox"><input type="checkbox" checked={options.innerWhite} disabled={busy || !options.removeBackground} onChange={event => setOption('innerWhite', event.target.checked)} />안쪽 흰 구멍도 지우기</label>
+          <div className="segmented" role="radiogroup" aria-label="배경 제거 방식">
+            <button type="button" role="radio" aria-checked={bgMethod === 'solid'} disabled={busy || aiBusy} onClick={() => setBgMethod('solid')}>단색 배경</button>
+            <button type="button" role="radio" aria-checked={bgMethod === 'ai'} disabled={busy || aiBusy} onClick={() => setBgMethod('ai')}>AI 배경 제거</button>
+          </div>
+          {bgMethod === 'solid' ? <>
+            <label className="checkbox"><input type="checkbox" checked={options.removeBackground} disabled={busy} onChange={event => setOption('removeBackground', event.target.checked)} />배경 지우기</label>
+            <label>감도 {options.tolerance}<input type="range" aria-label="배경 감도" min={TOLERANCE_RANGE.min} max={TOLERANCE_RANGE.max} value={options.tolerance} disabled={busy || !options.removeBackground}
+              onChange={event => setOption('tolerance', Number(event.target.value))} /></label>
+            <label className="checkbox"><input type="checkbox" checked={options.innerWhite} disabled={busy || !options.removeBackground} onChange={event => setOption('innerWhite', event.target.checked)} />안쪽 흰 구멍도 지우기</label>
+          </> : <div className="picture-ai-box" data-testid="picture-ai-bg">
+            {!ormbgInfo?.installed ? (
+              ormbgProgress ? (
+                <div className="ai-progress-box">
+                  <progress value={Math.round(ormbgProgress.ratio * 100)} max={100} aria-label="AI 배경 제거 모델 다운로드 진행률" />
+                  <div className="ai-progress-row">
+                    <span>{ormbgProgress.phase === 'verifying' ? '무결성 확인 중…' : `다운로드 중… ${Math.round(ormbgProgress.ratio * 100)}%`}</span>
+                    <button type="button" onClick={cancelOrmbg}>취소</button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <small>실사 사진의 복잡한 배경을 로컬 AI로 지웁니다. (최초 1회 {formatModelBytes(ormbgInfo?.bytes ?? 88_117_930)} 다운로드)</small>
+                  <button type="button" className="primary" disabled={busy || aiBusy} onClick={() => void downloadOrmbg()}>
+                    AI 모델 다운로드 ({formatModelBytes(ormbgInfo?.bytes ?? 88_117_930)})
+                  </button>
+                </>
+              )
+            ) : (
+              <>
+                <div className="ai-btn-row">
+                  <button type="button" className="primary" disabled={busy || aiBusy} onClick={() => void runAiCutout()}>
+                    {aiBusy ? '배경 지우는 중…' : aiBitmap ? 'AI 배경 다시 지우기' : 'AI로 배경 지우기'}
+                  </button>
+                  {aiBitmap && <button type="button" disabled={busy || aiBusy} onClick={() => setAiBitmap(null)}>원래대로</button>}
+                </div>
+                <small>{aiBitmap ? 'AI 배경 제거가 적용되었습니다. 아래 흰 테두리 옵션도 함께 쓸 수 있습니다.' : '버튼을 누르면 피사체만 자동으로 남깁니다.'}</small>
+              </>
+            )}
+            {aiError && <p className="hint" role="alert">{aiError}</p>}
+          </div>}
         </fieldset>
         <fieldset>
           <legend>흰 테두리</legend>

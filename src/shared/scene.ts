@@ -5,15 +5,18 @@ import { MAX_TEXTS, scaleText, validTextItem, type TextItem } from './text'
 import type { Crop } from './crop'
 import type { Turn } from './turn'
 import { MAX_SHAPES, SHAPE_STYLE_KEYS, validBackground, validShapeItem, type Palette, type ShapeItem, type ShapeStyle, type ThumbBackground } from './shapes'
+import { MAX_ANNOTATIONS, offsetAnnotation, validAnnotation, type AnnotationItem } from './annotations'
 export const MAX_INSTANCES = 200
 export const MAX_DECODED_STICKER_PIXELS = 32_000_000
 export const MAX_REGIONS = 50
 /**
- * Draw order: photo (adjusted) → blur/mosaic regions → shapes (array order) → stickers (zOrder) → texts (array order, always on top).
+ * Draw order: photo (adjusted) → blur/mosaic regions → shapes (array order) → stickers (zOrder) → annotations (loupe → callout → arrow → badge) → texts (array order, always on top).
  * A thumbnail scene also has a background (it replaces the photo) and the applied template/color theme.
  */
 export interface Scene {
   stickers: StickerInstance[]; regions: BlurRegion[]; shapes: ShapeItem[]; texts: TextItem[]; adjust: Adjustments; selectedId: string | null
+  /** Explanation annotations (arrows, callouts, numbered badges, loupes); optional for backward compatibility. */
+  annotations?: AnnotationItem[]
   background?: ThumbBackground
   template?: string
   /** Palette id chosen by the user; undefined = each template's own colors. */
@@ -26,7 +29,8 @@ export interface Scene {
   straighten?: number
 }
 export interface SceneHistory { present: Scene; past: Scene[]; future: Scene[] }
-export const emptyHistory = (): SceneHistory => ({ present: { stickers: [], regions: [], shapes: [], texts: [], adjust: { ...NEUTRAL_ADJUSTMENTS }, selectedId: null }, past: [], future: [] })
+export const emptyHistory = (): SceneHistory => ({ present: { stickers: [], regions: [], shapes: [], texts: [], annotations: [], adjust: { ...NEUTRAL_ADJUSTMENTS }, selectedId: null }, past: [], future: [] })
+const sceneAnnotations = (scene: Scene): AnnotationItem[] => scene.annotations ?? []
 export function setAdjustments(scene: Scene, adjust: Adjustments): Scene {
   if (!validAdjustments(adjust)) throw new Error('보정 값은 -100~100 정수입니다.')
   return { ...scene, adjust: { ...adjust } }
@@ -40,7 +44,7 @@ export function addRegion(scene: Scene, region: BlurRegion): Scene {
   const normalized: BlurRegion = region.color !== undefined ? { ...region, color: region.color.toLowerCase() } : region
   return { ...scene, regions: [...scene.regions, normalized], selectedId: normalized.id }
 }
-const allItems = (scene: Scene) => [...scene.regions, ...scene.stickers, ...scene.shapes, ...scene.texts]
+const allItems = (scene: Scene) => [...scene.regions, ...scene.stickers, ...scene.shapes, ...sceneAnnotations(scene), ...scene.texts]
 const validShape = (shape: unknown) => shape === undefined || shape === 'ellipse' || shape === 'rect'
 export function updateSelectedRegion(scene: Scene, effect: Pick<BlurRegion, 'style' | 'strength' | 'shape' | 'color'>): Scene {
   if (!validStrength(effect.strength) || !REGION_STYLES.includes(effect.style) || !validShape(effect.shape) || !validOptionalColor(effect.color)) throw new Error('잘못된 블러 설정입니다.')
@@ -64,7 +68,38 @@ export function addInstance(scene: Scene, item: StickerInstance): Scene {
 export function updateSelected(scene: Scene, placement: Placement): Scene {
   if (!validPlacement(placement)) throw new Error('잘못된 스티커 변환입니다.')
   const apply = <T extends Placement & { id: string }>(item: T): T => item.id === scene.selectedId ? { ...item, x: placement.x, y: placement.y, width: placement.width, height: placement.height, rotation: placement.rotation } : item
-  return { ...scene, stickers: scene.stickers.map(apply), regions: scene.regions.map(apply), shapes: scene.shapes.map(apply), texts: scene.texts.map(item => item.id === scene.selectedId ? scaleText(item, placement) : item) }
+  const annotations = scene.annotations
+    ? scene.annotations.map(item => item.id === scene.selectedId && item.kind === 'callout'
+      ? { ...item, x: placement.x, y: placement.y, width: placement.width, height: placement.height, rotation: placement.rotation }
+      : item)
+    : undefined
+  return {
+    ...scene,
+    stickers: scene.stickers.map(apply),
+    regions: scene.regions.map(apply),
+    shapes: scene.shapes.map(apply),
+    texts: scene.texts.map(item => item.id === scene.selectedId ? scaleText(item, placement) : item),
+    ...(annotations !== undefined ? { annotations } : {})
+  }
+}
+export function addAnnotation(scene: Scene, item: AnnotationItem): Scene {
+  const list = sceneAnnotations(scene)
+  if (list.length >= MAX_ANNOTATIONS) throw new Error('사진 한 장에는 주석을 최대 50개 넣을 수 있습니다.')
+  if (!validAnnotation(item) || allItems(scene).some(old => old.id === item.id)) throw new Error('잘못된 주석입니다.')
+  const normalized: AnnotationItem = { ...item, color: item.color.toLowerCase() }
+  return { ...scene, annotations: [...list, normalized], selectedId: normalized.id }
+}
+export function updateAnnotation(scene: Scene, item: AnnotationItem): Scene {
+  if (!validAnnotation(item)) throw new Error('잘못된 주석 설정입니다.')
+  const list = sceneAnnotations(scene)
+  if (!list.some(old => old.id === item.id)) return scene
+  const normalized: AnnotationItem = { ...item, color: item.color.toLowerCase() }
+  return { ...scene, annotations: list.map(old => old.id === normalized.id ? normalized : old) }
+}
+/** Removes every annotation of the photo as one undoable step. */
+export function clearAnnotations(scene: Scene): Scene {
+  const list = sceneAnnotations(scene)
+  return { ...scene, annotations: [], selectedId: list.some(item => item.id === scene.selectedId) ? null : scene.selectedId }
 }
 export function addText(scene: Scene, item: TextItem): Scene {
   if (scene.texts.length >= MAX_TEXTS) throw new Error('사진 한 장에는 글자를 최대 50개 넣을 수 있습니다.')
@@ -128,6 +163,8 @@ export function applyTheme(scene: Scene, theme: Palette): Scene {
   }
 }
 export function duplicateSelected(scene: Scene, id: string): Scene {
+  const annotation = sceneAnnotations(scene).find(item => item.id === scene.selectedId)
+  if (annotation) return addAnnotation(scene, offsetAnnotation(annotation, id))
   const shape = scene.shapes.find(item => item.id === scene.selectedId)
   if (shape) return addShape(scene, { ...shape, id, x: Math.min(65536, shape.x + 20), y: Math.min(65536, shape.y + 20) })
   const text = scene.texts.find(item => item.id === scene.selectedId)
@@ -141,6 +178,11 @@ export function removeSelected(scene: Scene): Scene {
   if (scene.texts.some(item => item.id === scene.selectedId)) {
     const texts = scene.texts.filter(item => item.id !== scene.selectedId)
     return { ...scene, texts, selectedId: texts.at(-1)?.id ?? null }
+  }
+  const annotations = sceneAnnotations(scene)
+  if (annotations.some(item => item.id === scene.selectedId)) {
+    const next = annotations.filter(item => item.id !== scene.selectedId)
+    return { ...scene, annotations: next, selectedId: next.at(-1)?.id ?? null }
   }
   if (scene.shapes.some(item => item.id === scene.selectedId)) {
     const shapes = scene.shapes.filter(item => item.id !== scene.selectedId)

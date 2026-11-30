@@ -30,7 +30,9 @@ const validRegionEffect = (value: unknown): value is RegionEffect => {
   return !!v && typeof v === 'object' && REGION_STYLES.includes(v.style as RegionStyle) && typeof v.strength === 'number' && validStrength(v.strength)
     && ['ellipse', 'rect'].includes(v.shape as string) && (v.color === undefined || validRegionColor(v.color))
 }
-import { addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, updateSelectedShape, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
+import { addAnnotation, addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, updateAnnotation, updateSelectedShape, clearAnnotations, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
+import { DEFAULT_ANNOTATION_SETTINGS, moveAnnotation, validAnnotationDefaults, type AnnotationDefaults, type AnnotationItem, type AnnotationKind } from '../shared/annotations'
+import { AnnotationPanel } from './AnnotationPanel'
 import { createPhotoSession, editPhotoSession, savePhotoSession, discardPhotoSession, sessionAssets, isPhotoSaved, reorderPhotos, sortPhotos, type PhotoSession, type PhotoSortMode } from '../shared/photo-session'
 import { DEFAULT_OUTPUT, validOutput, outputSize, outputKey, type OutputSettings } from '../shared/output'
 import { BUNDLED_FONTS } from '../shared/fonts'
@@ -51,10 +53,15 @@ const validTextDefaults = (value: unknown): value is { style: TextStyle; relSize
   return !!v && typeof v === 'object' && validTextStyle(v.style) && validRelSize(v.relSize)
 }
 /** Which side tab edits the selected item. */
-function selectedKind(scene: Scene): 'stickers' | 'regions' | 'text' | 'shapes' | null {
+function selectedKind(scene: Scene): 'stickers' | 'regions' | 'text' | 'annotations' | 'shapes' | null {
   const id = scene.selectedId
   if (!id) return null
-  return scene.texts.some(item => item.id === id) ? 'text' : scene.shapes.some(item => item.id === id) ? 'shapes' : scene.regions.some(item => item.id === id) ? 'regions' : scene.stickers.some(item => item.id === id) ? 'stickers' : null
+  return scene.texts.some(item => item.id === id) ? 'text'
+    : (scene.annotations ?? []).some(item => item.id === id) ? 'annotations'
+    : scene.shapes.some(item => item.id === id) ? 'shapes'
+    : scene.regions.some(item => item.id === id) ? 'regions'
+    : scene.stickers.some(item => item.id === id) ? 'stickers'
+    : null
 }
 
 declare global { interface Window { photokkumi: PhotoApi } }
@@ -147,10 +154,12 @@ function App() {
   const region = scene.regions.find(item => item.id === scene.selectedId) ?? null
   const textItem = scene.texts.find(item => item.id === scene.selectedId) ?? null
   const shapeItem = scene.shapes.find(item => item.id === scene.selectedId) ?? null
+  const annotationItem = (scene.annotations ?? []).find(item => item.id === scene.selectedId) ?? null
   const selection: Placement | null = placement ?? region ?? textItem ?? shapeItem
   const [regionDefaults, setRegionDefaults] = useState<RegionEffect>(() => loadPref('pk.regionDefaults', { style: 'blur', strength: 50, shape: 'ellipse' }, validRegionEffect))
+  const [annotationDefaults, setAnnotationDefaults] = useState<AnnotationDefaults>(() => loadPref('pk.annotationDefaults', { ...DEFAULT_ANNOTATION_SETTINGS }, validAnnotationDefaults))
   const liveBase = useRef<Scene | null>(null)
-  type SideTab = 'stickers' | 'regions' | 'adjust' | 'text' | 'crop'
+  type SideTab = 'stickers' | 'regions' | 'text' | 'annotations' | 'adjust' | 'crop'
   const [sideTab, setSideTab] = useState<SideTab>('stickers')
   // Look of the next text; relSize is the font size relative to the photo's short edge so captions match across photos.
   type TextDefaults = { style: TextStyle; relSize: number }
@@ -175,6 +184,8 @@ function App() {
   useEffect(() => { if (textTabOpen && systemFonts === null) void listSystemFonts().then(setSystemFonts) }, [textTabOpen, systemFonts])
   // The region tab is the blur/mosaic tool: it stays on until another tab, Esc or the toolbar button.
   const drawMode = sideTab === 'regions' && mode === 'photo' && !!photo
+  // The annotation tab draws arrows, callouts, numbered badges and loupes directly on the photo.
+  const annotationMode = sideTab === 'annotations' && mode === 'photo' && !!photo
   // The crop tab is the crop tool: the canvas shows the whole photo with the crop box until the tab closes.
   const cropMode = sideTab === 'crop' && mode === 'photo' && !!photo
   /** Crop being edited; it becomes one undo step when the tool closes (완료/Enter, another tab, saving, switching photos). Esc drops it. */
@@ -545,12 +556,52 @@ function App() {
       setStatus('')
     } catch (value) { setError(value instanceof Error ? value.message : '영역을 만들 수 없습니다.') }
   }
+  function rememberAnnotation(patch: Partial<AnnotationDefaults>) {
+    setAnnotationDefaults(current => {
+      const next = { ...current, ...patch }
+      savePref('pk.annotationDefaults', next)
+      return next
+    })
+  }
+  function selectAnnotationTool(tool: AnnotationKind) {
+    rememberAnnotation({ tool })
+    const current = currentHistory.current.present
+    const active = (current.annotations ?? []).find(item => item.id === current.selectedId)
+    if (active && active.kind !== tool) selectInstance(null)
+  }
+  function addAnnotationItem(item: AnnotationItem) {
+    if (!photo) return
+    try {
+      editScene(addAnnotation(currentHistory.current.present, item))
+      setStatus('')
+    } catch (value) { setError(value instanceof Error ? value.message : '주석을 만들 수 없습니다.') }
+  }
+  function updateAnnotationItem(item: AnnotationItem, live = false) {
+    try {
+      if (live) {
+        liveBase.current ??= currentHistory.current.present
+        const next = updateAnnotation(currentHistory.current.present, item)
+        const history: SceneHistory = { ...currentHistory.current, present: next }
+        currentHistory.current = history
+        setHistory(history)
+        return
+      }
+      const base = liveBase.current ?? currentHistory.current.present
+      liveBase.current = null
+      editScene(updateAnnotation(base, item))
+    } catch (value) { setError(value instanceof Error ? value.message : '주석을 수정할 수 없습니다.') }
+  }
+  function deleteAnnotationItem(id: string) {
+    const current = currentHistory.current.present
+    if (!(current.annotations ?? []).some(item => item.id === id)) return
+    editScene(removeSelected({ ...current, selectedId: id }))
+  }
   /** Switching tools drops a selection that belongs to the other layer. */
   function openTab(tab: SideTab) {
     const current = currentHistory.current.present
     const kind = selectedKind(current)
     // The adjust tab keeps a sticker/text selection (as before); the other tabs only keep their own kind.
-    if (kind && (tab === 'adjust' ? kind === 'regions' : kind !== tab)) selectInstance(null)
+    if (kind && (tab === 'adjust' ? (kind === 'regions' || kind === 'annotations') : kind !== tab)) selectInstance(null)
     if (tab !== 'crop') commitCrop()
     setSideTab(tab)
   }
@@ -561,6 +612,7 @@ function App() {
     if (mode === 'thumb') { if (id) setThumbTab(current.texts.some(item => item.id === id) ? 'text' : 'deco'); return }
     if (!id || sideTab === 'adjust') return
     if (current.texts.some(item => item.id === id)) setSideTab('text')
+    else if ((current.annotations ?? []).some(item => item.id === id)) setSideTab('annotations')
     else if (current.stickers.some(item => item.id === id)) setSideTab('stickers')
   }
   /** The part of the photo that is shown and saved (the crop, or all of it); new stickers and texts land in its middle. */
@@ -772,8 +824,9 @@ function App() {
     }
     if (photo && mode === 'photo' && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'c' && !event.repeat) { event.preventDefault(); openTab('crop'); return }
     if (event.key === 'Escape' && drawMode) { event.preventDefault(); openTab('stickers'); return }
+    if (event.key === 'Escape' && annotationMode) { event.preventDefault(); if (currentHistory.current.present.selectedId) selectInstance(null); else openTab('stickers'); return }
     if (photo && mode === 'photo' && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'b' && !event.repeat) { event.preventDefault(); openTab(sideTab === 'regions' ? 'stickers' : 'regions'); return }
-    if (photo && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 't' && !event.repeat && !drawMode) { event.preventDefault(); void addTextItem(); return }
+    if (photo && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 't' && !event.repeat && !drawMode && !annotationMode) { event.preventDefault(); void addTextItem(); return }
     if (event.ctrlKey || event.metaKey) {
       const key = event.key.toLowerCase()
       if (!photo || !['z', 'y', 'd'].includes(key)) return
@@ -786,7 +839,8 @@ function App() {
     }
     const current = currentHistory.current.present
     const selected = [...current.stickers, ...current.regions, ...current.shapes, ...current.texts].find(item => item.id === current.selectedId)
-    if (!selected) {
+    const selectedAnnotation = (current.annotations ?? []).find(item => item.id === current.selectedId)
+    if (!selected && !selectedAnnotation) {
       // Nothing selected on the thumbnail: Delete takes the photo out of the background (undoable).
       if (mode === 'thumb' && (event.key === 'Delete' || event.key === 'Backspace') && current.background?.photoId && !event.repeat
         && !(target instanceof HTMLElement && target.closest('aside'))) {
@@ -806,11 +860,15 @@ function App() {
     const delta = offset[event.key]
     if (!delta) return
     event.preventDefault()
-    change({ ...selected, x: selected.x + delta[0], y: selected.y + delta[1] }, selected.id)
+    if (selectedAnnotation) {
+      updateAnnotationItem(moveAnnotation(selectedAnnotation, delta[0], delta[1]))
+      return
+    }
+    if (selected) change({ ...selected, x: selected.x + delta[0], y: selected.y + delta[1] }, selected.id)
   }
   const duplicate = () => run(async () => { editScene(duplicateSelected(currentHistory.current.present, crypto.randomUUID())) })
   const clearScene = () => {
-    if (!window.confirm('사진의 모든 스티커·가림·글자와 실행취소 이력을 비울까요? 이 작업은 실행 취소할 수 없습니다.')) return
+    if (!window.confirm('사진의 모든 스티커·가림·글자·주석과 실행취소 이력을 비울까요? 이 작업은 실행 취소할 수 없습니다.')) return
     const next = emptyHistory()
     applyHistory(next)
   }
@@ -939,7 +997,7 @@ function App() {
     if (!persisted.ok) throw new Error(persisted.error)
     await ensureWatermarkSticker()
     const present = currentHistory.current.present
-    const png = await composePng(photo.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop)
+    const png = await composePng(photo.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations)
     const result = await window.photokkumi.saveImage({ photoId: photo.id, png, output, ...(present.crop ? { crop: cropArea(present.crop, photo) } : {}), ...(present.turn ? { turn: present.turn } : {}) })
     if (!result.ok) throw new Error(result.error)
     if (!result.value) { setStatus('저장이 취소되었습니다. 편집 내용은 유지됩니다.'); return false }
@@ -962,7 +1020,7 @@ function App() {
     setStatus('복사 중…')
     try {
       await ensureWatermarkSticker()
-      const png = await composePng(currentPhoto.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop)
+      const png = await composePng(currentPhoto.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations)
       const result = await window.photokkumi.copyImage(png)
       if (!result.ok) throw new Error(result.error)
       setStatus('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
@@ -1040,7 +1098,7 @@ function App() {
           const area = cropArea(present.crop, logical)
           outputSize(area.width, area.height, output)
           if (present.crop) crop = area
-          png = await composePng(base, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop)
+          png = await composePng(base, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations)
         } finally {
           raw.bitmap.close()
           oriented?.close()
@@ -1159,7 +1217,7 @@ function App() {
     let oriented: ImageBitmap | null = null
     try {
       if (present.turn || present.straighten) oriented = renderOriented(raw.bitmap, present.turn, present.straighten)
-      return await composeBitmap(oriented ?? raw.bitmap, present.stickers, assets.current, DEFAULT_OUTPUT, present.regions, present.adjust, present.texts, [], present.crop)
+      return await composeBitmap(oriented ?? raw.bitmap, present.stickers, assets.current, DEFAULT_OUTPUT, present.regions, present.adjust, present.texts, [], present.crop, present.annotations)
     } finally { raw.bitmap.close(); oriented?.close() }
   }, [])
   const editsOf = useCallback((id: string) => sessions.current.get(id)?.history.present, [])
@@ -1454,7 +1512,7 @@ function App() {
   </div> : null
   // Files dropped on the sticker library register as stickers; anywhere else they open as photos/videos.
   const dropZone = (event: DragEvent): 'photos' | 'stickers' => mode === 'photo' && sideTab === 'stickers' && (event.target as Element).closest?.('.library-pane') ? 'stickers' : 'photos'
-  const editTools = selection ? <>
+  const editTools = (selection || annotationItem) ? <>
     <button className="icon" aria-label="선택 복제" title="복제 (Ctrl+D)" onClick={duplicate}><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h.5"/></svg></button>
     {placement && <>
       <button className="icon" aria-label="위로" title="한 단계 위로 (다른 스티커 위에 겹치기)" disabled={placement.zOrder === scene.stickers.length - 1} onClick={() => editScene(reorderSelected(currentHistory.current.present, 1))}><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2.5" y="6.5" width="7" height="7" rx="1" strokeDasharray="2 1.6"/><rect x="6.5" y="2.5" width="7" height="7" rx="1" fill="currentColor" fillOpacity=".25"/></svg></button>
@@ -1764,6 +1822,7 @@ function App() {
           : <div className="empty"><span>썸네일을 준비하는 중…</span></div>)
         : photo ? <EditorCanvas key={photo.id} photo={photo} assets={assets.current} scene={scene} disabled={busy} onChange={(id, value) => change(value, id)} selectionTools={editTools}
           drawMode={drawMode} drawShape={regionDefaults.shape} onDraw={drawRegion} onSelect={selectFromCanvas}
+          annotationTool={annotationMode ? annotationDefaults : null} onAddAnnotation={addAnnotationItem} onUpdateAnnotation={item => updateAnnotationItem(item, false)}
           crop={scene.crop} cropEdit={cropMode && cropDraft?.photoId === photo.id ? { rect: cropDraft.crop, ratio: aspectRatio(cropDraft.crop.aspect, photo), onChange: changeCropRect } : undefined}
           watermark={output.watermark} watermarkBitmap={watermarkBitmap}
           info={(() => {
@@ -1794,6 +1853,7 @@ function App() {
           <button role="tab" aria-selected={sideTab === 'stickers'} onClick={() => openTab('stickers')}>스티커</button>
           <button role="tab" aria-selected={sideTab === 'regions'} onClick={() => openTab('regions')}>가림{!!scene.regions.length && <span className="tab-count">{scene.regions.length}</span>}</button>
           <button role="tab" aria-selected={sideTab === 'text'} onClick={() => openTab('text')}>글자{!!scene.texts.length && <span className="tab-count">{scene.texts.length}</span>}</button>
+          <button role="tab" aria-selected={sideTab === 'annotations'} onClick={() => openTab('annotations')}>주석{!!(scene.annotations?.length) && <span className="tab-count">{scene.annotations.length}</span>}</button>
           <button role="tab" aria-selected={sideTab === 'adjust'} onClick={() => openTab('adjust')}>보정{!isNeutral(scene.adjust) && <span className="tab-dot" aria-label="(적용됨)" />}</button>
           <button role="tab" aria-selected={sideTab === 'crop'} title="자르기·회전 (C)" onClick={() => openTab('crop')}>자르기{(!!scene.crop || !!scene.turn || !!scene.straighten) && <span className="tab-dot" aria-label="(적용됨)" />}</button>
         </div>
@@ -1880,7 +1940,23 @@ function App() {
             </div>
             {!photo && <p className="hint">사진을 열면 자르고 돌릴 수 있습니다.</p>}
           </section>
-        })() : sideTab === 'text' ? textPanel : sideTab === 'adjust' ? <section className="adjust-panel" aria-label="사진 보정">
+        })() : sideTab === 'text' ? textPanel : sideTab === 'annotations' ? (
+          <AnnotationPanel
+            photoOpen={!!photo}
+            busy={busy}
+            annotations={scene.annotations ?? []}
+            selected={annotationItem}
+            defaults={annotationDefaults}
+            shortEdge={shortEdge}
+            onSelectTool={selectAnnotationTool}
+            onChangeDefaults={rememberAnnotation}
+            onUpdateSelected={updateAnnotationItem}
+            onCommit={commitLive}
+            onSelect={selectInstance}
+            onDelete={deleteAnnotationItem}
+            onClear={() => editScene(clearAnnotations(currentHistory.current.present))}
+          />
+        ) : sideTab === 'adjust' ? <section className="adjust-panel" aria-label="사진 보정">
           {ADJUSTMENT_KEYS.map(key => {
             const label = { exposure: '노출', contrast: '대비', saturation: '채도', temperature: '색온도' }[key]
             return <div key={key} className={`adjust-row ${key}`}>
@@ -1902,7 +1978,7 @@ function App() {
         {photo && <section className="placed" aria-label="올린 항목">
           <div className="pane-heading">
             <h2>올린 스티커 <small><span data-testid="instance-count">{scene.stickers.length}</span></small></h2>
-            <button className="link" disabled={busy || !(referencedAssetsForCurrent.length || scene.regions.length || scene.texts.length || history.past.length || history.future.length)} onClick={clearScene}>배치·이력 비우기</button>
+            <button className="link" disabled={busy || !(referencedAssetsForCurrent.length || scene.regions.length || scene.texts.length || (scene.annotations?.length ?? 0) || history.past.length || history.future.length)} onClick={clearScene}>배치·이력 비우기</button>
           </div>
           {!!scene.stickers.length && <div className="instance-list" aria-label="사진의 스티커 목록">
             {scene.stickers.map((item, index) => <button key={item.id} disabled={busy}

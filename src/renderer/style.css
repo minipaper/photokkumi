@@ -242,8 +242,8 @@ aside {
   flex: none; width: 288px; display: flex; flex-direction: column; min-height: 0; overflow: hidden;
   background: var(--surface); border-left: 1px solid var(--line);
 }
-.side-tabs { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-bottom: 1px solid var(--line); }
-.side-tabs button { height: 38px; padding: 0 4px; white-space: nowrap; border: 0; border-radius: 0; background: none; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; }
+.side-tabs { flex: none; display: flex; align-items: stretch; border-bottom: 1px solid var(--line); }
+.side-tabs button { flex: 1 0 auto; min-width: 0; height: 38px; padding: 0 4px; font-size: 12px; white-space: nowrap; border: 0; border-radius: 0; background: none; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; display: inline-flex; align-items: center; justify-content: center; }
 .side-tabs button[aria-selected=true] { color: var(--accent); border-bottom-color: var(--accent); }
 .side-tabs button:hover:not(:disabled) { background: var(--surface-2); }
 .tab-dot { display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
@@ -337,6 +337,22 @@ button.disclosure:hover { color: var(--text); background: none; }
 .segmented button[aria-checked=true] { background: var(--surface); color: var(--accent); font-weight: 600; box-shadow: 0 1px 3px #1a1f2b26; }
 .instance-list .region-chip { border-style: dashed; display: inline-flex; align-items: center; gap: 4px; }
 .region-chip-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1px solid #00000033; flex: none; }
+/* Annotation tab (화살표·강조·번호·돋보기) */
+.annotation-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; overflow-y: auto; }
+.annotation-tools { flex: none; display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+.annotation-tools button { height: 32px; padding: 0 6px; font-size: 12px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; gap: 4px; }
+.annotation-tools button[aria-checked=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.annotation-fields { flex: none; }
+.annotation-fields .slider-value { flex: none; min-width: 34px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text); font-weight: 600; }
+.annotation-colors { max-width: 214px; }
+.annotation-list { flex: none; max-height: 84px; }
+.annotation-chip { display: inline-flex; align-items: center; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--surface); overflow: hidden; }
+.annotation-chip button { border: 0; border-radius: 0; height: 24px; background: none; }
+.annotation-chip .annotation-chip-select { display: inline-flex; align-items: center; gap: 4px; padding: 0 6px; font-size: 11px; }
+.annotation-chip .annotation-chip-select[aria-pressed=true] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.annotation-chip .annotation-chip-remove { width: 20px; padding: 0; font-size: 12px; color: var(--muted); border-left: 1px solid var(--line); }
+.annotation-chip .annotation-chip-remove:hover:not(:disabled) { background: #fee2e2; color: #b91c1c; }
+.annotation-hint { font-size: 11.5px; line-height: 1.45; }
 /* Text tab: compact rows so the whole panel fits the 580px minimum window without scrolling. */
 /* Only at the minimum window with numeric fields open does this (non-nested) panel scroll. */
 .text-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; overflow-y: auto; }
@@ -528,10 +544,18 @@ aside .thumb-panel[aria-label=꾸미기] { flex: none; max-height: 52%; border-b
   .region-swatches { gap: 3px; }
   .region-swatches .swatch { width: 17px; height: 17px; }
   .region-colors input.color { width: 24px; height: 22px; }
+  .side-tabs button { height: 34px; padding: 0 2px; font-size: 11px; letter-spacing: -0.02em; }
+  .side-tabs .tab-count { margin-left: 2px; padding: 0 3px; font-size: 9.5px; }
+  .side-tabs .tab-dot { width: 5px; height: 5px; margin-left: 2px; }
+  .annotation-panel { padding: 8px 10px; gap: 6px; }
+  .annotation-tools button { height: 28px; font-size: 11.5px; }
   aside { width: 248px; }
   .sticker-use img { width: 44px; height: 44px; }
 }
 @media (max-height: 640px) {
+  .annotation-panel { gap: 6px; padding: 8px 10px; }
+  .annotation-tools button { height: 28px; }
+  .annotation-list { max-height: 54px; }
   .text-panel { gap: 6px; padding: 8px 10px; }
   /* Same action as the toolbar T button / T key; dropped so the panel fits 580px without nesting scrollbars. */
   .text-add { display: none; }

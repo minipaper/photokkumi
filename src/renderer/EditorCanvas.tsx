@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Stage, Layer, Image as CanvasImage, Transformer, Group, Ellipse, Rect, Shape, Line } from 'react-konva'
+import { Stage, Layer, Image as CanvasImage, Transformer, Group, Ellipse, Rect, Shape, Line, Circle } from 'react-konva'
 import type Konva from 'konva'
 import { isColorRegionStyle, type BlurRegion, type Placement, type RegionShape } from '../shared/model'
 import { buildRegionPatch, drawColorRegion, regionPath, regionKey, type RegionPatch } from './regions'
@@ -11,6 +11,8 @@ import type { TextItem } from '../shared/text'
 import { drawText } from './text'
 import { drawShape as paintShape } from './thumb'
 import type { ShapeItem } from '../shared/shapes'
+import { annotationBounds, nextBadgeNumber, sortedAnnotations, type AnnotationDefaults, type AnnotationItem, type AnnotationKind } from '../shared/annotations'
+import { drawAnnotation } from './annotations'
 import { cropArea, moveCrop, resizeCrop, roundCrop, type CropRect } from '../shared/crop'
 import type { WatermarkSettings } from '../shared/watermark'
 import { drawWatermark } from './watermark'
@@ -28,6 +30,10 @@ interface Props {
   drawMode?: boolean
   drawShape?: RegionShape
   onDraw?(value: Placement): void
+  /** Annotation tool: when set, dragging/clicking empty photo creates arrows, callouts, numbered badges or loupes; stickers/texts are locked. */
+  annotationTool?: AnnotationDefaults | null
+  onAddAnnotation?(item: AnnotationItem): void
+  onUpdateAnnotation?(item: AnnotationItem): void
   /** Buttons shown in a small bar floating above the selected item. */
   selectionTools?: ReactNode
   /** Saved part of the photo: the canvas shows only this area (items keep original coordinates). */
@@ -40,22 +46,64 @@ interface Props {
 }
 type Point = { x: number; y: number }
 type Draft = { start: Point; end: Point; circle: boolean; client: Point; moved: boolean }
+type AnnotationDraft = { tool: AnnotationKind; start: Point; end: Point; circle: boolean; client: Point; moved: boolean }
 /** Points are already clamped to the photo, so a drag that starts or ends outside snaps to the photo edge. */
-function draftPlacement(draft: Draft): Placement {
+function draftPlacement(draft: Pick<Draft, 'start' | 'end' | 'circle'>): Placement {
   let width = Math.abs(draft.end.x - draft.start.x), height = Math.abs(draft.end.y - draft.start.y)
   if (draft.circle) width = height = Math.max(width, height)
   const x = draft.start.x + Math.sign(draft.end.x - draft.start.x || 1) * width / 2
   const y = draft.start.y + Math.sign(draft.end.y - draft.start.y || 1) * height / 2
   return { x, y, width: Math.max(4, width), height: Math.max(4, height), rotation: 0 }
 }
-export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, selectionTools, crop, cropEdit, watermark, watermarkBitmap }: Props) {
+function buildDraftAnnotation(
+  draft: AnnotationDraft,
+  defaults: AnnotationDefaults,
+  existing: readonly AnnotationItem[],
+  frame: CropRect,
+  id: string
+): AnnotationItem | null {
+  switch (draft.tool) {
+    case 'arrow':
+      if (Math.hypot(draft.end.x - draft.start.x, draft.end.y - draft.start.y) < 4) return null
+      return { kind: 'arrow', id, x1: draft.start.x, y1: draft.start.y, x2: draft.end.x, y2: draft.end.y, color: defaults.color, strokeWidth: defaults.strokeWidth }
+    case 'callout': {
+      const box = draftPlacement(draft)
+      if (box.width < 4 || box.height < 4) return null
+      return { kind: 'callout', id, shape: defaults.calloutShape, ...box, color: defaults.color, strokeWidth: defaults.strokeWidth }
+    }
+    case 'badge':
+      return { kind: 'badge', id, x: draft.start.x, y: draft.start.y, radius: defaults.badgeRadius, number: nextBadgeNumber(existing), color: defaults.color }
+    case 'loupe': {
+      const radius = defaults.loupeRadius
+      const zoom = defaults.loupeZoom
+      const sourceRadius = Math.max(8, Math.round(radius / zoom))
+      const dragged = Math.hypot(draft.end.x - draft.start.x, draft.end.y - draft.start.y) >= 12
+      let x = draft.end.x, y = draft.end.y
+      if (!dragged) {
+        const gap = sourceRadius + radius + Math.max(16, Math.round(radius * 0.3))
+        const rightX = draft.start.x + gap
+        const leftX = draft.start.x - gap
+        x = rightX + radius <= frame.x + frame.width ? rightX
+          : leftX - radius >= frame.x ? leftX
+          : Math.min(frame.x + frame.width - radius, Math.max(frame.x + radius, rightX))
+        y = Math.min(frame.y + frame.height - radius, Math.max(frame.y + radius, draft.start.y))
+      }
+      return { kind: 'loupe', id, sourceX: draft.start.x, sourceY: draft.start.y, sourceRadius, x, y, radius, zoom, color: defaults.color, strokeWidth: defaults.strokeWidth }
+    }
+  }
+}
+export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, annotationTool = null, onAddAnnotation, onUpdateAnnotation, selectionTools, crop, cropEdit, watermark, watermarkBitmap }: Props) {
   const drawMode = drawRequested && !cropEdit
+  const annotationMode = !!annotationTool && !drawMode && !cropEdit
+  const annotations = useMemo(() => scene.annotations ?? [], [scene.annotations])
   // The visible part of the photo, in photo pixels: the crop (or all of it while cropping).
   const frame = cropArea(cropEdit ? undefined : crop, photo)
   const frameKey = `${frame.x},${frame.y},${frame.width},${frame.height}`
   const area = useRef<HTMLDivElement>(null)
   const images = useRef(new Map<string, Konva.Node>())
   const [draft, setDraft] = useState<Draft | null>(null)
+  const [annotationDraft, setAnnotationDraft] = useState<AnnotationDraft | null>(null)
+  const [annotationLive, setAnnotationLive] = useState<AnnotationItem | null>(null)
   const [moving, setMoving] = useState<string | null>(null)
   // Adjusted photo: a reduced copy right away for live slider feedback, full resolution once input settles.
   const [adjusted, setAdjusted] = useState<{ canvas: HTMLCanvasElement; full: boolean } | null>(null)
@@ -89,6 +137,36 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     return next
   }, [scene.regions, patchSource])
   useEffect(() => () => { for (const entry of patchCache.current.entries.values()) releaseCanvas(entry.patch?.canvas) }, [])
+  // Loupe magnifier source: adjusted photo + blur/mosaic/color regions (matches export.ts).
+  const hasLoupe = annotations.some(item => item.kind === 'loupe') || (annotationMode && annotationTool?.tool === 'loupe')
+  const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const loupeSource = useMemo<CanvasImageSource>(() => {
+    const baseImage: CanvasImageSource = adjusted?.canvas ?? photo.bitmap
+    if (!hasLoupe || scene.regions.length === 0) {
+      releaseCanvas(loupeCanvasRef.current)
+      loupeCanvasRef.current = null
+      return baseImage
+    }
+    const canvas = document.createElement('canvas')
+    canvas.width = photo.width
+    canvas.height = photo.height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return baseImage
+    ctx.drawImage(baseImage, 0, 0, photo.width, photo.height)
+    for (const region of scene.regions) {
+      if (isColorRegionStyle(region.style)) { drawColorRegion(ctx, region); continue }
+      const patch = patches.get(region.id)?.patch
+      if (!patch) continue
+      ctx.save()
+      regionPath(ctx, region); ctx.clip()
+      ctx.drawImage(patch.canvas, patch.bounds.x, patch.bounds.y)
+      ctx.restore()
+    }
+    releaseCanvas(loupeCanvasRef.current)
+    loupeCanvasRef.current = canvas
+    return canvas
+  }, [hasLoupe, adjusted, photo.bitmap, photo.width, photo.height, scene.regions, patches])
+  useEffect(() => () => releaseCanvas(loupeCanvasRef.current), [])
   const stage = useRef<Konva.Stage>(null)
   const [zoom, setZoom] = useState<number | null>(null)
   const [pan, setPan] = useState({ x: 0, y: 0 })
@@ -100,14 +178,20 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     observer.observe(area.current!)
     return () => observer.disconnect()
   }, [])
-  // Each tool edits its own layer: stickers normally, regions while the region tool is on.
+  // Each tool edits its own layer: stickers normally, regions while the region tool is on, annotations while the annotation tool is on.
   const selectedRegion = scene.regions.some(item => item.id === scene.selectedId)
   const selectedShape = scene.shapes.some(item => item.id === scene.selectedId)
-  const selectedOnLayer = !!scene.selectedId && (drawMode ? selectedRegion : [...scene.stickers, ...scene.shapes, ...scene.texts].some(item => item.id === scene.selectedId))
+  const selectedAnnotation = annotations.find(item => item.id === scene.selectedId) ?? null
+  const selectedCallout = selectedAnnotation?.kind === 'callout'
+  const selectedOnLayer = !!scene.selectedId && (
+    drawMode ? selectedRegion
+      : annotationMode ? !!selectedAnnotation
+      : [...scene.stickers, ...scene.shapes, ...scene.texts, ...annotations].some(item => item.id === scene.selectedId)
+  )
   useEffect(() => {
     const image = scene.selectedId ? images.current.get(scene.selectedId) : undefined
     transformer.current?.nodes(image && !panMode && selectedOnLayer ? [image] : [])
-  }, [scene.selectedId, scene.stickers, scene.regions, scene.shapes, scene.texts, panMode, selectedOnLayer])
+  }, [scene.selectedId, scene.stickers, scene.regions, scene.shapes, scene.texts, annotations, panMode, selectedOnLayer])
   // A font that finishes loading after the first paint (e.g. an installed font) redraws the texts.
   useEffect(() => {
     const redraw = () => stage.current?.batchDraw()
@@ -152,6 +236,48 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     // toPhoto reads the live stage node, so the listeners only need re-binding when a draft starts or ends.
   }, [drafting, onDraw, onSelect])
   useEffect(() => { if (!drawMode) { draftRef.current = null; setDraft(null) } }, [drawMode])
+  const annotationDraftRef = useRef<AnnotationDraft | null>(null)
+  const annotationContextRef = useRef({ tool: annotationTool, annotations, frame })
+  annotationContextRef.current = { tool: annotationTool, annotations, frame }
+  const startAnnotationDraft = (event: MouseEvent) => {
+    const defaults = annotationContextRef.current.tool
+    const point = toPhoto(event.clientX, event.clientY)
+    if (!defaults || !point) return
+    const next: AnnotationDraft = { tool: defaults.tool, start: point, end: point, circle: event.shiftKey, client: { x: event.clientX, y: event.clientY }, moved: false }
+    annotationDraftRef.current = next; setAnnotationDraft(next)
+  }
+  const annotationDrafting = !!annotationDraft
+  useEffect(() => {
+    if (!annotationDrafting) return
+    const move = (event: MouseEvent) => {
+      const current = annotationDraftRef.current, end = toPhoto(event.clientX, event.clientY)
+      if (!current || !end) return
+      const moved = current.moved || Math.hypot(event.clientX - current.client.x, event.clientY - current.client.y) > 4
+      const next: AnnotationDraft = { ...current, end, circle: event.shiftKey, moved }
+      annotationDraftRef.current = next; setAnnotationDraft(next)
+    }
+    const finish = (event: MouseEvent) => {
+      const current = annotationDraftRef.current
+      annotationDraftRef.current = null; setAnnotationDraft(null)
+      const ctx = annotationContextRef.current
+      if (!current || !ctx.tool) return
+      if ((current.tool === 'arrow' || current.tool === 'callout') && !current.moved) {
+        onSelect(null)
+        return
+      }
+      const created = buildDraftAnnotation(
+        { ...current, circle: current.circle || event.shiftKey },
+        ctx.tool,
+        ctx.annotations,
+        ctx.frame,
+        crypto.randomUUID()
+      )
+      if (created) onAddAnnotation?.(created)
+    }
+    window.addEventListener('mousemove', move); window.addEventListener('mouseup', finish)
+    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', finish) }
+  }, [annotationDrafting, onAddAnnotation, onSelect])
+  useEffect(() => { if (!annotationMode) { annotationDraftRef.current = null; setAnnotationDraft(null); setAnnotationLive(null) } }, [annotationMode])
   // Entering/leaving the crop tool or changing the crop shows the new area fitted.
   useEffect(() => { setZoom(null); setPan({ x: 0, y: 0 }) }, [frameKey])
   // The crop tool keeps a margin around the photo so handles on the photo's edge stay whole and easy to grab.
@@ -174,22 +300,25 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     setZoom(nextScale)
   }
   // Floating bar: screen box of the selected item's rotated bounds, placed above it (or below near the top edge).
-  const selected = [...scene.stickers, ...scene.shapes, ...scene.texts, ...scene.regions].find(item => item.id === scene.selectedId)
+  const selectedBox: Placement | undefined =
+    [...scene.stickers, ...scene.shapes, ...scene.texts, ...scene.regions].find(item => item.id === scene.selectedId)
+    ?? (selectedAnnotation ? annotationBounds(annotationLive?.id === selectedAnnotation.id ? annotationLive : selectedAnnotation) : undefined)
   let toolbarAt: { left: number; top: number } | null = null
-  if (selected && selectedOnLayer && selectionTools && !moving && !draft && !panMode && !disabled && !cropEdit) {
-    const angle = selected.rotation * Math.PI / 180, cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle))
-    const halfH = (selected.width * sin + selected.height * cos) / 2
-    const cx = (selected.x - frame.x) * scale + position.x, top = (selected.y - halfH - frame.y) * scale + position.y, bottom = (selected.y + halfH - frame.y) * scale + position.y
+  if (selectedBox && selectedOnLayer && selectionTools && !moving && !draft && !annotationDraft && !annotationLive && !panMode && !disabled && !cropEdit) {
+    const angle = selectedBox.rotation * Math.PI / 180, cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle))
+    const halfH = (selectedBox.width * sin + selectedBox.height * cos) / 2
+    const cx = (selectedBox.x - frame.x) * scale + position.x, top = (selectedBox.y - halfH - frame.y) * scale + position.y, bottom = (selectedBox.y + halfH - frame.y) * scale + position.y
     // Below the box by default: the rotation handle owns the ~50px above it. Above (clear of that handle) only when there is no room below.
     const below = bottom + 14, above = top - 100
     const y = below + 36 <= viewport.height ? below : above >= 4 ? above : Math.max(4, viewport.height - 40)
     toolbarAt = { left: Math.max(90, Math.min(viewport.width - 90, cx)), top: y }
   }
   const deselect = (event: Konva.KonvaEventObject<Event>) => {
-    if (!disabled && !panMode && !drawMode && !cropEdit && event.target === event.target.getStage()) onSelect(null)
+    if (!disabled && !panMode && !drawMode && !annotationMode && !cropEdit && event.target === event.target.getStage()) onSelect(null)
   }
-  const interactive = !disabled && !panMode && !drawMode && !cropEdit
+  const interactive = !disabled && !panMode && !drawMode && !annotationMode && !cropEdit
   const regionsInteractive = !disabled && !panMode && drawMode
+  const annotationsInteractive = !disabled && !panMode && !drawMode && !cropEdit
   const hoverCursor = (cursor: string) => (event: Konva.KonvaEventObject<MouseEvent>) => { const container = event.target.getStage()?.container(); if (container) container.style.cursor = cursor }
   const transformEnd = (id: string) => {
     const node = images.current.get(id)!
@@ -243,6 +372,145 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     onDragStart={() => { onSelect(item.id); setMoving(item.id) }} onTransformStart={() => setMoving(item.id)}
     onDragEnd={event => { setMoving(null); onChange(item.id, { ...item, x: event.target.x(), y: event.target.y() }) }}
     onTransformEnd={() => transformEnd(item.id)} />
+  const photoSize = { width: photo.width, height: photo.height }
+  const orderedAnnotations = useMemo(() => sortedAnnotations(annotations), [annotations])
+  const annotationNode = (rawItem: AnnotationItem) => {
+    const item = annotationLive?.id === rawItem.id ? annotationLive : rawItem
+    switch (item.kind) {
+      case 'arrow':
+        return <Shape key={item.id} name="annotation-arrow" x={0} y={0}
+          sceneFunc={context => drawAnnotation(context._context, item)}
+          hitFunc={(context, shape) => {
+            context.beginPath()
+            context.moveTo(item.x1, item.y1)
+            context.lineTo(item.x2, item.y2)
+            context.setAttr('lineWidth', Math.max(18 / scale, item.strokeWidth + 14))
+            context.setAttr('lineCap', 'round')
+            context.strokeShape(shape)
+          }}
+          stroke="black"
+          draggable={annotationsInteractive} listening={annotationsInteractive}
+          onMouseEnter={hoverCursor('move')} onMouseLeave={hoverCursor('')}
+          onMouseDown={() => onSelect(item.id)} onTouchStart={() => onSelect(item.id)}
+          onDragStart={() => { onSelect(item.id); setMoving(item.id) }}
+          onDragEnd={event => {
+            const dx = event.target.x(), dy = event.target.y()
+            event.target.position({ x: 0, y: 0 })
+            setMoving(null)
+            if (dx !== 0 || dy !== 0) onUpdateAnnotation?.({ ...item, x1: item.x1 + dx, y1: item.y1 + dy, x2: item.x2 + dx, y2: item.y2 + dy })
+          }} />
+      case 'callout':
+        return <Shape key={item.id} name="annotation-callout"
+          ref={node => { if (node) images.current.set(item.id, node); else images.current.delete(item.id) }}
+          x={item.x} y={item.y} width={item.width} height={item.height} offsetX={item.width / 2} offsetY={item.height / 2} rotation={item.rotation}
+          sceneFunc={(context, shape) => {
+            const native = context._context
+            native.save()
+            native.translate(shape.width() / 2, shape.height() / 2)
+            drawAnnotation(native, { ...item, x: 0, y: 0, width: shape.width(), height: shape.height(), rotation: 0 })
+            native.restore()
+          }}
+          hitFunc={(context, shape) => {
+            context.beginPath()
+            if (item.shape === 'ellipse') context.ellipse(shape.width() / 2, shape.height() / 2, shape.width() / 2, shape.height() / 2, 0, 0, Math.PI * 2)
+            else context.rect(0, 0, shape.width(), shape.height())
+            context.closePath()
+            if (annotationMode || scene.selectedId === item.id) {
+              context.fillStrokeShape(shape)
+            } else {
+              context.setAttr('lineWidth', Math.max(16 / scale, item.strokeWidth + 12))
+              context.strokeShape(shape)
+            }
+          }}
+          stroke="black"
+          draggable={annotationsInteractive} listening={annotationsInteractive}
+          onMouseEnter={hoverCursor('move')} onMouseLeave={hoverCursor('')}
+          onMouseDown={() => onSelect(item.id)} onTouchStart={() => onSelect(item.id)}
+          onDragStart={() => { onSelect(item.id); setMoving(item.id) }} onTransformStart={() => setMoving(item.id)}
+          onDragEnd={event => { setMoving(null); onChange(item.id, { x: event.target.x(), y: event.target.y(), width: item.width, height: item.height, rotation: item.rotation }) }}
+          onTransformEnd={() => transformEnd(item.id)} />
+      case 'badge':
+        return <Shape key={item.id} name="annotation-badge" x={item.x} y={item.y}
+          sceneFunc={context => drawAnnotation(context._context, { ...item, x: 0, y: 0 })}
+          hitFunc={(context, shape) => {
+            context.beginPath()
+            context.arc(0, 0, Math.max(item.radius, 14 / scale), 0, Math.PI * 2)
+            context.closePath()
+            context.fillStrokeShape(shape)
+          }}
+          draggable={annotationsInteractive} listening={annotationsInteractive}
+          onMouseEnter={hoverCursor('move')} onMouseLeave={hoverCursor('')}
+          onMouseDown={() => onSelect(item.id)} onTouchStart={() => onSelect(item.id)}
+          onDragStart={() => { onSelect(item.id); setMoving(item.id) }}
+          onDragEnd={event => { setMoving(null); onUpdateAnnotation?.({ ...item, x: event.target.x(), y: event.target.y() }) }} />
+      case 'loupe':
+        return <Group key={item.id} name="annotation-loupe">
+          <Shape listening={false} sceneFunc={context => drawAnnotation(context._context, item, loupeSource, photoSize)} />
+          <Circle name="annotation-loupe-source" x={item.sourceX} y={item.sourceY} radius={Math.max(item.sourceRadius, 14 / scale)}
+            fill="transparent" draggable={annotationsInteractive} listening={annotationsInteractive}
+            onMouseEnter={hoverCursor('move')} onMouseLeave={hoverCursor('')}
+            onMouseDown={() => onSelect(item.id)} onTouchStart={() => onSelect(item.id)}
+            onDragStart={() => { onSelect(item.id); setMoving(item.id) }}
+            onDragMove={event => setAnnotationLive({ ...item, sourceX: event.target.x(), sourceY: event.target.y() })}
+            onDragEnd={event => {
+              setMoving(null); setAnnotationLive(null)
+              onUpdateAnnotation?.({ ...item, sourceX: event.target.x(), sourceY: event.target.y() })
+            }} />
+          <Circle name="annotation-loupe-target" x={item.x} y={item.y} radius={Math.max(item.radius, 14 / scale)}
+            fill="transparent" draggable={annotationsInteractive} listening={annotationsInteractive}
+            onMouseEnter={hoverCursor('move')} onMouseLeave={hoverCursor('')}
+            onMouseDown={() => onSelect(item.id)} onTouchStart={() => onSelect(item.id)}
+            onDragStart={() => { onSelect(item.id); setMoving(item.id) }}
+            onDragMove={event => setAnnotationLive({ ...item, x: event.target.x(), y: event.target.y() })}
+            onDragEnd={event => {
+              setMoving(null); setAnnotationLive(null)
+              onUpdateAnnotation?.({ ...item, x: event.target.x(), y: event.target.y() })
+            }} />
+        </Group>
+    }
+  }
+  const annotationOverlay = () => {
+    if (!selectedAnnotation || !selectedOnLayer || panMode || disabled || cropEdit) return null
+    const item = annotationLive?.id === selectedAnnotation.id ? annotationLive : selectedAnnotation
+    const handleRadius = 6 / scale
+    const handleStroke = 2 / scale
+    const dash = [5 / scale, 4 / scale]
+    if (item.kind === 'arrow') {
+      return <Group x={-frame.x} y={-frame.y}>
+        {(['start', 'end'] as const).map(end => {
+          const hx = end === 'start' ? item.x1 : item.x2
+          const hy = end === 'start' ? item.y1 : item.y2
+          return <Circle key={end} name={`annotation-arrow-${end}`} x={hx} y={hy} radius={handleRadius}
+            fill="#ffffff" stroke="#5b45c9" strokeWidth={handleStroke}
+            draggable={!disabled} listening={!disabled}
+            onMouseEnter={hoverCursor('pointer')} onMouseLeave={hoverCursor('')}
+            onDragStart={() => setMoving(item.id)}
+            onDragMove={event => {
+              const nx = event.target.x(), ny = event.target.y()
+              setAnnotationLive(end === 'start' ? { ...item, x1: nx, y1: ny } : { ...item, x2: nx, y2: ny })
+            }}
+            onDragEnd={event => {
+              const nx = event.target.x(), ny = event.target.y()
+              setMoving(null); setAnnotationLive(null)
+              const next = end === 'start' ? { ...item, x1: nx, y1: ny } : { ...item, x2: nx, y2: ny }
+              if (Math.hypot(next.x2 - next.x1, next.y2 - next.y1) >= 2) onUpdateAnnotation?.(next)
+            }} />
+        })}
+      </Group>
+    }
+    if (item.kind === 'badge') {
+      return <Group x={-frame.x} y={-frame.y} listening={false}>
+        <Circle x={item.x} y={item.y} radius={item.radius + 4 / scale} stroke="#5b45c9" strokeWidth={1.5 / scale} dash={dash} />
+      </Group>
+    }
+    if (item.kind === 'loupe') {
+      return <Group x={-frame.x} y={-frame.y} listening={false}>
+        <Circle x={item.sourceX} y={item.sourceY} radius={item.sourceRadius + 4 / scale} stroke="#5b45c9" strokeWidth={1.5 / scale} dash={dash} />
+        <Circle x={item.x} y={item.y} radius={item.radius + 4 / scale} stroke="#5b45c9" strokeWidth={1.5 / scale} dash={dash} />
+      </Group>
+    }
+    return null
+  }
   const cropTransformer = useRef<Konva.Transformer>(null)
   const cropBox = useRef<Konva.Rect>(null)
   const cropping = !!cropEdit
@@ -275,10 +543,14 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   }
   return <section className="canvas-editor">
     <div ref={area} className="canvas-area" data-testid="canvas-area" tabIndex={0} aria-label="사진 편집 캔버스"
-    style={{ cursor: drawMode && !disabled ? 'crosshair' : undefined }}
+    style={{ cursor: (drawMode || annotationMode) && !disabled ? 'crosshair' : undefined }}
     onMouseDownCapture={() => area.current?.focus({ preventScroll: true })}
-    onMouseDown={event => { if (drawMode && !disabled && event.button === 0 && event.target === area.current) startDraft(event.nativeEvent) }}>
-    <div className={`canvas-frame${cropEdit ? ' cropping' : ''}`} data-testid="canvas-frame" data-scale={scale} data-pan-x={position.x} data-pan-y={position.y} data-frame={frameKey} style={{ cursor: panMode ? 'grab' : drawMode ? 'crosshair' : undefined }}>
+    onMouseDown={event => {
+      if (disabled || event.button !== 0 || event.target !== area.current) return
+      if (drawMode) startDraft(event.nativeEvent)
+      else if (annotationMode && (annotationTool?.tool === 'arrow' || annotationTool?.tool === 'callout')) startAnnotationDraft(event.nativeEvent)
+    }}>
+    <div className={`canvas-frame${cropEdit ? ' cropping' : ''}`} data-testid="canvas-frame" data-scale={scale} data-pan-x={position.x} data-pan-y={position.y} data-frame={frameKey} style={{ cursor: panMode ? 'grab' : (drawMode || annotationMode) ? 'crosshair' : undefined }}>
       {toolbarAt && <div className="selection-bar" role="toolbar" aria-label="선택 항목 도구" style={{ left: toolbarAt.left, top: toolbarAt.top }}
         onMouseDown={event => event.stopPropagation()}>{selectionTools}</div>}
       <Stage ref={stage} width={viewport.width} height={viewport.height} x={position.x + pad} y={position.y + pad} scaleX={scale} scaleY={scale}
@@ -290,6 +562,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
           changeZoom(scale * (event.evt.deltaY < 0 ? 1.1 : 1 / 1.1), stage.current?.getPointerPosition() ?? undefined)
         }} onMouseDown={event => {
           if (drawMode && !disabled && !panMode && event.evt.button === 0) { if (event.target === stage.current) startDraft(event.evt); return }
+          if (annotationMode && !disabled && !panMode && event.evt.button === 0) { if (event.target === stage.current) startAnnotationDraft(event.evt); return }
           deselect(event)
         }}
         onTouchStart={deselect}>
@@ -316,11 +589,16 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
               onDragStart={() => { onSelect(placement.id); setMoving(placement.id) }} onTransformStart={() => setMoving(placement.id)}
               onDragEnd={event => { setMoving(null); onChange(placement.id, { ...placement, x: event.target.x(), y: event.target.y() }) }}
               onTransformEnd={() => transformEnd(placement.id)} />)}
+            {orderedAnnotations.map(annotationNode)}
             {scene.texts.map(textNode)}
             {draft?.moved && (() => {
               const value = draftPlacement(draft), look = { fill: 'rgba(91,69,201,0.2)', stroke: '#ffffff', strokeWidth: 1.5, dash: [6, 4], strokeScaleEnabled: false, listening: false }
               return drawShape === 'rect' ? <Rect x={value.x - value.width / 2} y={value.y - value.height / 2} width={value.width} height={value.height} {...look} />
                 : <Ellipse x={value.x} y={value.y} radiusX={value.width / 2} radiusY={value.height / 2} {...look} />
+            })()}
+            {annotationDraft && annotationTool && annotationDraft.moved && (() => {
+              const preview = buildDraftAnnotation(annotationDraft, annotationTool, annotations, frame, 'draft')
+              return preview ? <Shape listening={false} opacity={0.85} sceneFunc={context => drawAnnotation(context._context, preview, loupeSource, photoSize)} /> : null
             })()}
           </Group>
           {watermark?.enabled && !cropEdit && <Shape name="watermark-preview" listening={false} sceneFunc={context => {
@@ -330,9 +608,10 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
         </Layer>
         <Layer ref={layer => { layer?.getNativeCanvasElement().setAttribute('data-testid', 'editor-overlay') }}>
           {cropEdit && cropOverlay(cropEdit)}
-          <Transformer ref={transformer} enabledAnchors={selectedRegion || selectedShape ? ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'] : ['top-left', 'top-right', 'bottom-left', 'bottom-right']}
+          {annotationOverlay()}
+          <Transformer ref={transformer} enabledAnchors={selectedRegion || selectedShape || selectedCallout ? ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'] : ['top-left', 'top-right', 'bottom-left', 'bottom-right']}
             rotateAnchorCursor={rotationCursor}
-            keepRatio={!selectedRegion && !selectedShape} flipEnabled={false} rotateEnabled={!disabled} resizeEnabled={!disabled}
+            keepRatio={!selectedRegion && !selectedShape && !selectedCallout} flipEnabled={false} rotateEnabled={!disabled} resizeEnabled={!disabled}
             boundBoxFunc={(oldBox, newBox) => Math.abs(newBox.width) < 4 || Math.abs(newBox.height) < 4 || Math.abs(newBox.width) > 32768 * scale || Math.abs(newBox.height) > 32768 * scale ? oldBox : newBox} />
           {cropEdit && <Transformer ref={cropTransformer} rotateEnabled={false} flipEnabled={false} keepRatio={false} ignoreStroke resizeEnabled={!disabled}
             enabledAnchors={cropEdit.ratio ? ['top-left', 'top-right', 'bottom-left', 'bottom-right'] : ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right']}

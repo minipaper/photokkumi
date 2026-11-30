@@ -11,6 +11,7 @@ import type { PhotoFrame } from './frame'
 import type { MakerItem, MakerRequest, MakerSaveReceipt } from './sticker-maker'
 import type { EmoticonTheme, UserEmoticon, UserEmoticonAddResult, UserEmoticonCharacter, UserEmoticonMetadata } from './emoticon'
 import type { CollageSaveRequest } from './collage'
+import type { PhotoGifSaveRequest } from './photo-gif'
 import type { Motion } from './motion'
 export type AssetKind = 'photo' | 'sticker'
 export interface ImageAsset {
@@ -128,6 +129,8 @@ export interface PhotoApi {
   saveThumbnail(request: ThumbSaveRequest): Promise<Result<SaveReceipt | null>>
   /** 사진 합치기: saves the collage as <first photo>_collage.jpg/png in the output folder (null when the folder choice is cancelled). */
   saveCollage(request: CollageSaveRequest): Promise<Result<SaveReceipt | null>>
+  /** 사진 합치기 움짤 GIF: encodes stopmotion/wipe PNG frames into a GIF via user-installed ffmpeg (<first photo>_motion.gif or _compare.gif). */
+  savePhotoGif(request: PhotoGifSaveRequest): Promise<Result<GifReceipt | null>>
   /** Sticker maker: saves each PNG as <name>.png in the output folder (null when the folder choice is cancelled). */
   saveMakerStickers(request: MakerRequest): Promise<Result<MakerSaveReceipt | null>>
   /** Sticker maker: adds the PNGs to the sticker library under `category`. */

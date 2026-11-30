@@ -77,6 +77,7 @@ const api: PhotoApi = {
   saveImage: (request) => ipcRenderer.invoke('photo:save', request),
   saveThumbnail: request => ipcRenderer.invoke('thumb:save', request),
   saveCollage: request => ipcRenderer.invoke('collage:save', request),
+  savePhotoGif: request => ipcRenderer.invoke('collage:save-gif', request),
   saveMakerStickers: request => ipcRenderer.invoke('maker:save', request),
   addMakerStickers: request => ipcRenderer.invoke('maker:library', request),
   copyImage: png => ipcRenderer.invoke('clipboard:copy-image', png),

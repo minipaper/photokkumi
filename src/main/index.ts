@@ -1,6 +1,6 @@
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, protocol, screen, session } from 'electron'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { mkdtemp, open, readFile, realpath, rm, stat, lstat, unlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, open, readFile, realpath, rm, stat, lstat, unlink, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { ExtractedFrameResult, ImageAsset, PictureFile, Result, SaveRequest, SaveReceipt } from '../shared/model'
@@ -38,6 +38,7 @@ import { PrefsStore, type WindowBounds } from './prefs'
 import { MAX_BACKUP_BYTES, validAssetId, validMetadata } from '../shared/library'
 import { validMakerLibraryRequest, validMakerRequest, type MakerRequest, type MakerSaveReceipt } from '../shared/sticker-maker'
 import { COLLAGE_JPEG_QUALITY, validCollageSaveRequest, type CollageSaveRequest } from '../shared/collage'
+import { photoGifArgs, validPhotoGifRequest, type PhotoGifSaveRequest } from '../shared/photo-gif'
 
 const profile = app.commandLine.getSwitchValue('user-data-dir')
 if (profile) { mkdirSync(resolve(profile), { recursive: true }); app.setPath('userData', resolve(profile)) }
@@ -447,6 +448,54 @@ async function saveCollage(request: CollageSaveRequest): Promise<SaveReceipt | n
   }
 }
 
+/** 사진 합치기 → 움짤 GIF: writes verified PNG frames to a private temp dir, encodes with user-installed ffmpeg (shell: false), and saves uniquely. */
+async function savePhotoGif(request: PhotoGifSaveRequest): Promise<GifReceipt | null> {
+  if (!validPhotoGifRequest(request)) throw new Error('유효하지 않은 GIF 저장 요청입니다.')
+  const source = photos.get(request.firstPhotoId).info.name
+  let frameSize: { width: number; height: number } | null = null
+  for (const frame of request.frames) {
+    const info = inspectImage(frame, 'photo', true)
+    if (!frameSize) frameSize = { width: info.width, height: info.height }
+    else if (info.width !== frameSize.width || info.height !== frameSize.height) throw new Error('GIF 프레임 크기가 서로 다릅니다.')
+    const decoded = nativeImage.createFromBuffer(Buffer.from(frame))
+    const decodedSize = decoded.getSize()
+    if (decoded.isEmpty() || decodedSize.width !== frameSize.width || decodedSize.height !== frameSize.height) throw new Error('GIF 프레임 이미지가 손상되었습니다.')
+  }
+  if (!tools.status().found) await tools.locate()
+  const ffmpeg = tools.require()
+  const directory = await videoOutputDirectory('GIF를 저장할 폴더')
+  if (!directory) return null
+  const folder = await mkdtemp(join(app.getPath('temp'), 'photokkumi-photogif-'))
+  await chmod(folder, 0o700).catch(() => undefined)
+  const outPath = join(folder, 'out.gif')
+  const job: { child?: ChildProcess; temporary?: string } = { temporary: outPath }
+  gifJob = job
+  try {
+    for (let i = 0; i < request.frames.length; i++) {
+      const name = `frame_${String(i + 1).padStart(4, '0')}.png`
+      await writeFile(join(folder, name), request.frames[i], { flag: 'wx', mode: 0o600 })
+    }
+    const args = photoGifArgs(join(folder, 'frame_%04d.png'), outPath, request.fps)
+    const result = await runTool(ffmpeg, args, { timeoutMs: 180_000, maxStdout: 16 << 20, signal: job })
+    if (result.code !== 0) throw new Error('GIF를 만들지 못했습니다. ' + (result.stderr.split(/\r?\n/).filter(Boolean).at(-1)?.slice(0, 160) ?? ''))
+    const bytes = await readBounded(outPath, MAX_GIF_BYTES)
+    if (bytes.subarray(0, 6).toString('latin1') !== 'GIF89a') throw new Error('GIF 파일을 확인할 수 없습니다.')
+    try {
+      const target = await realpath(directory)
+      const suffix = request.mode === 'wipe' ? '_compare' : '_motion'
+      const name = basename(await saveUnique(target, source, bytes, '.gif', suffix))
+      setOutputDirectory(target)
+      return { name, folderLabel: target, bytes: bytes.length }
+    } catch (error) {
+      if (error instanceof SaveCleanupError) throw error
+      throw new Error('GIF를 저장하지 못했습니다. 폴더 권한·여유 공간을 확인하세요.', { cause: error })
+    }
+  } finally {
+    if (gifJob === job) gifJob = null
+    await rm(folder, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
 /** Sticker maker PNGs: decoded and re-encoded (nothing from the incoming bytes is copied), then validated like a sticker import. */
 function encodeMakerItems(request: MakerRequest) {
   return request.items.map(item => {
@@ -658,6 +707,7 @@ app.whenReady().then(() => {
         && (args[2] === null || args[2] === undefined || validCropShape(args[2])),
       run: (id, timeSec, crop) => extractVideoFrame(id as string, timeSec as number, (crop ?? undefined) as VideoCrop | undefined)
     },
+    'collage:save-gif': { count: 1, lock: true, valid: args => validPhotoGifRequest(args[0]), run: request => savePhotoGif(request as PhotoGifSaveRequest) },
     'gif:cancel': { count: 0, run: cancelGif }
   }
   for (const [channel, action] of Object.entries(gifActions)) {

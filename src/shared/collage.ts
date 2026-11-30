@@ -2,7 +2,7 @@
  * 사진 합치기 (collage): pure layout math shared by the preview, the full-size render and the tests.
  * All lengths are output pixels; the preview draws the same plan scaled down.
  */
-export type CollageLayoutId = 'pair-h' | 'pair-v' | 'trio-big' | 'trio-h' | 'grid-4' | 'stack'
+export type CollageLayoutId = 'pair-h' | 'pair-v' | 'trio-big' | 'trio-h' | 'grid-4' | 'stack' | 'before-after'
 /** One row of a grid layout: `cols` equal cells whose height is `aspect` × their width. */
 interface RowSpec { cols: number; aspect: number }
 export interface CollageLayout { id: CollageLayoutId; name: string; rows: readonly RowSpec[] | null }
@@ -14,13 +14,18 @@ export const COLLAGE_LAYOUTS: readonly CollageLayout[] = [
   { id: 'trio-h', name: '3장 가로', rows: [{ cols: 3, aspect: 4 / 3 }] },
   { id: 'grid-4', name: '4장 2×2', rows: [{ cols: 2, aspect: 1 }, { cols: 2, aspect: 1 }] },
   // Each photo keeps its own aspect ratio at the output width (a blog "long image").
-  { id: 'stack', name: '세로 이어붙이기', rows: null }
+  { id: 'stack', name: '세로 이어붙이기', rows: null },
+  // Before & After comparison card: two 1:1 square cells side by side with divider & optional badges.
+  { id: 'before-after', name: '비포/애프터', rows: [{ cols: 2, aspect: 1 }] }
 ]
 export const layoutById = (id: CollageLayoutId) => COLLAGE_LAYOUTS.find(item => item.id === id)!
 export const STACK_MIN = 2, STACK_MAX = 10
 export const COLLAGE_WIDTHS = [1080, 1600, 2000] as const
 export type CollageWidth = typeof COLLAGE_WIDTHS[number]
 export const MAX_GAP = 40, MAX_RADIUS = 40, MAX_ZOOM = 4
+export const MAX_COMPARE_LABEL = 20
+export const DEFAULT_BEFORE_LABEL = 'BEFORE'
+export const DEFAULT_AFTER_LABEL = 'AFTER'
 /** Same ceilings as every other saved image (src/main/images.ts, shared/output.ts). */
 export const COLLAGE_MAX_PIXELS = 16_000_000, COLLAGE_MAX_SIDE = 8192
 /** Below this the stacked photos are too long to fit the limits at a useful width. */
@@ -40,14 +45,32 @@ export interface CollageOptions {
   /** Corner radius of each photo. */
   radius: number
   format: 'jpg' | 'png'
+  /** Optional Before & After card badge settings (kept optional for backward compatibility with saved pk.collage). */
+  showLabels?: boolean
+  beforeLabel?: string
+  afterLabel?: string
 }
 export const DEFAULT_COLLAGE: CollageOptions = { layout: 'grid-4', width: 1080, gap: 10, margin: true, background: '#ffffff', radius: 0, format: 'jpg' }
+export interface CompareLabelConfig { showLabels: boolean; beforeLabel: string; afterLabel: string }
+export function compareLabels(options: Pick<CollageOptions, 'showLabels' | 'beforeLabel' | 'afterLabel'>): CompareLabelConfig {
+  return {
+    showLabels: options.showLabels !== false,
+    beforeLabel: typeof options.beforeLabel === 'string' ? options.beforeLabel.slice(0, MAX_COMPARE_LABEL) : DEFAULT_BEFORE_LABEL,
+    afterLabel: typeof options.afterLabel === 'string' ? options.afterLabel.slice(0, MAX_COMPARE_LABEL) : DEFAULT_AFTER_LABEL
+  }
+}
 const COLOR = /^#[0-9a-f]{6}$/i
 const intIn = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
+const COLLAGE_OPTION_KEYS = new Set(['layout', 'width', 'gap', 'margin', 'background', 'radius', 'format', 'showLabels', 'beforeLabel', 'afterLabel'])
 export function validCollageOptions(value: unknown): value is CollageOptions {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
-  return Object.keys(v).length === 7 && COLLAGE_LAYOUTS.some(item => item.id === v.layout) && COLLAGE_WIDTHS.includes(v.width as CollageWidth)
+  const keys = Object.keys(v)
+  if (keys.length < 7 || keys.length > COLLAGE_OPTION_KEYS.size || !keys.every(key => COLLAGE_OPTION_KEYS.has(key))) return false
+  if ('showLabels' in v && v.showLabels !== undefined && typeof v.showLabels !== 'boolean') return false
+  if ('beforeLabel' in v && v.beforeLabel !== undefined && (typeof v.beforeLabel !== 'string' || v.beforeLabel.length > MAX_COMPARE_LABEL)) return false
+  if ('afterLabel' in v && v.afterLabel !== undefined && (typeof v.afterLabel !== 'string' || v.afterLabel.length > MAX_COMPARE_LABEL)) return false
+  return COLLAGE_LAYOUTS.some(item => item.id === v.layout) && COLLAGE_WIDTHS.includes(v.width as CollageWidth)
     && intIn(v.gap, 0, MAX_GAP) && typeof v.margin === 'boolean' && typeof v.background === 'string' && COLOR.test(v.background)
     && intIn(v.radius, 0, MAX_RADIUS) && (v.format === 'jpg' || v.format === 'png')
 }

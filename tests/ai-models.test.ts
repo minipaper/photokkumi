@@ -20,11 +20,24 @@ async function startServer(handler: RequestListener): Promise<{ server: Server; 
 }
 
 describe('ai-models shared validators', () => {
-  it('allows only official HTTPS Hugging Face / HF CDN hosts by default', () => {
+  it('allows only official HTTPS Hugging Face / PhotoKkumi GitHub Release hosts by default', () => {
     expect(isAllowedModelUrl('https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx')).toBe(true)
     expect(isAllowedModelUrl('https://us.aws.cdn.hf.co/xet-bridge-us/abc/def')).toBe(true)
     expect(isAllowedModelUrl('https://cdn-lfs.hf.co/repos/foo')).toBe(true)
+    expect(isAllowedModelUrl('https://github.com/minipaper/photokkumi/releases/download/models-esdnet-v1/esdnet-mix-fp32.onnx')).toBe(true)
+    expect(isAllowedModelUrl('https://release-assets.githubusercontent.com/github-production-release-asset/12345/asset')).toBe(true)
+    expect(isAllowedModelUrl('https://objects.githubusercontent.com/github-production-release-asset-2e65be/12345')).toBe(true)
+
     expect(isAllowedModelUrl('http://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx')).toBe(false)
+    expect(isAllowedModelUrl('http://github.com/minipaper/photokkumi/releases/download/models-esdnet-v1/esdnet-mix-fp32.onnx')).toBe(false)
+    expect(isAllowedModelUrl('https://github.com/other/repo/releases/download/v1/model.onnx')).toBe(false)
+    expect(isAllowedModelUrl('https://github.com/minipaper/photokkumi/blob/main/esdnet.onnx')).toBe(false)
+    expect(isAllowedModelUrl('https://github.com/minipaper/photokkumi/releases/download/../../../other/repo/releases/download/v1/x.onnx')).toBe(false)
+    expect(isAllowedModelUrl('https://gist.github.com/minipaper/12345')).toBe(false)
+    expect(isAllowedModelUrl('https://gist.githubusercontent.com/minipaper/12345/raw/model.onnx')).toBe(false)
+    expect(isAllowedModelUrl('https://raw.githubusercontent.com/minipaper/photokkumi/main/model.onnx')).toBe(false)
+    expect(isAllowedModelUrl('https://evil.githubusercontent.com/model.onnx')).toBe(false)
+    expect(isAllowedModelUrl('https://user:pass@github.com/minipaper/photokkumi/releases/download/models-esdnet-v1/esdnet-mix-fp32.onnx')).toBe(false)
     expect(isAllowedModelUrl('https://evil-huggingface.co/model.onnx')).toBe(false)
     expect(isAllowedModelUrl('https://example.com/model.onnx')).toBe(false)
     expect(isAllowedModelUrl('https://user:pass@huggingface.co/model.onnx')).toBe(false)

@@ -29,10 +29,11 @@
 
 ## 온디맨드 로컬 AI 모델 (Apache License 2.0)
 
-AI 지우개와 AI 배경 제거 모델은 앱 설치 파일에 포함되지 않으며, 사용자가 해당 기능을 처음 사용할 때 1회 다운로드해 PC 내부에서 오프라인으로 실행합니다([ai-tools.md](./ai-tools.md)).
+AI 지우개, AI 배경 제거, 모아레 지우기 모델은 앱 설치 파일에 포함되지 않으며, 사용자가 해당 기능을 처음 사용할 때 1회 다운로드해 PC 내부에서 오프라인으로 실행합니다([ai-tools.md](./ai-tools.md), [demoire.md](./demoire.md)).
 
 - **AI 지우개 (LaMa)**: [advimman/lama](https://github.com/advimman/lama) 기반 [Carve/LaMa-ONNX](https://huggingface.co/Carve/LaMa-ONNX) (`lama_fp32.onnx`, Apache License 2.0)
 - **AI 배경 제거 (ORMBG)**: [schirrmacher/ormbg](https://huggingface.co/schirrmacher/ormbg) 기반 [onnx-community/ormbg-ONNX](https://huggingface.co/onnx-community/ormbg-ONNX) (`onnx/model_fp16.onnx`, Apache License 2.0)
+- **모아레 지우기 (ESDNet)**: Yu et al., *Towards Efficient and Scale-Robust Ultra-High-Definition Image Demoiréing* (ECCV 2022, [CVMI-Lab/UHDM](https://github.com/CVMI-Lab/UHDM), 코드 Apache License 2.0) 기반 혼합 학습 가중치([ECCV2022/Screen_Image_Demoireing](https://huggingface.co/spaces/ECCV2022/Screen_Image_Demoireing) `mix.pth` → ONNX 변환본 `esdnet-mix-fp32.onnx`). 가중치 학습 데이터셋(UHDM·FHDMi·TIP2018·LCDMoire)의 이용 조건은 미확인 상태입니다.
 
 ## HEIC 사진 지원 (GNU LGPL 3.0)
 

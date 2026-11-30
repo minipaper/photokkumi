@@ -9,8 +9,9 @@
 | 모델 ID | `esdnet` |
 | 아키텍처 | ESDNet (ECCV 2022, `CVMI-Lab/UHDM`, `en_feature_num=48, en_inter_num=32, de_feature_num=64, de_inter_num=32, sam_number=1`) |
 | 가중치 출처 | HF Space `ECCV2022/Screen_Image_Demoireing` (`mix.pth`, 혼합 데이터셋 학습 가중치) |
-| 코드 라이선스 | Apache-2.0 (`CVMI-Lab/UHDM`) |
-| 가중치·학습 데이터셋 이용조건 | **미확인** — `mix.pth` 학습에 쓰인 UHDM / FHDMi / TIP2018 / LCDMoire 데이터셋의 상업적 재배포·이용 조건은 별도 확인이 필요합니다. 호스팅 URL 결정 전 상수(`src/shared/ai-models.ts`)에 `TODO`로 남겨두었습니다. |
+| 코드 라이선스 | Apache-2.0 (`CVMI-Lab/UHDM`, Yu et al., ECCV 2022) |
+| 가중치·학습 데이터셋 이용조건 | **미확인** — `mix.pth` 학습에 쓰인 UHDM / FHDMi / TIP2018 / LCDMoire 데이터셋의 상업적 재배포·이용 조건은 미확인 상태입니다(앱 내 모델 안내·`docs/notices.md`에 출처와 함께 명시). |
+| 다운로드 호스팅 | `https://github.com/minipaper/photokkumi/releases/download/models-esdnet-v1/esdnet-mix-fp32.onnx` (`isAllowedModelUrl`에서 `/minipaper/photokkumi/releases/download/` 경로와 GitHub 릴리스 자산 호스트 `release-assets.githubusercontent.com`, `objects.githubusercontent.com`만 좁게 허용) |
 | 채택 ONNX 형식 | **FP32 (`esdnet_fp32.onnx`, opset 17, 동적 H/W)** |
 | 크기 · SHA-256 | `23,885,009` B (`22.78 MB`) / `ef08a92a02bd081deddf8b065a8ebc02c1e177a5feeadbe7400c11284742e075` |
 | 입력 → 출력 | `input [1, 3, H, W]` (`[0, 1]` float32 RGB, **H·W는 32의 배수**) → `output [1, 3, H, W]` (`[0, 1]` float32 RGB) |
@@ -67,7 +68,7 @@ python3 -I scripts/convert-esdnet.py /tmp/demoire-dl/mix.pth /tmp/demoire-work/m
 
 ## 4. 앱 통합 요약
 
-- **모델 관리(`src/shared/ai-models.ts`, `src/main/ai-models.ts`)**: 기존 `lama`/`ormbg`와 동일한 온디맨드 경로(`esdnet.onnx`, SHA-256·정확한 바이트·허용 호스트·원자적 교체·취소·삭제·유휴 90초 세션 해제). URL은 호스팅 확정 전 `TODO`로 빈 문자열 유지.
+- **모델 관리(`src/shared/ai-models.ts`, `src/main/ai-models.ts`)**: 기존 `lama`/`ormbg`와 동일한 온디맨드 경로(`esdnet.onnx`, SHA-256·정확한 바이트·허용 호스트·원자적 교체·취소·삭제·유휴 90초 세션 해제). GitHub 사전 릴리스 URL(`models-esdnet-v1`)을 연결하고 `isAllowedModelUrl`은 `github.com/minipaper/photokkumi/releases/download/` 및 `release-assets.githubusercontent.com`·`objects.githubusercontent.com`만 좁게 허용합니다.
 - **비파괴 편집·합성 순서(`src/shared/scene.ts`, `src/renderer/ai-compose.ts`, `src/renderer/export.ts`)**:
   `원본(회전·수평) → AI 모아레 지우기 → AI 지우개 패치 → 보정 → AI 배경 제거 → 블러/모자이크/테이프 → 스티커 → 주석 → 글자 → 워터마크 → 프레임`.
   - 원본 해상도 출력(화면 프리뷰 캡처 금지), 원본 파일 불변, `MAX_AI_LAYER_PIXELS(48,000,000)` 한도 준수, 한 번의 undo(`Ctrl+Z`)와 90° 회전(`turnScene`) 지원.

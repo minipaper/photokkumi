@@ -45,10 +45,9 @@ export const AI_MODEL_SPECS: Readonly<Record<AiModelId, AiModelSpec>> = {
     id: 'esdnet',
     name: 'ESDNet (모아레 지우기)',
     featureLabel: '모아레 지우기',
-    license: 'Apache-2.0 (코드)',
-    sourceLabel: 'CVMI-Lab/UHDM (ESDNet mix)',
-    // TODO: 호스팅 위치 확정 후 공식 HTTPS 다운로드 URL(예: Hugging Face)로 교체
-    url: '',
+    license: '코드 Apache-2.0 · Yu et al., ECCV 2022 · 학습 데이터셋 이용 조건 미확인',
+    sourceLabel: 'CVMI-Lab/UHDM (ESDNet mix, Yu et al., ECCV 2022)',
+    url: 'https://github.com/minipaper/photokkumi/releases/download/models-esdnet-v1/esdnet-mix-fp32.onnx',
     bytes: 23_885_009,
     sha256: 'ef08a92a02bd081deddf8b065a8ebc02c1e177a5feeadbe7400c11284742e075',
     filename: 'esdnet.onnx'
@@ -95,7 +94,9 @@ export function formatModelBytes(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`
 }
 
-/** Allowlisted HTTPS hosts for official Hugging Face model & Xet/LFS CDN downloads. */
+const GITHUB_RELEASE_PREFIX = '/minipaper/photokkumi/releases/download/'
+
+/** Allowlisted HTTPS hosts for official Hugging Face & PhotoKkumi GitHub Release model downloads. */
 export function isAllowedModelUrl(rawUrl: string, allowLoopback = false): boolean {
   let parsed: URL
   try { parsed = new URL(rawUrl) } catch { return false }
@@ -105,8 +106,15 @@ export function isAllowedModelUrl(rawUrl: string, allowLoopback = false): boolea
   }
   if (parsed.protocol !== 'https:') return false
   const host = parsed.hostname.toLowerCase()
-  return host === 'huggingface.co'
+  if (host === 'huggingface.co'
     || host.endsWith('.huggingface.co')
     || host === 'hf.co'
-    || host.endsWith('.hf.co')
+    || host.endsWith('.hf.co')) {
+    return true
+  }
+  if (host === 'github.com') {
+    return parsed.pathname.startsWith(GITHUB_RELEASE_PREFIX)
+  }
+  return host === 'release-assets.githubusercontent.com'
+    || host === 'objects.githubusercontent.com'
 }

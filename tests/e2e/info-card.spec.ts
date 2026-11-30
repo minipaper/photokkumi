@@ -110,9 +110,9 @@ test('요약 카드 만들기: 4종 전환·편집·PNG 저장 픽셀·클립보
   await toolbar.getByRole('radio', { name: '860', exact: true }).click()
   await expect(page.getByTestId('card-size')).toContainText('860 ×')
 
-  // Switch theme to 로즈 (#db4b78) in 디자인 tab
+  // Switch theme to 로즈 밀크 (#b45a78 / bg #fff8f9) in 디자인 tab
   await host.getByRole('tab', { name: '디자인', exact: true }).click()
-  await host.getByRole('radio', { name: '테마: 로즈', exact: true }).click()
+  await host.getByRole('radio', { name: '테마: 로즈 밀크', exact: true }).click()
   await host.getByRole('tab', { name: '내용', exact: true }).click()
 
   // Save PNG to output folder and decode pixels
@@ -126,13 +126,14 @@ test('요약 카드 만들기: 4종 전환·편집·PNG 저장 픽셀·클립보
   // Rounded corners outside card body stay transparent
   expect(pixel(savedPng, 0, 0)[3]).toBe(0)
   expect(pixel(savedPng, savedPng.width - 1, 0)[3]).toBe(0)
-  // Top accent stripe matches 로즈 (#db4b78 = 219, 75, 120)
-  const stripe = pixel(savedPng, Math.floor(savedPng.width / 2), 14)
-  expect(stripe[3]).toBe(255)
-  expect(Math.abs(stripe[0] - 219)).toBeLessThanOrEqual(8)
-  expect(Math.abs(stripe[1] - 75)).toBeLessThanOrEqual(8)
-  expect(Math.abs(stripe[2] - 120)).toBeLessThanOrEqual(8)
-  // Card interior has white background and rendered dark text pixels
+  // Top masking tape on sticker style uses 로즈 밀크 secondary (#e2a3a3) over card paper (#fff8f9)
+  const topTape = pixel(savedPng, Math.floor(savedPng.width / 2), 28)
+  expect(topTape[3]).toBeGreaterThan(180)
+  expect(topTape[0]).toBeGreaterThan(200)
+  // Card interior has warm blush background (#fff8f9) and rendered dark ink text pixels
+  const interior = pixel(savedPng, 80, 120)
+  expect(interior[3]).toBe(255)
+  expect(interior[0]).toBeGreaterThan(240)
   expect(countDarkPixels(savedPng)).toBeGreaterThan(2000)
 
   // Second save does not overwrite; creates _1 suffix
@@ -184,11 +185,11 @@ test('요약 카드 만들기: 4종 전환·편집·PNG 저장 픽셀·클립보
   expect(comparePng.height).toBeGreaterThan(400)
   expect(countDarkPixels(comparePng)).toBeGreaterThan(2000)
 
-  // Checklist card + cream note style
+  // Checklist card + receipt ticket style
   await host.getByRole('radio', { name: '체크리스트', exact: true }).click()
   await host.getByRole('textbox', { name: '카드 제목', exact: true }).fill('캠핑 준비물 체크')
   await host.getByRole('tab', { name: '디자인', exact: true }).click()
-  await host.getByRole('radio', { name: '크림 노트', exact: true }).click()
+  await host.getByRole('radio', { name: '영수증', exact: true }).click()
   await saveBtn.click()
   await expect(page.getByRole('status')).toContainText('캠핑 준비물 체크.png')
   const checkPng = PNG.sync.read(await readFile(join(directory, '캠핑 준비물 체크.png')))

@@ -13,26 +13,44 @@ export const INFO_CARD_KIND_LABELS: Record<InfoCardKind, string> = {
   checklist: '체크리스트'
 }
 
-export type InfoCardThemeId = 'naver' | 'violet' | 'warm' | 'rose' | 'ocean' | 'charcoal' | 'amber' | 'mint'
-export interface InfoCardTheme { id: InfoCardThemeId; name: string; color: string }
+export type InfoCardThemeId = 'peach' | 'rose' | 'matcha' | 'lavender' | 'mocha' | 'ocean' | 'mint' | 'mono'
+export interface InfoCardTheme {
+  id: InfoCardThemeId
+  name: string
+  /** Main card paper / background color */
+  bg: string
+  /** Soft secondary container / tint surface */
+  surface: string
+  /** Primary accent color (also stored in style.accent when the theme is selected) */
+  color: string
+  /** Harmonizing secondary accent (Color Hunt multi-tone pairing) */
+  secondary: string
+  /** Deep tinted ink for high-contrast readable typography (never harsh pure black) */
+  ink: string
+  /** Soft muted caption ink */
+  muted: string
+}
 export const INFO_CARD_THEMES: readonly InfoCardTheme[] = [
-  { id: 'naver', name: '네이버', color: '#03c75a' },
-  { id: 'violet', name: '보라', color: '#5b45c9' },
-  { id: 'warm', name: '브라운', color: '#b4693e' },
-  { id: 'rose', name: '로즈', color: '#db4b78' },
-  { id: 'ocean', name: '오션', color: '#2563eb' },
-  { id: 'charcoal', name: '차콜', color: '#1f2937' },
-  { id: 'amber', name: '앰버', color: '#b45309' },
-  { id: 'mint', name: '민트', color: '#0d9488' }
+  { id: 'peach', name: '버터 피치', bg: '#fffaf3', surface: '#ffead3', color: '#d46743', secondary: '#ebb06b', ink: '#3b2821', muted: '#85675a' },
+  { id: 'rose', name: '로즈 밀크', bg: '#fff8f9', surface: '#f6e1dc', color: '#b45a78', secondary: '#e2a3a3', ink: '#3d222c', muted: '#866370' },
+  { id: 'matcha', name: '크림 말차', bg: '#f8faf2', surface: '#e7efd9', color: '#4d7c54', secondary: '#e4ad52', ink: '#233225', muted: '#647666' },
+  { id: 'lavender', name: '라벤더 크림', bg: '#faf8ff', surface: '#ece5ff', color: '#7561d6', secondary: '#ee9cb8', ink: '#2b2345', muted: '#6f658c' },
+  { id: 'mocha', name: '모카 라떼', bg: '#fcf8f2', surface: '#f0e4d5', color: '#8d5b3e', secondary: '#cca072', ink: '#31231a', muted: '#7d6859' },
+  { id: 'ocean', name: '오션 선셋', bg: '#f5fafd', surface: '#ddeff6', color: '#2f7da6', secondary: '#ee9d60', ink: '#1b3446', muted: '#5d788b' },
+  { id: 'mint', name: '레몬 민트', bg: '#f6fcf9', surface: '#dff3ea', color: '#2b8b76', secondary: '#ebb84d', ink: '#1d352f', muted: '#5b7971' },
+  { id: 'mono', name: '모노 잉크', bg: '#fcfcfa', surface: '#f0efe9', color: '#252528', secondary: '#d46743', ink: '#18181b', muted: '#696970' }
 ]
 export const INFO_CARD_THEME_IDS: readonly InfoCardThemeId[] = INFO_CARD_THEMES.map(item => item.id)
+export const infoCardThemeById = (id: InfoCardThemeId): InfoCardTheme =>
+  INFO_CARD_THEMES.find(item => item.id === id) ?? INFO_CARD_THEMES[0]
 
-export type InfoCardCardStyle = 'clean' | 'shadow' | 'note'
-export const INFO_CARD_STYLES: readonly InfoCardCardStyle[] = ['clean', 'shadow', 'note']
+export type InfoCardCardStyle = 'sticker' | 'receipt' | 'editorial' | 'soft'
+export const INFO_CARD_STYLES: readonly InfoCardCardStyle[] = ['sticker', 'receipt', 'editorial', 'soft']
 export const INFO_CARD_STYLE_LABELS: Record<InfoCardCardStyle, string> = {
-  clean: '깔끔 테두리',
-  shadow: '부드러운 그림자',
-  note: '크림 노트'
+  sticker: '다꾸 스티커',
+  receipt: '영수증',
+  editorial: '매거진',
+  soft: '소프트'
 }
 
 export type InfoCardWidth = 600 | 720 | 860 | 1080
@@ -196,11 +214,34 @@ export const DEFAULT_INFO_CARD_BY_KIND: InfoCardDataMap = {
 }
 
 export const DEFAULT_INFO_CARD_STYLE: InfoCardStyle = {
-  theme: 'naver',
-  accent: '#03c75a',
-  cardStyle: 'clean',
+  theme: 'peach',
+  accent: '#d46743',
+  cardStyle: 'sticker',
   fontId: DEFAULT_FONT,
   width: DEFAULT_INFO_CARD_WIDTH
+}
+
+const LEGACY_THEME_MAP: Readonly<Record<string, InfoCardThemeId>> = {
+  naver: 'matcha',
+  violet: 'lavender',
+  warm: 'mocha',
+  amber: 'peach',
+  charcoal: 'mono'
+}
+const LEGACY_STYLE_MAP: Readonly<Record<string, InfoCardCardStyle>> = {
+  clean: 'editorial',
+  shadow: 'soft',
+  note: 'sticker'
+}
+
+/** Upgrades legacy theme/cardStyle ids from earlier saved preferences without losing custom accents. */
+export function migrateInfoCardStyle(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw
+  const v = raw as Record<string, unknown>
+  const theme = typeof v.theme === 'string' && v.theme in LEGACY_THEME_MAP ? LEGACY_THEME_MAP[v.theme] : v.theme
+  const cardStyle = typeof v.cardStyle === 'string' && v.cardStyle in LEGACY_STYLE_MAP ? LEGACY_STYLE_MAP[v.cardStyle] : v.cardStyle
+  if (theme === v.theme && cardStyle === v.cardStyle) return raw
+  return { ...v, theme, cardStyle }
 }
 
 export function cloneDefaultData<K extends InfoCardKind>(kind: K): InfoCardDataMap[K] {
@@ -346,6 +387,13 @@ function validMyInfoCard(value: unknown): value is MyInfoCard {
   return validInfoCardSpec({ kind: value.kind, data: value.data, style: value.style })
 }
 
+/** Parses a persisted InfoCardState, migrating legacy theme/style ids safely. */
+export function parseInfoCardState(value: unknown): InfoCardState {
+  if (!isPlainObject(value)) return structuredClone(DEFAULT_INFO_CARD_STATE)
+  const migrated = { ...value, style: migrateInfoCardStyle(value.style) }
+  return validInfoCardState(migrated) ? migrated : structuredClone(DEFAULT_INFO_CARD_STATE)
+}
+
 /** Keeps every valid saved card entry; damaged or unsupported entries are dropped cleanly. */
 export function parseMyInfoCards(value: unknown): MyInfoCard[] {
   if (!Array.isArray(value)) return []
@@ -353,9 +401,10 @@ export function parseMyInfoCards(value: unknown): MyInfoCard[] {
   const result: MyInfoCard[] = []
   for (const item of value) {
     if (result.length >= MAX_MY_INFO_CARDS) break
-    if (validMyInfoCard(item) && !seen.has(item.id)) {
-      seen.add(item.id)
-      result.push(item)
+    const candidate = isPlainObject(item) ? { ...item, style: migrateInfoCardStyle(item.style) } : item
+    if (validMyInfoCard(candidate) && !seen.has(candidate.id)) {
+      seen.add(candidate.id)
+      result.push(candidate)
     }
   }
   return result

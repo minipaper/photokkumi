@@ -15,6 +15,7 @@ import {
   MAX_REVIEW_CONS,
   MAX_REVIEW_METRICS,
   MAX_REVIEW_PROS,
+  parseInfoCardState,
   parseMyInfoCards,
   safeInfoCardName,
   validChecklistCard,
@@ -162,5 +163,25 @@ describe('parseMyInfoCards 손상 데이터 복원', () => {
     expect(parseMyInfoCards(tooMany)).toHaveLength(MAX_MY_INFO_CARDS)
     expect(parseMyInfoCards('not-an-array')).toEqual([])
     expect(parseMyInfoCards(null)).toEqual([])
+  })
+
+  it('구버전 테마(naver/clean/note 등)는 새 팔레트와 스타일로 안전하게 이관된다', () => {
+    const legacyState = {
+      ...DEFAULT_INFO_CARD_STATE,
+      style: { ...DEFAULT_INFO_CARD_STYLE, theme: 'naver', cardStyle: 'clean' }
+    }
+    const migrated = parseInfoCardState(legacyState)
+    expect(migrated.style.theme).toBe('matcha')
+    expect(migrated.style.cardStyle).toBe('editorial')
+
+    const legacyMine = parseMyInfoCards([{
+      id: 'legacy-1',
+      kind: 'review',
+      data: structuredClone(DEFAULT_INFO_CARD_BY_KIND.review),
+      style: { ...DEFAULT_INFO_CARD_STYLE, theme: 'violet', cardStyle: 'note' }
+    }])
+    expect(legacyMine).toHaveLength(1)
+    expect(legacyMine[0].style.theme).toBe('lavender')
+    expect(legacyMine[0].style.cardStyle).toBe('sticker')
   })
 })

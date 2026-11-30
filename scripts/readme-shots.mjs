@@ -305,19 +305,23 @@ await page.evaluate('document.activeElement?.blur()')
 await page.mouse.move(W / 2, H - 60); await page.waitForTimeout(600)
 await shot('collage.png')
 
-// 7. card.png: Blog Info Summary Card (Review Scorecard / Place Info) — Naver Green theme!
+// 7. card.png: Blog Info Summary Card — Butter Peach + Kawaii Sticker style (with Color Hunt palette strip visible)!
 await page.getByRole('tab', { name: '요약 카드 만들기', exact: true }).click(); await page.waitForTimeout(500)
 const cardHost = page.locator('[aria-label="요약 카드 만들기"]')
-await cardHost.getByRole('radio', { name: '리뷰 총평' }).click(); await page.waitForTimeout(300)
+await cardHost.getByRole('radio', { name: '리뷰 총평' }).click(); await page.waitForTimeout(250)
 await cardHost.getByRole('tab', { name: '디자인' }).click(); await page.waitForTimeout(200)
-await cardHost.getByRole('radio', { name: '테마: 네이버' }).click().catch(async () => {
-  await cardHost.getByRole('radio', { name: /네이버/ }).first().click()
-})
-await page.waitForTimeout(200)
-await cardHost.getByRole('tab', { name: '내용' }).click(); await page.waitForTimeout(300)
+await cardHost.getByRole('radio', { name: '테마: 버터 피치' }).click()
+await cardHost.getByRole('radio', { name: '다꾸 스티커' }).click(); await page.waitForTimeout(300)
 await hideTempFolder()
 await page.mouse.move(W / 2, H - 60); await page.waitForTimeout(500)
 await shot('card.png')
+
+// 7b. card-receipt.png: Place Info Card — Mocha Latte + Receipt Ticket style!
+await cardHost.getByRole('radio', { name: '맛집·장소' }).click(); await page.waitForTimeout(200)
+await cardHost.getByRole('radio', { name: '테마: 모카 라떼' }).click()
+await cardHost.getByRole('radio', { name: '영수증' }).click(); await page.waitForTimeout(350)
+await page.mouse.move(W / 2, H - 60); await page.waitForTimeout(450)
+await shot('card-receipt.png')
 
 // Create a crisp pan video clip from the real ocean sunset photo for the video mode shot!
 const clip = join(dir, '제주 바다 영상.mp4')
@@ -363,7 +367,7 @@ await page.waitForTimeout(700)
 await shot('gif.png')
 
 await app.evaluate(({ app }) => app.exit(0)).catch(() => {})
-for (const name of ['edit', 'blur', 'annotations', 'frame', 'thumb', 'collage', 'card', 'maker', 'emoticon', 'gif']) {
+for (const name of ['edit', 'blur', 'annotations', 'frame', 'thumb', 'collage', 'card', 'card-receipt', 'maker', 'emoticon', 'gif']) {
   spawnSync('sips', ['-Z', '1600', join(OUT, name + '.png'), '--out', resolve(ROOT, 'docs/images', name + '.png')])
 }
 process.stdout.write('done\n')

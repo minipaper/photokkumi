@@ -24,9 +24,9 @@ import {
   MAX_SUMMARY_LEN,
   MAX_TITLE_LEN,
   MAX_VALUE_LEN,
+  parseInfoCardState,
   parseMyInfoCards,
   validHalfScore,
-  validInfoCardState,
   type ChecklistCardData,
   type ChecklistItem,
   type CompareCardData,
@@ -139,7 +139,7 @@ function MineCardThumb({ item, label, disabled, onApply, onDelete }: {
 
 export function InfoCardMaker({ active, outputFolder, actionsRef, onOutputChange, onSaved, onStatus, onError, onBusyChange }: Props) {
   const api = window.photokkumi
-  const [state, setState] = useState<InfoCardState>(() => loadPref(STATE_KEY, DEFAULT_INFO_CARD_STATE, validInfoCardState))
+  const [state, setState] = useState<InfoCardState>(() => parseInfoCardState(loadPref(STATE_KEY, DEFAULT_INFO_CARD_STATE as unknown, anyValue)))
   const [mine, setMine] = useState<MyInfoCard[]>(() => parseMyInfoCards(loadPref(MINE_KEY, [] as unknown, anyValue)))
   const [tab, setTab] = useState<CardTab>('content')
   const [backdrop, setBackdrop] = useState<'white' | 'checker' | 'dark'>('white')
@@ -575,27 +575,32 @@ export function InfoCardMaker({ active, outputFolder, actionsRef, onOutputChange
           </section>
         ) : tab === 'design' ? (
           <section className="maker-panel maker-fields info-card-panel" aria-label="카드 디자인">
-            <div className="card-section-head"><span>색 테마</span></div>
+            <div className="card-section-head"><span>컬러 팔레트</span></div>
             <div className="info-card-themes" role="radiogroup" aria-label="색 테마">
               {INFO_CARD_THEMES.map(theme => (
                 <button key={theme.id} type="button" role="radio" className="theme-chip"
                   aria-checked={state.style.theme === theme.id && state.style.accent.toLowerCase() === theme.color}
                   aria-label={`테마: ${theme.name}`} title={theme.name} disabled={busy}
                   onClick={() => setStyle({ theme: theme.id, accent: theme.color })}>
-                  <span className="theme-dot" style={{ background: theme.color }} aria-hidden="true" />
+                  <span className="theme-swatch" aria-hidden="true">
+                    <i style={{ background: theme.bg }} />
+                    <i style={{ background: theme.surface }} />
+                    <i style={{ background: theme.secondary }} />
+                    <i style={{ background: theme.color }} />
+                  </span>
                   <span>{theme.name}</span>
                 </button>
               ))}
             </div>
 
             <div className="field-row">
-              <span>강조색 직접 고르기</span>
+              <span>포인트 색 직접 고르기</span>
               <ColorField label="강조색 직접 고르기" value={state.style.accent} disabled={busy}
                 onLive={accent => setStyle({ accent: accent.toLowerCase() })} onCommit={() => undefined} />
             </div>
 
             <div className="card-section-head"><span>카드 스타일</span></div>
-            <div className="segmented three" role="radiogroup" aria-label="카드 스타일">
+            <div className="info-card-styles" role="radiogroup" aria-label="카드 스타일">
               {INFO_CARD_STYLES.map(cs => (
                 <button key={cs} type="button" role="radio" aria-checked={state.style.cardStyle === cs} disabled={busy}
                   onClick={() => setStyle({ cardStyle: cs })}>{INFO_CARD_STYLE_LABELS[cs]}</button>

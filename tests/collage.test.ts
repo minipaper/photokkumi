@@ -18,9 +18,10 @@ function disjoint(cells: Rect[], width: number, height: number) {
 }
 
 describe('사진 합치기 레이아웃', () => {
-  it('레이아웃 7종과 칸 수', () => {
-    expect(COLLAGE_LAYOUTS.map(item => item.name)).toEqual(['2장 가로', '2장 세로', '3장 (큰 1 + 작은 2)', '3장 가로', '4장 2×2', '세로 이어붙이기', '비포/애프터'])
-    expect(COLLAGE_LAYOUTS.map(item => cellCount(item.id))).toEqual([2, 2, 3, 3, 4, 2, 2])
+  it('기존 레이아웃 7종이 그대로 있고 칸 수가 같다', () => {
+    const legacy = ['pair-h', 'pair-v', 'trio-big', 'trio-h', 'grid-4', 'stack', 'before-after']
+    expect(legacy.map(id => COLLAGE_LAYOUTS.find(item => item.id === id)?.name)).toEqual(['2장 가로', '2장 세로', '3장 (큰 1 + 작은 2)', '3장 가로', '4장 2×2', '세로 이어붙이기', '비포/애프터'])
+    expect(legacy.map(id => cellCount(id))).toEqual([2, 2, 3, 3, 4, 2, 2])
     expect(cellCount('stack', 7)).toBe(7); expect(cellCount('stack', 30)).toBe(STACK_MAX); expect(cellCount('stack', 0)).toBe(2)
   })
   it('비포/애프터: 1:1 정사각형 2칸 가로 비교', () => {

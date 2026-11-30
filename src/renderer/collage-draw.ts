@@ -1,21 +1,46 @@
-import { coverSource, DEFAULT_VIEW, type CellView, type CollageCell, type CollagePlan, type CompareLabelConfig, type Rect, type Size } from '../shared/collage'
+import { coverSource, DEFAULT_VIEW, type CellView, type CollageCell, type CollagePlan, type CompareLabelConfig, type Point, type Rect, type Size } from '../shared/collage'
 import { stopmotionSchedule, WIPE_FPS, WIPE_FRAME_COUNT, wipeProgress, type PhotoGifDelay } from '../shared/photo-gif'
 import { encodePng } from './export'
 /** A photo for a cell: `width`/`height` are the edited photo's real size; `bitmap` may be a smaller preview copy of it. */
 export interface CollageSource extends Size { bitmap: ImageBitmap }
 type Context = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 
-export function cellPath(context: Context, cell: Rect, radius: number) {
+/** Corner radius that fits a polygon corner: the arc's tangent points stay within half of each neighbouring edge. */
+function cornerRadius(prev: Point, point: Point, next: Point, radius: number) {
+  const ax = prev.x - point.x, ay = prev.y - point.y, bx = next.x - point.x, by = next.y - point.y
+  const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by)
+  if (la < 1e-6 || lb < 1e-6) return 0
+  const angle = Math.acos(Math.min(1, Math.max(-1, (ax * bx + ay * by) / (la * lb))))
+  return Math.max(0, Math.min(radius, Math.tan(angle / 2) * Math.min(la, lb) / 2))
+}
+/** A convex polygon cell, its corners rounded by up to `radius` (sharp corners get less so the arc fits). */
+export function polygonPath(context: Context, points: readonly Point[], radius: number) {
+  context.beginPath()
+  const n = points.length
+  if (radius <= 0) {
+    points.forEach((point, index) => { if (index) context.lineTo(point.x, point.y); else context.moveTo(point.x, point.y) })
+  } else {
+    const last = points[n - 1], first = points[0]
+    context.moveTo((last.x + first.x) / 2, (last.y + first.y) / 2)
+    points.forEach((point, index) => {
+      const next = points[(index + 1) % n]
+      context.arcTo(point.x, point.y, next.x, next.y, cornerRadius(points[(index + n - 1) % n], point, next, radius))
+    })
+  }
+  context.closePath()
+}
+export function cellPath(context: Context, cell: Rect, radius: number, shape?: readonly Point[]) {
+  if (shape) { polygonPath(context, shape, radius); return }
   context.beginPath()
   if (radius > 0) context.roundRect(cell.x, cell.y, cell.width, cell.height, Math.min(radius, cell.width / 2, cell.height / 2))
   else context.rect(cell.x, cell.y, cell.width, cell.height)
 }
 /** Draws the photo into its cell, covering it; the preview and the saved file both use this in output pixels. */
-export function drawCell(context: Context, cell: Rect, source: CollageSource, view: CellView, radius: number) {
+export function drawCell(context: Context, cell: Rect, source: CollageSource, view: CellView, radius: number, shape?: readonly Point[]) {
   const part = coverSource(source, cell, view)
   const sx = source.bitmap.width / source.width, sy = source.bitmap.height / source.height
   context.save()
-  cellPath(context, cell, radius); context.clip()
+  cellPath(context, cell, radius, shape); context.clip()
   context.drawImage(source.bitmap, part.x * sx, part.y * sy, part.width * sx, part.height * sy, cell.x, cell.y, cell.width, cell.height)
   context.restore()
 }
@@ -132,7 +157,7 @@ export async function renderCollage(
     context.fillRect(0, 0, plan.width, plan.height)
     for (const [index, cell] of cells.entries()) {
       const source = await load(cell.photoId!)
-      try { drawCell(context, plan.cells[index], source, cell.view, plan.radius) } finally { source.bitmap.close() }
+      try { drawCell(context, plan.cells[index], source, cell.view, plan.radius, plan.shapes?.[index]) } finally { source.bitmap.close() }
     }
     if (compareDecor) drawBeforeAfterOverlay(context, plan, compareDecor)
     return await encodePng(canvas.transferToImageBitmap())

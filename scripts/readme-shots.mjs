@@ -289,7 +289,7 @@ await shot('thumb.png')
 
 // 6. collage.png: 2x2 photo collage of latte, pancakes, tea flatlay, and sunset!
 await page.getByRole('tab', { name: '사진 합치기' }).click(); await page.waitForTimeout(500)
-await page.getByRole('radio', { name: '4장 2×2' }).click(); await page.waitForTimeout(300)
+{ const pick = page.getByRole('button', { name: /^레이아웃:/ }); await pick.click(); await page.getByRole('radiogroup', { name: '사진 장수' }).getByRole('radio', { name: '4장', exact: true }).click(); await page.getByRole('radio', { name: '4장 2×2' }).click(); await pick.click(); await page.waitForTimeout(300) }
 // Place our four food/travel shots into cells 1..4
 for (const [cellIdx, photoIdx] of [[1, 5], [2, 6], [3, 7], [4, 4]]) {
   await page.getByRole('button', { name: new RegExp(`^칸 ${cellIdx}:`) }).click()

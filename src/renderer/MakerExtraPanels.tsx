@@ -59,9 +59,10 @@ export function DividerPanel({ tab, spec, busy, onChange, presetCard }: {
     <Range label="아이콘 크기" value={spec.size} min={DIVIDER_LIMITS.size[0]} max={DIVIDER_LIMITS.size[1]} disabled={busy} unit="px" onChange={size => onChange({ size })} />
     <Range label="간격" value={spec.gap} min={DIVIDER_LIMITS.gap[0]} max={DIVIDER_LIMITS.gap[1]} disabled={busy} unit="px" onChange={gap => onChange({ gap })} />
     <Range label="전체 너비" value={spec.width} min={DIVIDER_LIMITS.width[0]} max={DIVIDER_LIMITS.width[1]} step={10} disabled={busy} unit="px" onChange={width => onChange({ width })} />
-    <div className="field-row"><span>주 색</span><ColorField label="구분선 주 색" value={spec.color} disabled={busy} onLive={color => onChange({ color })} onCommit={() => undefined} />
-      <span>포인트</span><ColorField label="구분선 포인트 색" value={spec.point} disabled={busy} onLive={point => onChange({ point })} onCommit={() => undefined} />
-      <span>테두리</span><ColorField label="구분선 테두리 색" value={spec.outline} disabled={busy} onLive={outline => onChange({ outline })} onCommit={() => undefined} /></div>
+    {/* Each label stays with its swatch when the row wraps (wider Windows fonts, narrow window). */}
+    <div className="field-row"><span className="color-pair"><span>주 색</span><ColorField label="구분선 주 색" value={spec.color} disabled={busy} onLive={color => onChange({ color })} onCommit={() => undefined} /></span>
+      <span className="color-pair"><span>포인트</span><ColorField label="구분선 포인트 색" value={spec.point} disabled={busy} onLive={point => onChange({ point })} onCommit={() => undefined} /></span>
+      <span className="color-pair"><span>테두리</span><ColorField label="구분선 테두리 색" value={spec.outline} disabled={busy} onLive={outline => onChange({ outline })} onCommit={() => undefined} /></span></div>
     <p className="hint">아이콘을 고르면 어울리는 기본 색이 들어갑니다. 줄이 너비보다 길면 전체를 조금 줄여 맞춥니다.</p>
   </section>
   return <section className="maker-panel maker-fields" aria-label="구분선 글자">

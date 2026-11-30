@@ -9,7 +9,7 @@
   - 이전 `pk.makerExtra`의 `mode: 'caption'`은 `스티커 만들기`에서 안전하게 `sticker`로 내려앉고, `pk.makerMine`의 이전 `caption` 항목은 오류 없이 제외된다.
   - `이모티콘 만들기` 첫 실행 시 `pk.emoticon`이 없으면 이전 `pk.makerExtra.caption`의 문구·글꼴·말풍선·테두리·위치 설정을 이관하되, 사진 라이브러리 UUID였던 `asset`은 비우고 첫 기본 프리셋으로 연다.
 - **기본 캐릭터 프리셋(읽기 전용)**:
-  - 작성자(minipaper)가 AI 도구(Gemini·ChatGPT)를 활용해 제작한 가족 캐릭터 167장(엄마 고양이 67·아들 양 18·아빠 너구리 23·엄마+아들 16·엄마+아빠 12·세 식구 합동 31, 2026-11-29 동기화)을 사용자 승인 아래 앱에 번들(`src/renderer/public/emoticons/` + `manifest.json`, `schemaVersion: 1`). 오픈소스 라이선스는 적용되지 않으며, 포토꾸미로 만든 이모티콘의 블로그·SNS 게시(개인·수익 블로그 포함)는 자유롭게 허용하되 캐릭터 그림 파일 자체의 추출·재배포·판매·이모티콘 마켓 등록·AI 학습 사용은 금지한다(`src/renderer/public/emoticons/LICENSE.md`).
+  - 작성자(minipaper)가 AI 도구(Gemini·ChatGPT)를 활용해 제작한 가족 캐릭터 179장(엄마 고양이 79·아들 양 18·아빠 너구리 23·엄마+아들 16·엄마+아빠 12·세 식구 합동 31, 2026-11-30 동기화)을 사용자 승인 아래 앱에 번들(`src/renderer/public/emoticons/` + `manifest.json`, `schemaVersion: 1`). 오픈소스 라이선스는 적용되지 않으며, 포토꾸미로 만든 이모티콘의 블로그·SNS 게시(개인·수익 블로그 포함)는 자유롭게 허용하되 캐릭터 그림 파일 자체의 추출·재배포·판매·이모티콘 마켓 등록·AI 학습 사용은 금지한다(`src/renderer/public/emoticons/LICENSE.md`).
   - 총 번들 용량: **16.75 MiB (17,568,026 bytes)** (최대 변 420px 알파 PNG).
   - 시트 원본(`public/sheets/`), `my-character/`, `pilot/`, 타 작가 유료 샘플(`sample_emoticon.png`)은 포함하지 않는다.
   - `app://bundle/emoticons/` 경로에서 `.json`/`.png`/`.webp`만 허용한다(`src/main/security.ts`).

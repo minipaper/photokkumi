@@ -1412,6 +1412,186 @@
       ]
     },
     {
+      "id": "cat-tired-battery",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 배터리 1% 방전",
+      "file": "cat-tired-battery.png",
+      "sourceFile": "cat-tired-battery.png",
+      "defaultCaption": "배터리 1%...",
+      "suggestedCaptions": [
+        "배터리 1%...",
+        "체력 완전 방전",
+        "충전 시급!",
+        "에너지 제로"
+      ]
+    },
+    {
+      "id": "cat-tired-blank",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 동태눈 멍때리기",
+      "file": "cat-tired-blank.png",
+      "sourceFile": "cat-tired-blank.png",
+      "defaultCaption": "멍때리는 중...",
+      "suggestedCaptions": [
+        "멍때리는 중...",
+        "뇌 정지...",
+        "넋 나감",
+        "무념무상"
+      ]
+    },
+    {
+      "id": "cat-tired-blanketroll",
+      "character": "cat",
+      "theme": "일상",
+      "name": "엄마 이불 김밥 말이",
+      "file": "cat-tired-blanketroll.png",
+      "sourceFile": "cat-tired-blanketroll.png",
+      "defaultCaption": "아무것도 안 할래",
+      "suggestedCaptions": [
+        "아무것도 안 할래",
+        "이불 밖은 위험해",
+        "오늘은 쉴래요",
+        "강제 휴식 모드"
+      ]
+    },
+    {
+      "id": "cat-tired-caffeine",
+      "character": "cat",
+      "theme": "일상",
+      "name": "엄마 카페인 긴급 수혈",
+      "file": "cat-tired-caffeine.png",
+      "sourceFile": "cat-tired-caffeine.png",
+      "defaultCaption": "카페인 수혈 시급",
+      "suggestedCaptions": [
+        "카페인 수혈 시급",
+        "아아 없으면 못살아",
+        "커피로 버티는 중",
+        "피곤할 땐 아아"
+      ]
+    },
+    {
+      "id": "cat-tired-crawl",
+      "character": "cat",
+      "theme": "일상",
+      "name": "엄마 침대로 기어가기",
+      "file": "cat-tired-crawl.png",
+      "sourceFile": "cat-tired-crawl.png",
+      "defaultCaption": "집에 가고 싶다..",
+      "suggestedCaptions": [
+        "집에 가고 싶다..",
+        "침대가 나를 불러",
+        "기어가서 눕기",
+        "살려주세요.."
+      ]
+    },
+    {
+      "id": "cat-tired-darkcircles",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 다크서클 턱까지",
+      "file": "cat-tired-darkcircles.png",
+      "sourceFile": "cat-tired-darkcircles.png",
+      "defaultCaption": "피곤에 쩔음...",
+      "suggestedCaptions": [
+        "피곤에 쩔음...",
+        "다크서클 턱까지",
+        "오늘 너무 힘들다",
+        "만성 피로"
+      ]
+    },
+    {
+      "id": "cat-tired-headache",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 머리 지끈 스트레스",
+      "file": "cat-tired-headache.png",
+      "sourceFile": "cat-tired-headache.png",
+      "defaultCaption": "머리 지끈...",
+      "suggestedCaptions": [
+        "머리 지끈...",
+        "스트레스 만땅",
+        "멘붕 왔다",
+        "어질어질..."
+      ]
+    },
+    {
+      "id": "cat-tired-ko",
+      "character": "cat",
+      "theme": "육아",
+      "name": "엄마 완전 녹초 기절",
+      "file": "cat-tired-ko.png",
+      "sourceFile": "cat-tired-ko.png",
+      "defaultCaption": "완전 녹초...",
+      "suggestedCaptions": [
+        "완전 녹초...",
+        "기절 직전",
+        "오늘 하루 끝!",
+        "육아·살림 K.O."
+      ]
+    },
+    {
+      "id": "cat-tired-melt",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 흐물흐물 녹아내림",
+      "file": "cat-tired-melt.png",
+      "sourceFile": "cat-tired-melt.png",
+      "defaultCaption": "녹아내린다...",
+      "suggestedCaptions": [
+        "녹아내린다...",
+        "기운이 하나도 없어",
+        "흐물흐물...",
+        "더위·피로 녹초"
+      ]
+    },
+    {
+      "id": "cat-tired-sigh",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 깊은 한숨 푹푹",
+      "file": "cat-tired-sigh.png",
+      "sourceFile": "cat-tired-sigh.png",
+      "defaultCaption": "하아... 힘들다",
+      "suggestedCaptions": [
+        "하아... 힘들다",
+        "한숨만 푹푹",
+        "오늘따라 지치네",
+        "고단한 하루"
+      ]
+    },
+    {
+      "id": "cat-tired-soulout",
+      "character": "cat",
+      "theme": "범용",
+      "name": "엄마 영혼 가출",
+      "file": "cat-tired-soulout.png",
+      "sourceFile": "cat-tired-soulout.png",
+      "defaultCaption": "영혼 가출...",
+      "suggestedCaptions": [
+        "영혼 가출...",
+        "현타 왔다",
+        "아무 생각 없다",
+        "유체이탈 중"
+      ]
+    },
+    {
+      "id": "cat-tired-yawn",
+      "character": "cat",
+      "theme": "일상",
+      "name": "엄마 대왕 하품 졸려",
+      "file": "cat-tired-yawn.png",
+      "sourceFile": "cat-tired-yawn.png",
+      "defaultCaption": "졸려 죽겠다...",
+      "suggestedCaptions": [
+        "졸려 죽겠다...",
+        "하품 쩌억~",
+        "잠이 쏟아져",
+        "밤샘 후유증"
+      ]
+    },
+    {
       "id": "cat-weather-rain",
       "character": "cat",
       "theme": "일상",

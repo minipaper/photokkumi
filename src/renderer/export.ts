@@ -8,6 +8,7 @@ import { drawText, ensureTextFonts } from './text'
 import { drawShape } from './thumb'
 import type { ShapeItem } from '../shared/shapes'
 import { cropArea, type CropRect } from '../shared/crop'
+import { drawWatermark, ensureWatermarkFont } from './watermark'
 /** PNG encoding runs in a worker: main-thread canvas encoding waits for idle time and stalled saves for seconds when the window was behind. */
 export function encodePng(bitmap: ImageBitmap): Promise<Uint8Array> {
   const worker = new Worker(new URL('./encode-worker.ts', import.meta.url), { type: 'module' })
@@ -24,9 +25,9 @@ export async function composePng(...args: Parameters<typeof composeBitmap>): Pro
 /** The saved picture as a bitmap (photo → adjustments → regions → shapes → stickers → texts); the caller closes it. 사진 합치기 draws edited photos with it. */
 export async function composeBitmap(photo: ImageBitmap, instances: StickerInstance[], assets: ReadonlyMap<string, { bitmap: ImageBitmap }>, output: OutputSettings = DEFAULT_OUTPUT, regions: BlurRegion[] = [], adjust: Adjustments = NEUTRAL_ADJUSTMENTS, texts: TextItem[] = [], shapes: ShapeItem[] = [], crop?: CropRect): Promise<ImageBitmap> {
   // Fonts must be ready before drawing, or canvas silently falls back to another face.
-  await ensureTextFonts(texts)
+  await Promise.all([ensureTextFonts(texts), ensureWatermarkFont(output.watermark)])
   const canvas = new OffscreenCanvas(1, 1)
-  // Order: adjustments → blur/mosaic (hides adjusted pixels) → shapes → stickers (never adjusted) → texts.
+  // Order: adjustments → blur/mosaic (hides adjusted pixels) → shapes → stickers (never adjusted) → texts → watermark (final output coordinates).
   const adjusted = renderAdjusted(photo, adjust)
   const base = adjusted ?? photo
   // A crop saves only that part of the photo; everything is still placed in original coordinates.
@@ -40,6 +41,7 @@ export async function composeBitmap(photo: ImageBitmap, instances: StickerInstan
     context.imageSmoothingEnabled = true
     context.imageSmoothingQuality = 'high'
     if (output.format === 'jpg') { context.fillStyle = '#ffffff'; context.fillRect(0, 0, canvas.width, canvas.height) }
+    context.save()
     context.scale(size.width / area.width, size.height / area.height)
     context.translate(-area.x, -area.y)
     context.drawImage(base, 0, 0)
@@ -76,6 +78,13 @@ export async function composeBitmap(photo: ImageBitmap, instances: StickerInstan
       context.rotate(text.rotation * Math.PI / 180)
       drawText(context, text)
       context.restore()
+    }
+    context.restore()
+    if (output.watermark?.enabled) {
+      const wmSticker = output.watermark.kind === 'sticker' && output.watermark.stickerId
+        ? assets.get(output.watermark.stickerId)?.bitmap ?? null
+        : null
+      drawWatermark(context, canvas.width, canvas.height, output.watermark, wmSticker)
     }
     return canvas.transferToImageBitmap()
   } finally { canvas.width = 0; canvas.height = 0; releaseCanvas(adjusted) }

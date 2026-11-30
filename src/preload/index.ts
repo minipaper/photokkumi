@@ -63,6 +63,7 @@ const api: PhotoApi = {
   trackFrames: (id, start, end) => ipcRenderer.invoke('video:track-frames', id, start, end),
   createGif: (id, options, overlays) => ipcRenderer.invoke('gif:create', id, options, overlays),
   exportMp4: (id, options, overlays) => ipcRenderer.invoke('video:export-mp4', id, options, overlays),
+  extractVideoFrame: (videoId, timeSec, crop = null) => ipcRenderer.invoke('video:extract-frame', videoId, timeSec, crop),
   cancelGif: () => ipcRenderer.invoke('gif:cancel'),
   onGifProgress: callback => {
     const listener = (_event: unknown, ratio: unknown) => { if (typeof ratio === 'number' && ratio >= 0 && ratio <= 1) callback(ratio) }

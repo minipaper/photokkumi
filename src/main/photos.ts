@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { rmSync } from 'node:fs'
 import { realpath, opendir, lstat, mkdir, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import type { ImageAsset, PhotoInfo } from '../shared/model'
 import { inspectImage, MAX_FILE_BYTES } from './images'
@@ -7,15 +9,15 @@ import { readBounded } from './library'
 import { HEIC_EXTENSIONS, isHeic } from './heic'
 import { readExif } from './exif'
 
-/** `converted`: the JPEG made from a HEIC original, kept in the app's cache folder while the photo is open. */
-interface ManagedPhoto { info: PhotoInfo; path: string; hash: string; converted?: string }
+/** `converted`: the JPEG made from a HEIC original; `owned`: a generated image copy owned by the app cache. */
+interface ManagedPhoto { info: PhotoInfo; path: string; hash: string; converted?: string; owned?: boolean }
 /** Turns HEIC bytes into JPG/PNG bytes the editor can decode; `directory` holds the converted copies. */
 export interface HeicConverter { directory: string; convert(bytes: Uint8Array): Promise<Buffer> }
 export class PhotoStore {
   private records = new Map<string, ManagedPhoto>()
   /** Called after each file of a batch so a long HEIC conversion can show progress. */
   onProgress?: (done: number, total: number) => void
-  constructor(private thumbnail: (bytes: Buffer) => string, private heic?: HeicConverter) {}
+  constructor(private thumbnail: (bytes: Buffer) => string, private heic?: HeicConverter, private cacheDirectory?: string) {}
   list(): PhotoInfo[] { return [...this.records.values()].map(item => item.info) }
   get(id: string): ManagedPhoto {
     const photo = this.records.get(id)
@@ -23,15 +25,35 @@ export class PhotoStore {
     return photo
   }
   clear() {
-    for (const record of this.records.values()) this.dropConverted(record)
+    for (const record of this.records.values()) this.dropTemporary(record)
     this.records.clear()
   }
   remove(id: string): PhotoInfo[] {
-    this.dropConverted(this.get(id))
+    this.dropTemporary(this.get(id))
     this.records.delete(id)
     return this.list()
   }
-  private dropConverted(record: ManagedPhoto) { if (record.converted) void rm(record.converted, { force: true }).catch(() => undefined) }
+  private dropTemporary(record: ManagedPhoto) {
+    if (record.converted) try { rmSync(record.converted, { force: true }) } catch { /* ignore */ }
+    if (record.owned) try { rmSync(record.path, { force: true }) } catch { /* ignore */ }
+  }
+  /** Validates and stores an in-memory generated image (e.g. extracted video frame) in the app cache as a 0600 file. */
+  async addGenerated(name: string, bytes: Buffer): Promise<PhotoInfo[]> {
+    if (this.records.size >= 100) throw new Error('사진은 최대 100장까지 열 수 있습니다.')
+    const dimensions = inspectImage(bytes, 'photo')
+    const thumbnail = this.thumbnail(bytes)
+    const directory = this.heic?.directory ?? this.cacheDirectory ?? tmpdir()
+    await mkdir(directory, { recursive: true })
+    const id = randomUUID()
+    const ext = dimensions.mime === 'image/png' ? '.png' : '.jpg'
+    const filePath = join(directory, `generated-${id}${ext}`)
+    await writeFile(filePath, bytes, { flag: 'wx', mode: 0o600 })
+    // eslint-disable-next-line no-control-regex
+    const cleanName = basename(name).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim().slice(0, 120) || `frame${ext}`
+    const info: PhotoInfo = { id, name: cleanName, ...dimensions, thumbnail }
+    this.records.set(id, { info, path: filePath, hash: createHash('sha256').update(bytes).digest('hex'), owned: true })
+    return this.list()
+  }
   /** HEIC → JPG/PNG copy in the cache folder; other formats pass through untouched. */
   private async decodable(bytes: Buffer): Promise<{ bytes: Buffer; converted?: string }> {
     if (!isHeic(bytes)) return { bytes }

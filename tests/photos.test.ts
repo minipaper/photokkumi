@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, readdir, stat, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PNG } from 'pngjs'
@@ -82,5 +82,48 @@ it('끌어 놓은 파일·폴더를 기존 목록에 추가하고 동영상·기
     await expect(store.read(result.photos[0].id)).rejects.toThrow()
     for (const invalid of [[], ['relative.png'], ['/a\0b.png'], [1], Array.from({ length: 201 }, () => first), 'x']) expect(validDroppedPaths(invalid)).toBe(false)
     await expect(store.addDropped(['relative.png'])).rejects.toThrow()
+  } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+it('addGenerated는 검증한 이미지를 0600 임시 파일로 등록하고 remove·clear 시 자동 정리한다', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'photokkumi-generated-'))
+  try {
+    const cacheDir = join(dir, 'cache')
+    const store = new PhotoStore(() => 'data:image/png;base64,thumb', { directory: cacheDir, convert: async () => Buffer.alloc(0) })
+    const png = PNG.sync.write(new PNG({ width: 64, height: 32 }))
+
+    // Rejects invalid image payloads without writing files.
+    await expect(store.addGenerated('bad.png', Buffer.from('<svg/>'))).rejects.toThrow()
+    expect(store.list()).toEqual([])
+
+    const list1 = await store.addGenerated('../nested/여름 영상_1.5s.png', png)
+    expect(list1).toHaveLength(1)
+    expect(list1[0]).toMatchObject({ name: '여름 영상_1.5s.png', width: 64, height: 32, mime: 'image/png' })
+    const files1 = await readdir(cacheDir)
+    expect(files1).toHaveLength(1)
+    if (process.platform !== 'win32') {
+      expect((await stat(join(cacheDir, files1[0]))).mode & 0o777).toBe(0o600)
+    }
+    expect((await store.read(list1[0].id)).bytes).toEqual(png)
+
+    // Removing deletes the owned temporary file immediately.
+    expect(store.remove(list1[0].id)).toEqual([])
+    expect(await readdir(cacheDir)).toEqual([])
+    await expect(store.read(list1[0].id)).rejects.toThrow()
+
+    // Clearing deletes all generated temporary files, and 100-photo limit is enforced.
+    const a = await store.addGenerated('a_0.5s.png', png)
+    const b = await store.addGenerated('b_1.0s.png', png)
+    expect(b).toHaveLength(2)
+    expect(await readdir(cacheDir)).toHaveLength(2)
+    expect(a[0].id).not.toBe(b[1].id)
+    store.clear()
+    expect(store.list()).toEqual([])
+    expect(await readdir(cacheDir)).toEqual([])
+
+    for (let i = 0; i < 100; i++) await store.addGenerated(`f_${i}.png`, png)
+    await expect(store.addGenerated('overflow.png', png)).rejects.toThrow('100')
+    store.clear()
+    expect(await readdir(cacheDir)).toEqual([])
   } finally { await rm(dir, { recursive: true, force: true }) }
 })

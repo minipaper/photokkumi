@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { mkdtemp, open, readFile, realpath, rm, stat, lstat, unlink, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { ImageAsset, PictureFile, Result, SaveRequest, SaveReceipt } from '../shared/model'
+import type { ExtractedFrameResult, ImageAsset, PictureFile, Result, SaveRequest, SaveReceipt } from '../shared/model'
 import { imageSize } from 'image-size'
 import { orientThumbnail } from '../shared/thumbnail'
 import { inspectImage, MAX_FILE_BYTES, MAX_OUTPUT_BYTES, MAX_PIXELS } from './images'
@@ -25,8 +25,8 @@ import { turnedSize } from '../shared/turn'
 import { frameLayout } from '../shared/frame'
 import { PhotoStore, validDroppedPaths } from './photos'
 import { THUMB_SESSION_ID, THUMB_SIZE, validThumbSaveRequest, type ThumbSaveRequest } from '../shared/shapes'
-import { ToolStore, VideoStore, runTool } from './ffmpeg'
-import { VIDEO_EXTENSIONS, cropFits, validGifOptions, gifArgs, previewArgs, previewFps, parseProbe, splitJpegs, parseProgress, trackArgs, validTrackRange, type GifOptions, type GifReceipt, type TrackFrames, type VideoInfo, type VideoRef } from '../shared/gif'
+import { ToolStore, VideoStore, encodeGifWithCap, extractVideoFrameBytes, runTool } from './ffmpeg'
+import { VIDEO_EXTENSIONS, cropFits, validCropShape, validGifOptions, previewArgs, previewFps, parseProbe, splitJpegs, parseProgress, trackArgs, validTrackRange, type GifOptions, type GifReceipt, type TrackFrames, type VideoCrop, type VideoInfo, type VideoRef } from '../shared/gif'
 import { ffmpegMajor, graphFromFile, hasMotion, maskSize, pngSize, validOverlayRequest, type OverlayFiles, type VideoOverlayRequest } from '../shared/video-overlay'
 import { motionImageSize } from '../shared/motion'
 import { trackFps } from '../shared/face-track'
@@ -87,7 +87,7 @@ const defaultStickerRoot = app.isPackaged ? join(process.resourcesPath, 'default
 const candidateOverride = !app.isPackaged ? process.env.PHOTOKKUMI_FFMPEG_CANDIDATES : undefined
 const tools = new ToolStore(app.getPath('userData'), candidateOverride === undefined ? undefined : async () => candidateOverride.split(delimiter).filter(Boolean))
 const videos = new VideoStore()
-let gifJob: { child?: ChildProcess; temporary?: string } | null = null
+let gifJob: { child?: ChildProcess; temporary?: string; cancelled?: boolean } | null = null
 const photoReferences = new Map<string, string[]>()
 let outputDirectory: string | null = null
 let busy = false
@@ -207,13 +207,13 @@ async function overlayFiles(record: { width?: number; height?: number; duration?
  * Moving items: their expressions go to a graph file next to the overlay images (Windows' command line is
  * limited). Frame-time sizes need ffmpeg 5 or later.
  */
-async function withGraphFile(args: string[], extra: { files?: OverlayFiles; folder?: string }) {
+async function withGraphFile(args: string[], extra: { files?: OverlayFiles; folder?: string }, name = 'graph.txt') {
   if (!hasMotion(extra.files)) return args
   const version = tools.status().version
   const major = ffmpegMajor(version)
   if (major !== null && major < 5) throw new Error('움직이는 가림·스티커는 ffmpeg 5 이상에서 저장할 수 있습니다. ffmpeg를 업데이트하세요.')
-  const moved = graphFromFile(args, join(extra.folder!, 'graph.txt'), version)
-  await writeFile(join(extra.folder!, 'graph.txt'), moved.graph, { flag: 'wx', mode: 0o600 })
+  const moved = graphFromFile(args, join(extra.folder!, name), version)
+  await writeFile(join(extra.folder!, name), moved.graph, { flag: 'wx', mode: 0o600 })
   return moved.args
 }
 async function createGif(id: string, options: GifOptions, overlays: VideoOverlayRequest | null = null): Promise<GifReceipt | null> {
@@ -221,33 +221,60 @@ async function createGif(id: string, options: GifOptions, overlays: VideoOverlay
   if (!record.duration || !record.width || !record.height || !validGifOptions(options, record.duration) || !cropFits(options.crop, record as { width: number; height: number })) throw new Error('GIF 구간·크기 설정을 확인하세요.')
   const directory = await videoOutputDirectory('GIF를 저장할 폴더')
   if (!directory) return null
-  const temporary = join(app.getPath('temp'), `photokkumi-${randomUUID()}.gif`)
-  const job: { child?: ChildProcess; temporary?: string } = { temporary }
+  const job: { child?: ChildProcess; temporary?: string; cancelled?: boolean } = {}
   const extra = await overlayFiles(record, overlays, options.start)
   gifJob = job
   try {
-    const length = options.end - options.start
-    const args = await withGraphFile(gifArgs(record.path, temporary, options, { width: record.width, height: record.height, color: record.color ?? 'sdr' }, extra.files), extra)
-    const result = await runTool(ffmpeg, args, {
-      timeoutMs: 600_000, maxStdout: 16 << 20, signal: job,
-      onStdout: chunk => { const time = parseProgress(chunk.toString('utf8')); if (time !== null) win?.webContents.send('gif:progress', Math.min(1, time / length)) }
-    })
-    if (result.code !== 0) throw new Error('GIF를 만들지 못했습니다. ' + result.stderr.split(/\r?\n/).filter(Boolean).at(-1)?.slice(0, 160))
-    const bytes = await readBounded(temporary, MAX_GIF_BYTES)
-    if (bytes.subarray(0, 6).toString('latin1') !== 'GIF89a') throw new Error('GIF 파일을 확인할 수 없습니다.')
+    const encoded = await encodeGifWithCap(
+      ffmpeg,
+      record.path,
+      options,
+      { width: record.width, height: record.height, color: record.color ?? 'sdr' },
+      {
+        tempDir: app.getPath('temp'),
+        overlays: extra.files,
+        prepareArgs: (args, index) => withGraphFile(args, extra, index === 0 ? 'graph.txt' : `graph-${index}.txt`),
+        onProgress: ratio => win?.webContents.send('gif:progress', ratio),
+        signal: job
+      }
+    )
     try {
       const target = await realpath(directory)
-      const name = basename(await saveUnique(target, record.path, bytes, '.gif'))
+      const name = basename(await saveUnique(target, record.path, encoded.bytes, '.gif'))
       setOutputDirectory(target)
-      return { name, folderLabel: target, bytes: bytes.length }
+      return { name, folderLabel: target, bytes: encoded.bytes.length, ...(encoded.adjusted ? { adjusted: encoded.adjusted } : {}) }
     } catch (error) {
       if (error instanceof SaveCleanupError) throw error
       throw new Error('GIF를 저장하지 못했습니다. 폴더 권한·여유 공간을 확인하세요.', { cause: error })
     }
   } finally {
     if (gifJob === job) gifJob = null
-    await unlink(temporary).catch(() => undefined)
     await extra.release()
+  }
+}
+async function extractVideoFrame(id: string, timeSec: number, crop?: VideoCrop): Promise<ExtractedFrameResult> {
+  if (busy) throw new Error('현재 작업이 끝난 뒤 다시 시도하세요.')
+  const ffmpeg = tools.require(), record = videos.get(id)
+  if (!record.duration || !record.width || !record.height) throw new Error('동영상을 먼저 불러오세요.')
+  if (!Number.isFinite(timeSec) || timeSec < 0 || timeSec > record.duration) throw new Error('추출할 시점이 동영상 범위를 벗어났습니다.')
+  if (crop && (!validCropShape(crop) || !cropFits(crop, { width: record.width, height: record.height }))) throw new Error('자르기 범위가 동영상을 벗어났습니다.')
+  const job: { child?: ChildProcess; cancelled?: boolean } = {}
+  gifJob = job
+  try {
+    const pngBytes = await extractVideoFrameBytes(
+      ffmpeg,
+      record.path,
+      timeSec,
+      { width: record.width, height: record.height, color: record.color ?? 'sdr' },
+      crop,
+      { signal: job }
+    )
+    const stem = basename(record.ref.name, extname(record.ref.name))
+    const name = `${stem}_${timeSec.toFixed(1)}s.png`
+    const list = await photos.addGenerated(name, pngBytes)
+    return { photo: list.at(-1)!, photos: list }
+  } finally {
+    if (gifJob === job) gifJob = null
   }
 }
 async function videoOutputDirectory(title: string) {
@@ -307,8 +334,7 @@ async function exportMp4(id: string, options: Mp4Options, overlays: VideoOverlay
   }
 }
 const MAX_MP4_BYTES = 4 * 1024 ** 3
-function cancelGif() { gifJob?.child?.kill('SIGKILL'); return null }
-const MAX_GIF_BYTES = 200 * 1024 * 1024
+function cancelGif() { if (gifJob) { gifJob.cancelled = true; gifJob.child?.kill('SIGKILL') } return null }
 
 async function removePhoto(id: string) {
   const remaining = photos.remove(id)
@@ -346,7 +372,7 @@ async function save(request: SaveRequest): Promise<SaveReceipt | null> {
   }
   try {
     const target = await realpath(directory)
-    const name = basename(await saveUnique(target, record.path, encoded, request.output.format === 'jpg' ? '.jpg' : '.png'))
+    const name = basename(await saveUnique(target, record.info.name, encoded, request.output.format === 'jpg' ? '.jpg' : '.png'))
     setOutputDirectory(target)
     return { name, folderLabel: target }
   }
@@ -359,7 +385,7 @@ async function save(request: SaveRequest): Promise<SaveReceipt | null> {
 /** A finished 1080×1080 thumbnail: named after its background photo (or 썸네일), saved next to the other results, never overwriting. */
 async function saveThumbnail(request: ThumbSaveRequest): Promise<SaveReceipt | null> {
   if (!validThumbSaveRequest(request)) throw new Error('유효하지 않은 저장 요청입니다.')
-  const source = request.photoId ? photos.get(request.photoId).path : '썸네일.png'
+  const source = request.photoId ? photos.get(request.photoId).info.name : '썸네일.png'
   if (request.png.byteLength > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
   const info = inspectImage(request.png, 'photo', true)
   if (info.width !== THUMB_SIZE || info.height !== THUMB_SIZE) throw new Error('썸네일 크기가 1080×1080이 아닙니다.')
@@ -389,7 +415,7 @@ async function saveThumbnail(request: ThumbSaveRequest): Promise<SaveReceipt | n
 /** 사진 합치기: a finished collage named after its first photo (<stem>_collage.jpg|png), saved next to the other results, never overwriting. */
 async function saveCollage(request: CollageSaveRequest): Promise<SaveReceipt | null> {
   if (!validCollageSaveRequest(request)) throw new Error('유효하지 않은 저장 요청입니다.')
-  const source = photos.get(request.photoId).path
+  const source = photos.get(request.photoId).info.name
   if (request.png.byteLength > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
   // PNG signature, at most 16 MP and 8,192 px a side (the limits of every saved image).
   const info = inspectImage(request.png, 'photo', true)
@@ -626,6 +652,12 @@ app.whenReady().then(() => {
     // The third argument is null or the 가리기·스티커 overlays; their sizes are checked against the video in overlayFiles.
     'gif:create': { count: 3, lock: true, valid: args => validAssetId(args[0]) && validGifOptions(args[1]) && (args[2] === null || validOverlayRequest(args[2])), run: (id, options, overlays) => createGif(id as string, options as GifOptions, overlays as VideoOverlayRequest | null) },
     'video:export-mp4': { count: 3, lock: true, valid: args => validAssetId(args[0]) && validMp4Options(args[1]) && (args[2] === null || validOverlayRequest(args[2])), run: (id, options, overlays) => exportMp4(id as string, options as Mp4Options, overlays as VideoOverlayRequest | null) },
+    'video:extract-frame': {
+      count: 3, lock: true,
+      valid: args => validAssetId(args[0]) && typeof args[1] === 'number' && Number.isFinite(args[1]) && args[1] >= 0
+        && (args[2] === null || args[2] === undefined || validCropShape(args[2])),
+      run: (id, timeSec, crop) => extractVideoFrame(id as string, timeSec as number, (crop ?? undefined) as VideoCrop | undefined)
+    },
     'gif:cancel': { count: 0, run: cancelGif }
   }
   for (const [channel, action] of Object.entries(gifActions)) {

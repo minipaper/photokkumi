@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type MutableRefObject, type PointerEvent } from 'react'
 import { loadPref, savePref } from './remember'
-import { DEFAULT_GIF, GIF_FPS, GIF_WIDTHS, MAX_GIF_SECONDS, gifFrameCount, validGifOptions, type GifReceipt, type ToolStatus, type VideoCrop, type VideoRef } from '../shared/gif'
+import { DEFAULT_GIF, GIF_FPS, GIF_MAX_SIZES, GIF_WIDTHS, MAX_GIF_SECONDS, gifFrameCount, validGifOptions, type GifReceipt, type ToolStatus, type VideoCrop, type VideoRef } from '../shared/gif'
 import { DEFAULT_MP4, MAX_MP4_SECONDS, MP4_WIDTHS, mp4Width, validMp4Options } from '../shared/video'
 import { CROP_LABELS, aspectRatio, centeredCrop, type CropRect } from '../shared/crop'
 import type { VideoColor } from '../shared/hdr'
@@ -8,7 +8,7 @@ import { VideoCropBox } from './VideoCropBox'
 import { EditorCanvas } from './EditorCanvas'
 import { LibraryPanel } from './LibraryPanel'
 import { addInstance, addRegion, clearRegions, commitScene, emptyHistory, redoScene, removeSelected, undoScene, updateSelected, updateSelectedRegion, type Scene, type SceneHistory } from '../shared/scene'
-import { validPlacement, type Placement, type RegionShape, type RegionStyle } from '../shared/model'
+import { validPlacement, type ExtractedFrameResult, type Placement, type RegionShape, type RegionStyle } from '../shared/model'
 import { MAX_VIDEO_REGIONS } from '../shared/video-overlay'
 import { keyNear, placementAt, removeKey, sceneAt, setKey, startMotion, type Motion } from '../shared/motion'
 import { faceAt, followFace, linkFaces, trackRegion, type FaceSample } from '../shared/face-track'
@@ -39,6 +39,9 @@ interface Props {
   onStatus(text: string): void
   onError(text: string): void
   onBusyChange(busy: boolean): void
+  actionsRef?: MutableRefObject<{ extractFrame: () => void }>
+  onFrameStateChange?(state: { canExtract: boolean; extracting: boolean }): void
+  onFrameExtracted?(extracted: ExtractedFrameResult): Promise<void> | void
   /** False while the photo editor is shown; playback pauses. */
   active: boolean
   /** The photo editor's sticker library (pick mode); using a sticker places it on the video instead. */
@@ -62,17 +65,18 @@ function withMotion(scene: Scene, id: string, motion: Motion | undefined, t: num
 /** Faces found in a range, as moving regions in preview pixels (kept until the range changes). */
 interface FoundFaces { start: number; end: number; tracks: Motion[] }
 
-export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, onBusyChange, active, library, loadSticker }: Props) {
+export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, onBusyChange, actionsRef, onFrameStateChange, onFrameExtracted, active, library, loadSticker }: Props) {
   const api = window.photokkumi
   const [tool, setTool] = useState<ToolStatus | null>(null)
   const [video, setVideo] = useState<Loaded | null>(null)
   const [pending, setPending] = useState<VideoRef | null>(null)
-  const [work, setWork] = useState<'tool' | 'load' | 'create' | 'track' | null>(null)
+  const [work, setWork] = useState<'tool' | 'load' | 'create' | 'track' | 'extract' | null>(null)
   const [range, setRange] = useState({ start: 0, end: 0 })
   const [playhead, setPlayhead] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [width, setWidth] = useState<number>(() => loadPref('pk.gifWidth', DEFAULT_GIF.width, (v): v is number => (GIF_WIDTHS as readonly unknown[]).includes(v)))
   const [fps, setFps] = useState<number>(() => loadPref('pk.gifFps', DEFAULT_GIF.fps, (v): v is number => (GIF_FPS as readonly unknown[]).includes(v)))
+  const [maxSizeMB, setMaxSizeMB] = useState<number>(() => loadPref('pk.gifMaxSizeMB', 0, (v): v is number => v === 0 || (GIF_MAX_SIZES as readonly unknown[]).includes(v)))
   const [format, setFormat] = useState<Format>(() => loadPref('pk.videoFormat', 'gif', (v): v is Format => v === 'gif' || v === 'mp4'))
   const [mp4Size, setMp4Size] = useState<number>(() => loadPref('pk.mp4Width', DEFAULT_MP4.width, (v): v is number => (MP4_WIDTHS as readonly unknown[]).includes(v)))
   const [audio, setAudio] = useState<boolean>(() => loadPref('pk.videoAudio', DEFAULT_MP4.audio, (v): v is boolean => typeof v === 'boolean'))
@@ -92,11 +96,12 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   const root = useRef<HTMLDivElement>(null)
   const track = useRef<HTMLDivElement>(null)
   const busy = work !== null
-  // Finding ffmpeg must not block drops or mode switches; only decoding and encoding do.
-  useEffect(() => { onBusyChange(work === 'load' || work === 'create' || work === 'track') }, [work, onBusyChange])
+  // Finding ffmpeg must not block drops or mode switches; only decoding, encoding and extraction do.
+  useEffect(() => { onBusyChange(work === 'load' || work === 'create' || work === 'track' || work === 'extract') }, [work, onBusyChange])
+  useEffect(() => { onFrameStateChange?.({ canExtract: !!video && !busy, extracting: work === 'extract' }) }, [video, busy, work, onFrameStateChange])
   useEffect(() => { if (!active) setPlaying(false) }, [active])
 
-  const act = useCallback(async <T,>(kind: 'tool' | 'load' | 'create' | 'track', action: () => Promise<T>): Promise<T | undefined> => {
+  const act = useCallback(async <T,>(kind: 'tool' | 'load' | 'create' | 'track' | 'extract', action: () => Promise<T>): Promise<T | undefined> => {
     setWork(kind); onError('')
     try { return await action() }
     catch (error) { onError(error instanceof Error ? error.message : 'GIF 작업에 실패했습니다.'); return undefined }
@@ -165,8 +170,8 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
     return () => cancelAnimationFrame(frame)
   }, [playing, video, range])
 
-  if (!tool) return <div className="gif-center"><p className="hint">ffmpeg를 찾는 중…</p></div>
-  if (!tool.found) return <div className="gif-center"><section className="gif-setup" aria-label="ffmpeg 설치 안내">
+  if (!tool) { if (actionsRef) actionsRef.current.extractFrame = () => {}; return <div className="gif-center"><p className="hint">ffmpeg를 찾는 중…</p></div> }
+  if (!tool.found) { if (actionsRef) actionsRef.current.extractFrame = () => {}; return <div className="gif-center"><section className="gif-setup" aria-label="ffmpeg 설치 안내">
     <h2>동영상 편집에는 ffmpeg가 필요합니다</h2>
     <p>포토꾸미는 ffmpeg를 포함하지 않습니다. 무료 프로그램인 ffmpeg를 한 번만 설치하면 휴대폰·카메라로 찍은 MOV, MP4 동영상을 잘라 GIF나 MP4로 저장할 수 있습니다.</p>
     <ol>
@@ -184,14 +189,14 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
       <button disabled={busy} onClick={() => act('tool', async () => { const status = unwrap(await api.chooseGifTool()); if (status) { setTool(status); onStatus('ffmpeg 위치를 저장했습니다.') } })}>ffmpeg 위치 선택</button>
     </div>
     {pending && <p className="hint">설치 후 {pending.name}을(를) 바로 불러옵니다.</p>}
-  </section></div>
+  </section></div> }
 
   const openVideo = () => act('tool', async () => { const ref = unwrap(await api.openVideo()); if (ref) setPending(ref) })
-  if (!video) return <div className="gif-center">
+  if (!video) { if (actionsRef) actionsRef.current.extractFrame = () => {}; return <div className="gif-center">
     <div className="drop-target"><strong>{work === 'load' ? '미리보기를 만드는 중…' : '동영상을 이 창으로 끌어다 놓으세요'}</strong>
       <span>MOV·MP4 동영상(아이폰, 갤럭시, 카메라 등)에서 원하는 구간·영역만 골라 GIF나 MP4로 저장합니다.</span>
       <button disabled={busy} onClick={openVideo}>동영상 열기</button></div>
-  </div>
+  </div> }
 
   const span = range.end - range.start
   const limit = LIMIT[format]
@@ -200,7 +205,7 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   const cut: VideoCrop | undefined = crop && (crop.width < video.width || crop.height < video.height) ? { x: crop.x, y: crop.y, width: crop.width, height: crop.height } : undefined
   const area = cut ? { width: even(cut.width), height: even(cut.height) } : video
   const times = { start: round(range.start), end: round(range.end) }
-  const gifOptions = { ...times, width, fps, ...(cut ? { crop: cut } : {}) }
+  const gifOptions = { ...times, width, fps, ...(cut ? { crop: cut } : {}), ...(maxSizeMB ? { maxSizeMB } : {}) }
   const sizes = MP4_WIDTHS.filter(item => !item || item < area.width)
   const mp4Options = { ...times, width: sizes.includes(mp4Size as never) ? mp4Size : 0, audio: audio && video.hasAudio, ...(cut ? { crop: cut } : {}) }
   const outWidth = format === 'gif' ? Math.min(width, area.width) : mp4Width(mp4Options, video.width)
@@ -370,6 +375,14 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   const undo = () => { liveBase.current = null; setOverlay(undoScene) }
   const redo = () => { liveBase.current = null; setOverlay(redoScene) }
   const remove = () => { if (scene.selectedId) edit(removeSelected(scene)) }
+  const extractCurrentFrame = () => act('extract', async () => {
+    setPlaying(false)
+    onStatus('현재 장면을 사진으로 추출하는 중…')
+    const timeSec = round(Math.min(video.duration, Math.max(0, playhead)))
+    const extracted = unwrap(await api.extractVideoFrame(video.id, timeSec, cut ?? null))
+    await onFrameExtracted?.(extracted)
+  })
+  if (actionsRef) actionsRef.current.extractFrame = () => { if (!busy) void extractCurrentFrame() }
   const label = format === 'gif' ? 'GIF' : 'MP4'
   const create = () => act('create', async () => {
     setPlaying(false); setProgress(0)
@@ -378,7 +391,12 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
     const receipt = unwrap(format === 'gif' ? await api.createGif(video.id, gifOptions, overlays) : await api.exportMp4(video.id, mp4Options, overlays))
     if (!receipt) { onStatus('저장이 취소되었습니다.'); return }
     onSaved(receipt)
-    onStatus(`${label} 저장 완료 · ${receipt.name} · ${formatBytes(receipt.bytes)}`)
+    const adjustNote = receipt.adjusted
+      ? (receipt.adjusted.withinLimit && maxSizeMB
+        ? ` (${maxSizeMB}MB 이하 맞춤: ${receipt.adjusted.width}px · ${receipt.adjusted.fps}fps)`
+        : ` (최소 크기로 저장(목표 초과): ${receipt.adjusted.width}px · ${receipt.adjusted.fps}fps)`)
+      : ''
+    onStatus(`${label} 저장 완료 · ${receipt.name} · ${formatBytes(receipt.bytes)}${adjustNote}`)
   })
 
   return <div className="gif-workspace" ref={root} tabIndex={-1} onKeyDown={handleKey} aria-label="동영상 편집">
@@ -473,6 +491,12 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
             {GIF_WIDTHS.map(item => <option key={item} value={item}>{item}px</option>)}</select></label>
           <label>FPS<select aria-label="GIF FPS" disabled={busy} value={fps} onChange={e => { const v = Number(e.target.value); setFps(v); savePref('pk.gifFps', v) }}>
             {GIF_FPS.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
+          <label className="wide">목표 용량<select aria-label="목표 용량" disabled={busy} value={maxSizeMB}
+            title="네이버 블로그 업로드 용량에 맞춰 색상·FPS·크기를 자동 조절합니다"
+            onChange={e => { const v = Number(e.target.value); setMaxSizeMB(v); savePref('pk.gifMaxSizeMB', v) }}>
+            <option value={0}>제한 없음</option>
+            {GIF_MAX_SIZES.map(item => <option key={item} value={item}>{item}MB 이하</option>)}
+          </select></label>
         </> : <>
           <label>너비<select aria-label="MP4 너비" disabled={busy} value={mp4Options.width} onChange={e => { const v = Number(e.target.value); setMp4Size(v); savePref('pk.mp4Width', v) }}>
             {sizes.map(item => <option key={item} value={item}>{item ? `${item}px` : '원본 크기'}</option>)}</select></label>

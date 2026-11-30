@@ -9,14 +9,16 @@ import {
 } from '../shared/collage'
 import {
   DEFAULT_PHOTO_GIF, PHOTO_GIF_ASPECTS, PHOTO_GIF_DELAYS, PHOTO_GIF_MAX_PHOTOS, PHOTO_GIF_MIN_PHOTOS,
-  PHOTO_GIF_WIDTHS, WIPE_FPS, WIPE_FRAME_COUNT, photoGifSize, validPhotoGifOptions, wipeProgress,
+  PHOTO_GIF_WIDTHS, WIPE_FRAME_COUNT, WIPE_SPEEDS, photoGifSize, validPhotoGifOptions, wipeFps, wipeProgress, withGifDefaults,
   type PhotoGifAspect, type PhotoGifDelay, type PhotoGifMode, type PhotoGifOptions, type PhotoGifWidth
 } from '../shared/photo-gif'
 import {
   cellPath, drawBeforeAfterOverlay, drawCell, drawCoverFrame, drawWipeFrame,
   renderCollage, renderStopmotionFrames, renderWipeFrames, type CollageSource
 } from './collage-draw'
+import { FontSelect } from './MakerExtraPanels'
 import { loadPref, savePref } from './remember'
+import { ensureFont } from './text'
 import { ColorField } from './TextPanel'
 
 export interface CollageOutputState { canSave: boolean; canCopy: boolean; saving: boolean; copying: boolean; loading: boolean; saveLabel: string }
@@ -64,7 +66,7 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
   const api = window.photokkumi
   const [tab, setTab] = useState<CollageTab>('collage')
   const [options, setOptions] = useState<CollageOptions>(() => loadPref(OPTIONS_KEY, DEFAULT_COLLAGE, validCollageOptions))
-  const [gifOptions, setGifOptions] = useState<PhotoGifOptions>(() => loadPref(GIF_OPTIONS_KEY, DEFAULT_PHOTO_GIF, validPhotoGifOptions))
+  const [gifOptions, setGifOptions] = useState<PhotoGifOptions>(() => withGifDefaults(loadPref(GIF_OPTIONS_KEY, DEFAULT_PHOTO_GIF, validPhotoGifOptions)))
   const [cells, setCells] = useState<CollageCell[]>([])
   const [selected, setSelected] = useState<number | null>(null)
   const [swapFrom, setSwapFrom] = useState<number | null>(null)
@@ -200,6 +202,14 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
   const compare = compareLabels(options)
   const gifCompare = compareLabels(gifOptions)
   const gifSize = photoGifSize(gifOptions.width, gifOptions.aspect)
+  // Label fonts are bundled files loaded on first use; redraw the previews once they are ready.
+  const [, setFontsReady] = useState(0)
+  useEffect(() => {
+    let live = true
+    void Promise.all([ensureFont(compare.font, true), ensureFont(gifCompare.font, true)]).catch(() => undefined)
+      .then(() => { if (live) setFontsReady(tick => tick + 1) })
+    return () => { live = false }
+  }, [compare.font, gifCompare.font])
   const gifScale = Math.min(1, Math.max(1, room.width - 32) / gifSize.width, Math.max(1, room.height - 32) / gifSize.height)
 
   // Draw collage preview canvas.
@@ -230,10 +240,10 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
   useEffect(() => { setGifFrame(0) }, [gifOptions.mode, gifIds.length, wipePair[0], wipePair[1]])
   useEffect(() => {
     if (!active || tab !== 'gif' || !gifPlaying || !gifReady || work !== null || (tool && !tool.found)) return
-    const intervalMs = gifOptions.mode === 'stopmotion' ? gifOptions.delayMs : Math.round(1000 / WIPE_FPS)
+    const intervalMs = gifOptions.mode === 'stopmotion' ? gifOptions.delayMs : Math.round(1000 / wipeFps(gifOptions.wipeSpeed))
     const timer = window.setInterval(() => setGifFrame(current => (current + 1) % gifTotalFrames), intervalMs)
     return () => window.clearInterval(timer)
-  }, [active, tab, gifPlaying, gifReady, gifOptions.mode, gifOptions.delayMs, gifTotalFrames, work, tool])
+  }, [active, tab, gifPlaying, gifReady, gifOptions.mode, gifOptions.delayMs, gifOptions.wipeSpeed, gifTotalFrames, work, tool])
 
   // Draw live GIF animation preview canvas.
   useEffect(() => {
@@ -351,7 +361,7 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
         const firstPhotoId = gifOptions.mode === 'stopmotion' ? gifIds[0] : wipePair[0]!
         const rendered = gifOptions.mode === 'stopmotion'
           ? await renderStopmotionFrames(gifSize, gifIds, gifOptions.delayMs, loadFullSource)
-          : await renderWipeFrames(gifSize, wipePair[0]!, wipePair[1]!, gifCompare, loadFullSource)
+          : await ensureFont(gifCompare.font, true).then(() => renderWipeFrames(gifSize, wipePair[0]!, wipePair[1]!, gifCompare, loadFullSource, gifOptions.wipeSpeed))
         const result = await api.savePhotoGif({ firstPhotoId, mode: gifOptions.mode, fps: rendered.fps, frames: rendered.frames })
         if (!result.ok) throw new Error(result.error)
         if (!result.value) { onStatus('저장이 취소되었습니다.'); return }
@@ -365,6 +375,7 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
     setWork('save'); onError('')
     try {
       onStatus('합친 사진을 만드는 중…')
+      await ensureFont(compare.font, true)
       const png = await renderCollage(plan, options.background, cells, loadFullSource, options.layout === 'before-after' ? compare : undefined)
       const result = await api.saveCollage({ photoId: cells[0].photoId!, png, format: options.format, width: plan.width, height: plan.height })
       if (!result.ok) throw new Error(result.error)
@@ -379,6 +390,7 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
     setWork('copy'); onError('')
     try {
       onStatus('복사 중…')
+      await ensureFont(compare.font, true)
       const png = await renderCollage(plan, options.background, cells, loadFullSource, options.layout === 'before-after' ? compare : undefined)
       const result = await api.copyImage(png)
       if (!result.ok) throw new Error(result.error)
@@ -575,6 +587,17 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
               <input type="text" aria-label="슬라이드 애프터 라벨" maxLength={MAX_COMPARE_LABEL} placeholder={DEFAULT_AFTER_LABEL} disabled={busy || !gifCompare.showLabels}
                 value={gifOptions.afterLabel} onChange={e => changeGif({ afterLabel: e.target.value.slice(0, MAX_COMPARE_LABEL) })} />
             </div>
+            <div className="field-row collage-label-style" role="group" aria-label="라벨 모양">
+              <FontSelect label="라벨 글꼴" value={gifCompare.font} disabled={busy || !gifCompare.showLabels} onChange={labelFont => changeGif({ labelFont })} />
+              <span className="color-label">글자</span>
+              <ColorField label="라벨 글자색" value={gifCompare.color} disabled={busy || !gifCompare.showLabels} onLive={labelColor => changeGif({ labelColor })} onCommit={() => undefined} />
+              <span className="color-label">배경</span>
+              <ColorField label="라벨 배경색" value={gifCompare.background} disabled={busy || !gifCompare.showLabels} onLive={labelBackground => changeGif({ labelBackground })} onCommit={() => undefined} />
+            </div>
+            <div className="field-row"><span>막대 속도</span><div className="segmented three" role="radiogroup" aria-label="비교 막대 속도">
+              {WIPE_SPEEDS.map(item => <button key={item.id} role="radio" aria-checked={gifOptions.wipeSpeed === item.id} disabled={busy}
+                title={`한 번 오가는 데 ${(WIPE_FRAME_COUNT / item.fps).toFixed(1)}초`} onClick={() => changeGif({ wipeSpeed: item.id })}>{item.name}</button>)}
+            </div></div>
           </>}
           <div className="collage-output">
             <label>너비<select aria-label="GIF 너비" value={gifOptions.width} disabled={busy} onChange={e => changeGif({ width: Number(e.target.value) as PhotoGifWidth })}>

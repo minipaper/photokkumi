@@ -1,3 +1,4 @@
+import { DEFAULT_FONT, bundledFont } from './fonts'
 /**
  * 사진 합치기 (collage): pure layout math shared by the preview, the full-size render and the tests.
  * All lengths are output pixels; the preview draws the same plan scaled down.
@@ -51,15 +52,33 @@ export interface CollageOptions {
   afterLabel?: string
 }
 export const DEFAULT_COLLAGE: CollageOptions = { layout: 'grid-4', width: 1080, gap: 10, margin: true, background: '#ffffff', radius: 0, format: 'jpg' }
-export interface CompareLabelConfig { showLabels: boolean; beforeLabel: string; afterLabel: string }
-export function compareLabels(options: Pick<CollageOptions, 'showLabels' | 'beforeLabel' | 'afterLabel'>): CompareLabelConfig {
+const COLOR = /^#[0-9a-f]{6}$/i
+/** Look of the BEFORE/AFTER label pills: a bundled font id (drawn bold), glyph color and pill color (#rrggbb; the pill is drawn at 78% opacity). */
+export interface CompareLabelStyle { labelFont?: string; labelColor?: string; labelBackground?: string }
+export const DEFAULT_LABEL_FONT = DEFAULT_FONT
+export const DEFAULT_LABEL_COLOR = '#ffffff'
+export const DEFAULT_LABEL_BACKGROUND = '#111827'
+export interface CompareLabelConfig { showLabels: boolean; beforeLabel: string; afterLabel: string; font: string; color: string; background: string }
+export const validLabelFont = (value: unknown): value is string => typeof value === 'string' && !!bundledFont(value)
+export const validHexColor = (value: unknown): value is string => typeof value === 'string' && COLOR.test(value)
+export function compareLabels(options: Pick<CollageOptions, 'showLabels' | 'beforeLabel' | 'afterLabel'> & CompareLabelStyle): CompareLabelConfig {
   return {
     showLabels: options.showLabels !== false,
     beforeLabel: typeof options.beforeLabel === 'string' ? options.beforeLabel.slice(0, MAX_COMPARE_LABEL) : DEFAULT_BEFORE_LABEL,
-    afterLabel: typeof options.afterLabel === 'string' ? options.afterLabel.slice(0, MAX_COMPARE_LABEL) : DEFAULT_AFTER_LABEL
+    afterLabel: typeof options.afterLabel === 'string' ? options.afterLabel.slice(0, MAX_COMPARE_LABEL) : DEFAULT_AFTER_LABEL,
+    font: validLabelFont(options.labelFont) ? options.labelFont : DEFAULT_LABEL_FONT,
+    color: validHexColor(options.labelColor) ? options.labelColor : DEFAULT_LABEL_COLOR,
+    background: validHexColor(options.labelBackground) ? options.labelBackground : DEFAULT_LABEL_BACKGROUND
   }
 }
-const COLOR = /^#[0-9a-f]{6}$/i
+/**
+ * Baseline (alphabetic) that puts the glyphs' measured ink box — `ascent` above and `descent` below the baseline,
+ * from measureText().actualBoundingBox* — in the vertical middle of a box starting at `top`. Unlike textBaseline 'middle',
+ * which centers the font's em box, this keeps Hangul and Latin labels evenly padded whatever the font metrics.
+ */
+export function centeredBaseline(top: number, height: number, ascent: number, descent: number): number {
+  return top + (height + ascent - descent) / 2
+}
 const intIn = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max
 const COLLAGE_OPTION_KEYS = new Set(['layout', 'width', 'gap', 'margin', 'background', 'radius', 'format', 'showLabels', 'beforeLabel', 'afterLabel'])
 export function validCollageOptions(value: unknown): value is CollageOptions {

@@ -1,5 +1,6 @@
-import { coverSource, DEFAULT_VIEW, type CellView, type CollageCell, type CollagePlan, type CompareLabelConfig, type Rect, type Size } from '../shared/collage'
-import { stopmotionSchedule, WIPE_FPS, WIPE_FRAME_COUNT, wipeProgress, type PhotoGifDelay } from '../shared/photo-gif'
+import { centeredBaseline, coverSource, DEFAULT_VIEW, type CellView, type CollageCell, type CollagePlan, type CompareLabelConfig, type Rect, type Size } from '../shared/collage'
+import { fontFamilyList } from '../shared/fonts'
+import { stopmotionSchedule, WIPE_FRAME_COUNT, wipeFps, wipeProgress, type PhotoGifDelay, type WipeSpeed } from '../shared/photo-gif'
 import { encodePng } from './export'
 /** A photo for a cell: `width`/`height` are the edited photo's real size; `bitmap` may be a smaller preview copy of it. */
 export interface CollageSource extends Size { bitmap: ImageBitmap }
@@ -20,20 +21,68 @@ export function drawCell(context: Context, cell: Rect, source: CollageSource, vi
   context.restore()
 }
 
-function drawLabelPill(context: Context, rawText: string, anchorX: number, y: number, alignRight: boolean, maxWidth: number, fontSize: number) {
+/** `#rrggbb` at `alpha` as an rgba() string. */
+function withAlpha(hex: string, alpha: number) {
+  const value = Number.parseInt(hex.slice(1), 16)
+  return `rgba(${value >> 16 & 255}, ${value >> 8 & 255}, ${value & 255}, ${alpha})`
+}
+interface Ink { ascent: number; descent: number }
+const inkCache = new Map<string, Ink>()
+/**
+ * Height of the drawn glyphs above/below the alphabetic baseline, read from the pixels of a scratch rendering (edge rows
+ * weighted by their coverage). measureText().actualBoundingBox* is the fallback: in Chromium it was up to 2 px off for
+ * Noto Sans KR/Serif KR at 36 px, enough to show in a pill. Cached per font+text once the font is loaded.
+ */
+function inkExtent(font: string, fontSize: number, text: string, metrics: TextMetrics): Ink {
+  const key = `${font}\n${text}`
+  const hit = inkCache.get(key)
+  if (hit) return hit
+  const fallback = { ascent: metrics.actualBoundingBoxAscent, descent: metrics.actualBoundingBoxDescent }
+  const width = Math.ceil(metrics.width + fontSize * 2), height = Math.ceil(fontSize * 3), baseline = Math.round(fontSize * 2)
+  const scratch = new OffscreenCanvas(Math.max(1, width), Math.max(1, height))
+  const context = scratch.getContext('2d', { willReadFrequently: true })
+  if (!context) return fallback
+  context.font = font
+  context.textBaseline = 'alphabetic'
+  context.fillStyle = '#000'
+  context.fillText(text, fontSize, baseline)
+  const data = context.getImageData(0, 0, scratch.width, scratch.height).data
+  const columns = scratch.width
+  scratch.width = 0; scratch.height = 0
+  const rowAlpha = (y: number) => { let max = 0; for (let x = 0; x < columns; x++) max = Math.max(max, data[(y * columns + x) * 4 + 3]); return max }
+  let top = -1, bottom = -1
+  for (let y = 0; y < height; y++) if (rowAlpha(y) > 0) { if (top < 0) top = y; bottom = y }
+  if (top < 0) return fallback
+  const ink = { ascent: baseline - (top + 1 - rowAlpha(top) / 255), descent: bottom + rowAlpha(bottom) / 255 - baseline }
+  const ready = typeof document === 'undefined' || document.fonts.check(font, text)
+  if (ready) {
+    if (inkCache.size > 200) inkCache.clear()
+    inkCache.set(key, ink)
+  }
+  return ink
+}
+/**
+ * One BEFORE/AFTER pill. The text is centered on its drawn ink box rather than textBaseline 'middle', which centers the
+ * font's em box and leaves Hangul visibly high when the metrics differ (Malgun Gothic fallback on Windows, Noto Sans KR…).
+ */
+function drawLabelPill(context: Context, rawText: string, anchorX: number, y: number, alignRight: boolean, maxWidth: number, fontSize: number, decor: CompareLabelConfig) {
   const text = rawText.trim()
   if (!text || maxWidth <= 8) return
   context.save()
-  context.font = `700 ${fontSize}px system-ui, -apple-system, "Segoe UI", "Malgun Gothic", sans-serif`
+  const font = `700 ${fontSize}px ${fontFamilyList(decor.font)}`
+  context.font = font
+  context.textAlign = 'center'
+  context.textBaseline = 'alphabetic'
   const padX = Math.round(fontSize * 0.65)
   const pillH = Math.round(fontSize * 1.55)
-  const textW = Math.ceil(context.measureText(text).width)
+  const metrics = context.measureText(text)
+  const textW = Math.ceil(metrics.width)
   const pillW = Math.min(maxWidth, textW + padX * 2)
   const x = alignRight ? anchorX - pillW : anchorX
   const radius = pillH / 2
   context.beginPath()
   context.roundRect(x, y, pillW, pillH, radius)
-  context.fillStyle = 'rgba(17, 24, 39, 0.78)'
+  context.fillStyle = withAlpha(decor.background, 0.78)
   context.fill()
   context.strokeStyle = 'rgba(255, 255, 255, 0.28)'
   context.lineWidth = Math.max(1, Math.round(fontSize * 0.06))
@@ -42,10 +91,9 @@ function drawLabelPill(context: Context, rawText: string, anchorX: number, y: nu
   context.beginPath()
   context.roundRect(x + 2, y, Math.max(1, pillW - 4), pillH, radius)
   context.clip()
-  context.fillStyle = '#ffffff'
-  context.textAlign = 'center'
-  context.textBaseline = 'middle'
-  context.fillText(text, x + pillW / 2, y + pillH / 2 + fontSize * 0.04)
+  context.fillStyle = decor.color
+  const ink = inkExtent(font, fontSize, text, metrics)
+  context.fillText(text, x + pillW / 2, centeredBaseline(y, pillH, ink.ascent, ink.descent))
   context.restore()
   context.restore()
 }
@@ -105,8 +153,8 @@ export function drawBeforeAfterOverlay(context: Context, plan: CollagePlan, deco
   if (decor.showLabels) {
     const pad = Math.max(10, Math.round(cellMin * 0.036))
     const fontSize = Math.max(14, Math.round(cellMin * 0.044))
-    drawLabelPill(context, decor.beforeLabel, left.x + pad, left.y + pad, false, left.width - pad * 2, fontSize)
-    drawLabelPill(context, decor.afterLabel, right.x + right.width - pad, right.y + pad, true, right.width - pad * 2, fontSize)
+    drawLabelPill(context, decor.beforeLabel, left.x + pad, left.y + pad, false, left.width - pad * 2, fontSize, decor)
+    drawLabelPill(context, decor.afterLabel, right.x + right.width - pad, right.y + pad, true, right.width - pad * 2, fontSize, decor)
   }
 }
 
@@ -211,8 +259,8 @@ export function drawWipeFrame(context: Context, size: Size, before: CollageSourc
   if (decor.showLabels) {
     const pad = Math.max(10, Math.round(minSide * 0.036))
     const fontSize = Math.max(13, Math.round(minSide * 0.044))
-    drawLabelPill(context, decor.beforeLabel, pad, pad, false, size.width / 2 - pad * 1.5, fontSize)
-    drawLabelPill(context, decor.afterLabel, size.width - pad, pad, true, size.width / 2 - pad * 1.5, fontSize)
+    drawLabelPill(context, decor.beforeLabel, pad, pad, false, size.width / 2 - pad * 1.5, fontSize, decor)
+    drawLabelPill(context, decor.afterLabel, size.width - pad, pad, true, size.width / 2 - pad * 1.5, fontSize, decor)
   }
 }
 
@@ -250,13 +298,17 @@ export async function renderStopmotionFrames(
   } finally { canvas.width = 0; canvas.height = 0 }
 }
 
-/** Renders a 24-frame Before & After wipe loop; scales each source once to output size so full bitmaps close immediately. */
+/**
+ * Renders a 24-frame Before & After wipe loop; scales each source once to output size so full bitmaps close immediately.
+ * `speed` only sets the frame rate (the frame count never changes). The label font must be loaded first (ensureFont).
+ */
 export async function renderWipeFrames(
   size: Size,
   beforeId: string,
   afterId: string,
   decor: CompareLabelConfig,
-  load: (photoId: string) => Promise<CollageSource>
+  load: (photoId: string) => Promise<CollageSource>,
+  speed: WipeSpeed = 'normal'
 ): Promise<{ fps: number; frames: Uint8Array[] }> {
   const bake = async (id: string): Promise<CollageSource> => {
     const source = await load(id)
@@ -289,7 +341,7 @@ export async function renderWipeFrames(
       drawWipeFrame(context, size, before, after, wipeProgress(i, WIPE_FRAME_COUNT), decor)
       frames.push(await canvasToPng(canvas))
     }
-    return { fps: WIPE_FPS, frames }
+    return { fps: wipeFps(speed), frames }
   } finally {
     before.bitmap.close()
     after?.bitmap.close()

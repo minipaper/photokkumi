@@ -802,6 +802,12 @@ dialog.emoticon-edit-dialog { width: min(320px, 90vw); padding: 14px; border: 1p
 .collage-wipe-slots button[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
 .collage-wipe-slots button[aria-pressed=true] strong { color: var(--accent); }
 .collage-wipe-swap { height: 26px; font-size: 12px; }
+.collage-panel .field-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.collage-panel .field-row .segmented.three { flex: 0 1 190px; grid-template-columns: repeat(3, 1fr); }
+.collage-panel .field-row .segmented.three button { padding: 0 4px; }
+.collage-label-style label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; }
+.collage-label-style select { flex: 1; min-width: 0; }
+.collage-label-style .color-label { margin-left: 2px; }
 .collage-gif-note { margin: 0; font-size: 11.5px; line-height: 1.4; }
 .collage-range { display: grid; grid-template-columns: 44px 1fr 52px; gap: 6px; color: var(--muted); font-size: 12px; }
 .collage-range input[type=range] { width: 100%; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); }

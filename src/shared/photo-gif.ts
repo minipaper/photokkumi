@@ -1,4 +1,7 @@
-import { DEFAULT_AFTER_LABEL, DEFAULT_BEFORE_LABEL, MAX_COMPARE_LABEL, type Size } from './collage'
+import {
+  DEFAULT_AFTER_LABEL, DEFAULT_BEFORE_LABEL, DEFAULT_LABEL_BACKGROUND, DEFAULT_LABEL_COLOR, DEFAULT_LABEL_FONT, MAX_COMPARE_LABEL,
+  validHexColor, validLabelFont, type Size
+} from './collage'
 import { validAssetId } from './library'
 
 /**
@@ -22,9 +25,20 @@ export const PHOTO_GIF_MAX_FPS = 20
 export const PHOTO_GIF_MAX_TOTAL_BYTES = 80 * 1024 * 1024
 export const PHOTO_GIF_MAX_FRAME_BYTES = 20 * 1024 * 1024
 
-/** Smooth 24-frame loop at 12 fps (2.0 s per full sweep) for Before & After wipe GIFs. */
+/** Smooth 24-frame loop for Before & After wipe GIFs; at the normal speed (12 fps) one full sweep takes 2.0 s. */
 export const WIPE_FRAME_COUNT = 24
 export const WIPE_FPS = 12
+/**
+ * Divider speed. Only the frame rate changes — the frame count stays WIPE_FRAME_COUNT — so every speed sends the same
+ * number of equally sized frames and stays inside the PHOTO_GIF_MAX_FRAMES / byte limits (and 1–20 fps).
+ */
+export type WipeSpeed = 'slow' | 'normal' | 'fast'
+export const WIPE_SPEEDS: readonly { id: WipeSpeed; name: string; fps: number }[] = [
+  { id: 'slow', name: '느리게', fps: 8 },
+  { id: 'normal', name: '보통', fps: WIPE_FPS },
+  { id: 'fast', name: '빠르게', fps: 20 }
+]
+export const wipeFps = (speed: WipeSpeed) => WIPE_SPEEDS.find(item => item.id === speed)?.fps ?? WIPE_FPS
 const WIPE_AMPLITUDE = 0.42
 
 export interface PhotoGifOptions {
@@ -35,6 +49,11 @@ export interface PhotoGifOptions {
   showLabels: boolean
   beforeLabel: string
   afterLabel: string
+  wipeSpeed: WipeSpeed
+  /** Bundled font id for the labels (drawn bold). */
+  labelFont: string
+  labelColor: string
+  labelBackground: string
 }
 
 export const DEFAULT_PHOTO_GIF: PhotoGifOptions = {
@@ -44,7 +63,11 @@ export const DEFAULT_PHOTO_GIF: PhotoGifOptions = {
   aspect: '4:3',
   showLabels: true,
   beforeLabel: DEFAULT_BEFORE_LABEL,
-  afterLabel: DEFAULT_AFTER_LABEL
+  afterLabel: DEFAULT_AFTER_LABEL,
+  wipeSpeed: 'normal',
+  labelFont: DEFAULT_LABEL_FONT,
+  labelColor: DEFAULT_LABEL_COLOR,
+  labelBackground: DEFAULT_LABEL_BACKGROUND
 }
 
 const ASPECT_RATIO: Record<PhotoGifAspect, [number, number]> = {
@@ -86,10 +109,13 @@ export function wipeProgress(index: number, totalFrames = WIPE_FRAME_COUNT): num
   return Math.round(value * 10000) / 10000
 }
 
+const GIF_OPTION_BASE_KEYS = ['mode', 'delayMs', 'width', 'aspect', 'showLabels', 'beforeLabel', 'afterLabel']
+const GIF_OPTION_KEYS = new Set([...GIF_OPTION_BASE_KEYS, 'wipeSpeed', 'labelFont', 'labelColor', 'labelBackground'])
+/** Saved preferences: the keys of older versions are required; speed and label look are optional (filled by withGifDefaults). */
 export function validPhotoGifOptions(value: unknown): value is PhotoGifOptions {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const v = value as Record<string, unknown>
-  return Object.keys(v).length === 7
+  return Object.keys(v).every(key => GIF_OPTION_KEYS.has(key)) && GIF_OPTION_BASE_KEYS.every(key => key in v)
     && (PHOTO_GIF_MODES as readonly unknown[]).includes(v.mode)
     && (PHOTO_GIF_DELAYS as readonly unknown[]).includes(v.delayMs)
     && (PHOTO_GIF_WIDTHS as readonly unknown[]).includes(v.width)
@@ -97,7 +123,13 @@ export function validPhotoGifOptions(value: unknown): value is PhotoGifOptions {
     && typeof v.showLabels === 'boolean'
     && typeof v.beforeLabel === 'string' && v.beforeLabel.length <= MAX_COMPARE_LABEL
     && typeof v.afterLabel === 'string' && v.afterLabel.length <= MAX_COMPARE_LABEL
+    && (!('wipeSpeed' in v) || WIPE_SPEEDS.some(item => item.id === v.wipeSpeed))
+    && (!('labelFont' in v) || validLabelFont(v.labelFont))
+    && (!('labelColor' in v) || validHexColor(v.labelColor))
+    && (!('labelBackground' in v) || validHexColor(v.labelBackground))
 }
+/** Fills settings missing from preferences saved by an older version. */
+export const withGifDefaults = (options: PhotoGifOptions): PhotoGifOptions => ({ ...DEFAULT_PHOTO_GIF, ...options })
 
 export interface PhotoGifSaveRequest {
   firstPhotoId: string

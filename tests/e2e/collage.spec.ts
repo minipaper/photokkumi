@@ -44,6 +44,21 @@ async function select(path: string | string[] | null) {
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 function rgb(image: { width: number; data: Uint8Array | Buffer }, x: number, y: number) { const at = (image.width * y + x) * 4; return [image.data[at], image.data[at + 1], image.data[at + 2]] }
 function near(actual: number[], expected: number[], tolerance = 12) { expect(actual.every((value, index) => Math.abs(value - expected[index]) <= tolerance), `${actual} ≈ ${expected}`).toBe(true) }
+/**
+ * Top/bottom padding (px) between a label pill and its white glyphs inside region [x0, x1) × [y0, y1) over a solid `background`.
+ * Pill = every pixel that differs from the background; glyphs = `glyph` pixels (near-white by default).
+ */
+function labelPadding(image: { width: number; data: Uint8Array | Buffer }, [x0, y0, x1, y1]: number[], background: number[], tolerance = 40,
+  glyph = (pixel: number[]) => Math.min(...pixel) > 200) {
+  let pillTop = Infinity, pillBottom = -Infinity, textTop = Infinity, textBottom = -Infinity
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
+    const pixel = rgb(image, x, y)
+    if (pixel.some((value, index) => Math.abs(value - background[index]) > tolerance)) { pillTop = Math.min(pillTop, y); pillBottom = Math.max(pillBottom, y) }
+    if (glyph(pixel)) { textTop = Math.min(textTop, y); textBottom = Math.max(textBottom, y) }
+  }
+  expect(Number.isFinite(pillTop) && Number.isFinite(textTop)).toBe(true)
+  return { top: textTop - pillTop, bottom: pillBottom - textBottom }
+}
 
 test.beforeEach(async () => {
   errors.length = 0
@@ -277,6 +292,11 @@ test('비포/애프터 비교 카드·클립보드·움짤 GIF(스톱모션·와
   const rightBadge = rgb(card, 1052, 37)
   expect(leftBadge[0]).toBeLessThan(120)
   expect(rightBadge[1]).toBeLessThan(100)
+  // Korean labels sit in the middle of their pill: equal space above and below the glyphs (was ~4px higher).
+  for (const [region, color] of [[[0, 0, 300, 150], RED], [[780, 0, 1080, 150], GREEN]] as const) {
+    const padding = labelPadding(card, [...region], [...color])
+    expect(Math.abs(padding.top - padding.bottom), JSON.stringify(padding)).toBeLessThanOrEqual(1)
+  }
 
   // Clipboard copy matches saved Before & After PNG dimensions & pixels.
   const copyButton = page.locator('.toolbar').getByRole('button', { name: '클립보드 복사', exact: true })
@@ -332,27 +352,48 @@ test('비포/애프터 비교 카드·클립보드·움짤 GIF(스톱모션·와
 
     // Switch to Before/After Wipe GIF (24 frames, left=RED, right=GREEN).
     await page.getByRole('radiogroup', { name: '움짤 방식' }).getByRole('radio', { name: '비포/애프터' }).click()
-    await page.getByRole('textbox', { name: '슬라이드 비포 라벨' }).fill('전')
-    await page.getByRole('textbox', { name: '슬라이드 애프터 라벨' }).fill('후')
+    await page.getByRole('textbox', { name: '슬라이드 비포 라벨' }).fill('이전')
+    await page.getByRole('textbox', { name: '슬라이드 애프터 라벨' }).fill('이후')
+    // 검은고딕 at 35 px: textBaseline 'middle' centered its em box and left the Hangul labels ~4 px high.
+    await page.getByRole('combobox', { name: '라벨 글꼴' }).selectOption('blackhansans')
+    await page.getByRole('combobox', { name: 'GIF 너비' }).selectOption('800')
+    await page.getByRole('combobox', { name: 'GIF 비율' }).selectOption('1:1')
+    await page.getByLabel('라벨 글자색').fill('#ffff00')
+    await page.getByLabel('라벨 배경색').fill('#000000')
+    await page.getByRole('radiogroup', { name: '비교 막대 속도' }).getByRole('radio', { name: '빠르게' }).click()
+    expect(JSON.parse(await page.evaluate(() => localStorage.getItem('pk.photoGif') ?? '{}'))).toMatchObject({
+      wipeSpeed: 'fast', labelFont: 'blackhansans', labelColor: '#ffff00', labelBackground: '#000000', beforeLabel: '이전', afterLabel: '이후'
+    })
     await expect(saveGifButton).toBeEnabled()
     await saveGifButton.click()
     await expect(page.getByRole('status')).toContainText('움짤 GIF 저장 완료 · 1 비포_compare.gif', { timeout: 30_000 })
     const wipePath = join(output, '1 비포_compare.gif')
     const wipeGif = await readFile(wipePath)
     expect(wipeGif.subarray(0, 6).toString('latin1')).toBe('GIF89a')
-    expect([wipeGif.readUInt16LE(6), wipeGif.readUInt16LE(8)]).toEqual([480, 360])
+    expect([wipeGif.readUInt16LE(6), wipeGif.readUInt16LE(8)]).toEqual([800, 800])
     const wipeProbe = spawnSync(ffmpeg, ['-hide_banner', '-i', wipePath, '-map', '0:v', '-f', 'null', '-'], { encoding: 'utf8' }).stderr
     expect(Number(/frame=\s*(\d+)/.exec(wipeProbe.slice(wipeProbe.lastIndexOf('frame=')))?.[1])).toBe(24)
+    // 빠르게 = 20 fps: every frame delay is 5/100 s (same 24 frames, so the size limits are unchanged).
+    const delays: number[] = []
+    for (let at = wipeGif.indexOf(Buffer.from([0x21, 0xf9, 0x04])); at >= 0; at = wipeGif.indexOf(Buffer.from([0x21, 0xf9, 0x04]), at + 1)) delays.push(wipeGif.readUInt16LE(at + 4))
+    expect(delays.length).toBe(24)
+    expect(new Set(delays)).toEqual(new Set([5]))
 
     // Decode middle frame (index 12: wipeProgress = 0.50) and verify left/right split pixels + divider.
     const midPngPath = join(directory, 'wipe-mid.png')
     const extract = spawnSync(ffmpeg, ['-hide_banner', '-y', '-i', wipePath, '-vf', 'select=eq(n\\,12)', '-vsync', '0', midPngPath], { encoding: 'utf8' })
     expect(extract.status).toBe(0)
     const mid = PNG.sync.read(await readFile(midPngPath))
-    expect([mid.width, mid.height]).toEqual([480, 360])
-    near(rgb(mid, 120, 180), RED, 20)
-    near(rgb(mid, 360, 180), GREEN, 20)
-    near(rgb(mid, 240, 80), [255, 255, 255], 20)
+    expect([mid.width, mid.height]).toEqual([800, 800])
+    near(rgb(mid, 200, 400), RED, 20)
+    near(rgb(mid, 600, 400), GREEN, 20)
+    near(rgb(mid, 400, 150), [255, 255, 255], 20)
+    // Yellow Korean glyphs on a black pill, evenly padded above and below (GIF dithering: 2 px tolerance).
+    expect(rgb(mid, 40, 56)[0]).toBeLessThan(60)
+    for (const [region, color] of [[[0, 0, 380, 140], RED], [[420, 0, 800, 140], GREEN]] as const) {
+      const padding = labelPadding(mid, [...region], [...color], 60, pixel => pixel[0] > 180 && pixel[1] > 180 && pixel[2] < 110)
+      expect(Math.abs(padding.top - padding.bottom), JSON.stringify(padding)).toBeLessThanOrEqual(1)
+    }
   }
 
   // 3) Invalid savePhotoGif IPC requests must be refused by main.

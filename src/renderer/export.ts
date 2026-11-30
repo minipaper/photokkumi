@@ -1,6 +1,6 @@
 import { DEFAULT_OUTPUT, outputSize, type OutputSettings } from '../shared/output'
-import type { BlurRegion, StickerInstance } from '../shared/model'
-import { buildRegionPatch, regionPath } from './regions'
+import { isColorRegionStyle, type BlurRegion, type StickerInstance } from '../shared/model'
+import { buildRegionPatch, drawColorRegion, regionPath } from './regions'
 import { renderAdjusted, releaseCanvas } from './filters'
 import { NEUTRAL_ADJUSTMENTS, type Adjustments } from '../shared/filters'
 import type { TextItem } from '../shared/text'
@@ -45,6 +45,7 @@ export async function composeBitmap(photo: ImageBitmap, instances: StickerInstan
     context.drawImage(base, 0, 0)
     // Regions hide photo pixels only; stickers are always drawn above them.
     for (const region of regions) {
+      if (isColorRegionStyle(region.style)) { drawColorRegion(context, region); continue }
       const patch = buildRegionPatch(base, region)
       if (!patch) continue
       context.save()

@@ -32,11 +32,31 @@ export interface Placement {
 }
 /** `motion` is used only on a video (따라가기·움직이기): the item then moves by its keys (shared/motion.ts). */
 export interface StickerInstance extends Placement { id: string; assetId: string; zOrder: number; motion?: Motion }
-export type RegionStyle = 'blur' | 'mosaic'
-/** Elliptical blur/mosaic area in logical photo pixels; (x, y) is the center, rotation in degrees. */
+export type RegionStyle = 'blur' | 'mosaic' | 'solid' | 'tape'
+/** Elliptical or rectangular hidden area in logical photo pixels; (x, y) is the center, rotation in degrees. */
 export type RegionShape = 'ellipse' | 'rect'
-/** A hidden area of the photo. `shape` defaults to 'ellipse'; width/height are the shape's full extent before rotation. */
-export interface BlurRegion extends Placement { id: string; style: RegionStyle; strength: number; shape?: RegionShape; motion?: Motion }
+export interface RegionColorPreset { color: string; name: string }
+/** Clean opaque presets for receipt/invoice solid cover and masking tape styles. */
+export const REGION_COLORS: readonly RegionColorPreset[] = [
+  { color: '#ffffff', name: '흰색' },
+  { color: '#1f2937', name: '검정' },
+  { color: '#fef08a', name: '노랑' },
+  { color: '#fbcfe8', name: '연분홍' },
+  { color: '#bae6fd', name: '하늘' },
+  { color: '#bbf7d0', name: '민트' },
+  { color: '#e7d3b0', name: '크라프트' }
+]
+export const REGION_STYLES: readonly RegionStyle[] = ['blur', 'mosaic', 'solid', 'tape']
+export const REGION_STYLE_LABELS: Record<RegionStyle, string> = { blur: '블러', mosaic: '모자이크', solid: '단색', tape: '테이프' }
+export const DEFAULT_REGION_COLOR = '#ffffff'
+export const DEFAULT_TAPE_COLOR = '#e7d3b0'
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
+export const validRegionColor = (value: unknown): value is string => typeof value === 'string' && HEX_COLOR.test(value)
+export const isColorRegionStyle = (style: RegionStyle): style is 'solid' | 'tape' => style === 'solid' || style === 'tape'
+export const regionColor = (region: Pick<BlurRegion, 'style' | 'color'>): string =>
+  validRegionColor(region.color) ? region.color.toLowerCase() : (region.style === 'tape' ? DEFAULT_TAPE_COLOR : DEFAULT_REGION_COLOR)
+/** A hidden area of the photo. `shape` defaults to 'ellipse'; `color` (#rrggbb) is used by 'solid' and 'tape'. */
+export interface BlurRegion extends Placement { id: string; style: RegionStyle; strength: number; shape?: RegionShape; color?: string; motion?: Motion }
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string }
 export interface PhotoBatch { photos: PhotoInfo[]; rejected: string[] }
 export interface DropBatch extends PhotoBatch { videos: VideoRef[] }

@@ -1,5 +1,5 @@
 import type { BlurRegion, Placement, StickerInstance } from './model'
-import { validPlacement } from './model'
+import { REGION_STYLES, validPlacement, validRegionColor } from './model'
 import { NEUTRAL_ADJUSTMENTS, validAdjustments, type Adjustments } from './filters'
 import { MAX_TEXTS, scaleText, validTextItem, type TextItem } from './text'
 import type { Crop } from './crop'
@@ -32,17 +32,28 @@ export function setAdjustments(scene: Scene, adjust: Adjustments): Scene {
   return { ...scene, adjust: { ...adjust } }
 }
 export const validStrength = (value: number) => Number.isInteger(value) && value >= 1 && value <= 100
+const validOptionalColor = (color: unknown) => color === undefined || validRegionColor(color)
 export function addRegion(scene: Scene, region: BlurRegion): Scene {
   if (scene.regions.length >= MAX_REGIONS) throw new Error('사진 한 장에는 블러·모자이크 영역을 최대 50개 만들 수 있습니다.')
-  if (!validPlacement(region) || !validStrength(region.strength) || !['blur', 'mosaic'].includes(region.style) || !validShape(region.shape)
+  if (!validPlacement(region) || !validStrength(region.strength) || !REGION_STYLES.includes(region.style) || !validShape(region.shape) || !validOptionalColor(region.color)
     || allItems(scene).some(old => old.id === region.id)) throw new Error('잘못된 블러 영역입니다.')
-  return { ...scene, regions: [...scene.regions, region], selectedId: region.id }
+  const normalized: BlurRegion = region.color !== undefined ? { ...region, color: region.color.toLowerCase() } : region
+  return { ...scene, regions: [...scene.regions, normalized], selectedId: normalized.id }
 }
 const allItems = (scene: Scene) => [...scene.regions, ...scene.stickers, ...scene.shapes, ...scene.texts]
 const validShape = (shape: unknown) => shape === undefined || shape === 'ellipse' || shape === 'rect'
-export function updateSelectedRegion(scene: Scene, effect: Pick<BlurRegion, 'style' | 'strength' | 'shape'>): Scene {
-  if (!validStrength(effect.strength) || !['blur', 'mosaic'].includes(effect.style) || !validShape(effect.shape)) throw new Error('잘못된 블러 설정입니다.')
-  return { ...scene, regions: scene.regions.map(item => item.id === scene.selectedId ? { ...item, style: effect.style, strength: effect.strength, shape: effect.shape ?? item.shape } : item) }
+export function updateSelectedRegion(scene: Scene, effect: Pick<BlurRegion, 'style' | 'strength' | 'shape' | 'color'>): Scene {
+  if (!validStrength(effect.strength) || !REGION_STYLES.includes(effect.style) || !validShape(effect.shape) || !validOptionalColor(effect.color)) throw new Error('잘못된 블러 설정입니다.')
+  return {
+    ...scene,
+    regions: scene.regions.map(item => item.id === scene.selectedId ? {
+      ...item,
+      style: effect.style,
+      strength: effect.strength,
+      shape: effect.shape ?? item.shape,
+      color: effect.color !== undefined ? effect.color.toLowerCase() : item.color
+    } : item)
+  }
 }
 const ordered = (stickers: StickerInstance[]) => stickers.map((item, index) => ({ ...item, zOrder: index }))
 export function addInstance(scene: Scene, item: StickerInstance): Scene {

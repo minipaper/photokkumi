@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { BUNDLED_FONTS, CATEGORY_LABELS, systemFamily, systemFont, type FontCategory } from '../shared/fonts'
 import type { LibrarySticker } from '../shared/library'
 import {
@@ -18,9 +18,12 @@ import { renderSticker, stickerPng } from './sticker-draw'
 import { ensureFont, listSystemFonts, previewFamily } from './text'
 import { ColorField } from './TextPanel'
 
+interface MakerOutputState { canSave: boolean; canCopy: boolean; saving: boolean; copying: boolean }
 interface Props {
   active: boolean
   outputFolder: string | null
+  actionsRef?: MutableRefObject<{ save(): void; copy(): void }>
+  onOutputChange?(state: MakerOutputState): void
   onSaved(folderLabel: string): void
   onLibrary(stickers: LibrarySticker[]): void
   onStatus(text: string): void
@@ -92,7 +95,7 @@ function IconGlyph({ d, size = 18 }: { d: string; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
 }
 
-export function StickerMaker({ active, outputFolder, onSaved, onLibrary, onStatus, onError, onBusyChange }: Props) {
+export function StickerMaker({ active, outputFolder, actionsRef, onOutputChange, onSaved, onLibrary, onStatus, onError, onBusyChange }: Props) {
   const api = window.photokkumi
   const [state, setState] = useState<MakerState>(() => loadPref(STATE_KEY, DEFAULT_MAKER, validMakerState))
   const [extra, setExtra] = useState<ExtraState>(() => parseExtraState(loadPref(EXTRA_KEY, DEFAULT_EXTRA as unknown, anyValue)))
@@ -207,6 +210,13 @@ export function StickerMaker({ active, outputFolder, onSaved, onLibrary, onStatu
       onStatus('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
     })
   }
+  const canOutput = !busy && !!size
+  const saving = work === 'save'
+  const copying = work === 'copy'
+  if (actionsRef) actionsRef.current = { save: saveCurrent, copy: copyCurrent }
+  useEffect(() => {
+    onOutputChange?.({ canSave: canOutput, canCopy: canOutput, saving, copying })
+  }, [canOutput, saving, copying, onOutputChange])
   const saveShortcut = useRef(saveCurrent)
   saveShortcut.current = saveCurrent
   useEffect(() => {
@@ -354,10 +364,6 @@ export function StickerMaker({ active, outputFolder, onSaved, onLibrary, onStatu
       </>}
       <div className="maker-footer">
         <div className="gif-output"><span>출력 폴더</span><span className="folder-name" title={outputFolder ?? undefined}>{outputFolder ?? '미지정 · 저장 시 선택'}</span></div>
-        <div className="maker-primary-actions">
-          <button className="primary maker-save" disabled={busy || !size} onClick={saveCurrent} title="투명 PNG로 출력 폴더에 저장 (Ctrl+S)">{work === 'save' ? '저장 중…' : 'PNG로 저장'}</button>
-          <button className="maker-save" disabled={busy || !size} onClick={copyCurrent} title="투명 PNG를 클립보드에 복사 (Ctrl+V로 붙여넣기)">{work === 'copy' ? '복사 중…' : '클립보드 복사'}</button>
-        </div>
         <div className={`maker-actions${mode === 'sticker' ? '' : ' single'}`}>
           <button disabled={busy || !size} onClick={() => void addToLibrary(current)} title={`스티커 라이브러리의 '${mode === 'sticker' ? KIND_CATEGORIES[kind] : EXTRA_CATEGORIES[mode]}' 분류에 추가`}>{work === 'library' ? '추가 중…' : '라이브러리에 추가'}</button>
           {mode === 'sticker' && <button disabled={busy} onClick={openBatch} title="지금 디자인으로 여러 문구를 한 번에 만듭니다">여러 문구 한 번에…</button>}

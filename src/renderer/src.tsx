@@ -203,6 +203,12 @@ function App() {
     applyEmoticonOutputSize(Number(trimmed))
   }
   const [collageBusy, setCollageBusy] = useState(false)
+  const [makerOutput, setMakerOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false })
+  const [emoticonOutput, setEmoticonOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false })
+  const [collageOutput, setCollageOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false, loading: false })
+  const makerActions = useRef({ save: () => {}, copy: () => {} })
+  const emoticonActions = useRef({ save: () => {}, copy: () => {} })
+  const collageActions = useRef({ save: () => {}, copy: () => {} })
   const showError = useCallback((text: string) => setError(text), [])
   const showStatus = useCallback((text: string) => setStatus(text), [])
   const activeSession = photo ? sessions.current.get(photo.id) : undefined
@@ -848,6 +854,24 @@ function App() {
     return true
   }
   const save = () => run(async () => { await saveCurrent() })
+  async function copyPhotoCurrent(): Promise<void> {
+    commitLive()
+    const currentPhoto = turnedPhoto(livePhoto.current, currentHistory.current.present.turn, currentHistory.current.present.straighten)
+    if (!currentPhoto || currentPhoto.id === THUMB) return
+    if (!outputLoaded) throw new Error('출력 설정을 불러온 뒤 복사할 수 있습니다.')
+    commitLive(); commitCrop()
+    const present = currentHistory.current.present
+    const area = cropArea(present.crop, currentPhoto)
+    outputSize(area.width, area.height, output)
+    setStatus('복사 중…')
+    try {
+      const png = await composePng(currentPhoto.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop)
+      const result = await window.photokkumi.copyImage(png)
+      if (!result.ok) throw new Error(result.error)
+      setStatus('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
+    } catch (error) { setStatus(''); throw error }
+  }
+  const copyPhoto = () => run(async () => { await copyPhotoCurrent() })
   async function updateAction(action: 'check' | 'download' | 'install') {
     setError('')
     const result = action === 'check' ? await window.photokkumi.checkForUpdate() : action === 'download' ? await window.photokkumi.downloadUpdate() : await window.photokkumi.installUpdate()
@@ -1140,7 +1164,7 @@ function App() {
   const outputSummary = `${output.format === 'jpg' ? 'JPG' : 'PNG'} · ${output.resizeEnabled ? `${output.resizeBasis === 'width' ? '가로' : '긴 축'} ${output.landscapeSize}/${output.portraitSize}px` : '원본 크기'}`
   const photoState = (session: PhotoSession) => session.dirty ? (session.saved ? '저장 후 수정' : '수정됨') : session.saved ? (session.outputKey !== outputKey(output) ? '출력 설정 변경' : session.savedFolder !== outputFolder ? '출력 폴더 변경' : '저장 완료') : '미작업'
   const canSave = !busy && !!photo && outputLoaded && !outputError
-  // Ctrl/Cmd+S saves the current photo in place (no move); the toolbar keeps only 저장하고 다음.
+  // Ctrl/Cmd+S saves the current photo in place (no move); Ctrl/Cmd+Shift+C copies the active mode's image.
   const saveShortcut = useRef(() => {})
   // Any open modal (close/switch confirmation, sticker manager) blocks it; state flags clear a tick later than the dialog closes.
   saveShortcut.current = () => {
@@ -1148,11 +1172,33 @@ function App() {
     if (mode === 'thumb' && !busy) void saveThumb()
     else if (mode === 'photo' && canSave) void save()
   }
+  const copyShortcut = useRef((_repeat: boolean): boolean => false)
+  copyShortcut.current = (repeat: boolean) => {
+    if (document.querySelector('dialog[open]') || mode === 'gif') return false
+    if (!repeat) {
+      if (mode === 'photo' && canSave) void copyPhoto()
+      else if (mode === 'thumb' && !busy && photo) void copyThumb()
+      else if (mode === 'collage') collageActions.current.copy()
+      else if (mode === 'maker') makerActions.current.copy()
+      else if (mode === 'emoticon') emoticonActions.current.copy()
+    }
+    return true
+  }
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 's') return
-      event.preventDefault()
-      if (!event.repeat) saveShortcut.current()
+      if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+      const key = event.key.toLowerCase()
+      if (!event.shiftKey && key === 's') {
+        event.preventDefault()
+        if (!event.repeat) saveShortcut.current()
+        return
+      }
+      if (event.shiftKey && key === 'c') {
+        const target = event.target
+        if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')
+          || (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, dialog, [role="textbox"]')))) return
+        if (copyShortcut.current(event.repeat)) event.preventDefault()
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -1253,7 +1299,19 @@ function App() {
     </nav>
     <div className="app-content">
     <header className="toolbar">
-      {mode !== 'photo' && mode !== 'thumb' && mode !== 'emoticon' && <span className="toolbar-mode">{MODES.find(item => item.id === mode)?.name}</span>}
+      {mode === 'gif' && <span className="toolbar-mode">동영상</span>}
+      <div className="photo-tools" hidden={mode !== 'collage'}>
+        <span className="toolbar-mode">사진 합치기</span>
+        <div className="toolbar-spacer" />
+        <button className="toolbar-copy" aria-label={collageOutput.copying ? '복사 중…' : '클립보드 복사'} disabled={!collageOutput.canCopy} onClick={() => collageActions.current.copy()} title="합친 사진을 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)">{collageOutput.copying ? '복사 중…' : <><span className="label">클립보드 복사</span><span className="label-short">복사</span></>}</button>
+        <button className="primary" aria-label={collageOutput.saving ? '저장 중…' : collageOutput.loading ? '사진 준비 중…' : '합친 사진 저장'} disabled={!collageOutput.canSave} onClick={() => collageActions.current.save()} title="출력 폴더에 <첫 사진 이름>_collage로 저장 (Ctrl+S)">{collageOutput.saving ? '저장 중…' : collageOutput.loading ? '사진 준비 중…' : '합친 사진 저장'}</button>
+      </div>
+      <div className="photo-tools" hidden={mode !== 'maker'}>
+        <span className="toolbar-mode">스티커 만들기</span>
+        <div className="toolbar-spacer" />
+        <button className="toolbar-copy" aria-label={makerOutput.copying ? '복사 중…' : '클립보드 복사'} disabled={!makerOutput.canCopy} onClick={() => makerActions.current.copy()} title="투명 PNG를 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)">{makerOutput.copying ? '복사 중…' : <><span className="label">클립보드 복사</span><span className="label-short">복사</span></>}</button>
+        <button className="primary" aria-label={makerOutput.saving ? '저장 중…' : 'PNG로 저장'} disabled={!makerOutput.canSave} onClick={() => makerActions.current.save()} title="투명 PNG로 출력 폴더에 저장 (Ctrl+S)">{makerOutput.saving ? '저장 중…' : 'PNG로 저장'}</button>
+      </div>
       <div className="photo-tools" hidden={mode !== 'emoticon'}>
         <div className="toolbar-group emoticon-size-bar" role="group" aria-label="이모티콘 출력 크기">
           <span className="emoticon-size-label"><span className="label">출력 크기</span><span className="label-short">크기</span></span>
@@ -1273,6 +1331,8 @@ function App() {
           </label>
         </div>
         <div className="toolbar-spacer" />
+        <button className="toolbar-copy" aria-label={emoticonOutput.copying ? '복사 중…' : '클립보드 복사'} disabled={!emoticonOutput.canCopy} onClick={() => emoticonActions.current.copy()} title="투명 PNG를 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)">{emoticonOutput.copying ? '복사 중…' : <><span className="label">클립보드 복사</span><span className="label-short">복사</span></>}</button>
+        <button className="primary toolbar-save-png" aria-label={emoticonOutput.saving ? '저장 중…' : 'PNG로 저장'} disabled={!emoticonOutput.canSave} onClick={() => emoticonActions.current.save()} title="투명 PNG로 출력 폴더에 저장 (Ctrl+S)">{emoticonOutput.saving ? '저장 중…' : <><span className="label">PNG로 저장</span><span className="label-short">저장</span></>}</button>
       </div>
       <div className="photo-tools" hidden={mode !== 'thumb'}>
         <nav aria-label="썸네일 사진" className="toolbar-group">
@@ -1293,7 +1353,7 @@ function App() {
             <option value="jpg">JPG</option><option value="png">PNG</option>
           </select>
         </label>
-        <button className="thumb-copy" aria-label="클립보드 복사" onClick={copyThumb} disabled={busy || !photo} title="1080×1080 이미지를 클립보드에 복사 (Ctrl+V로 붙여넣기)"><span className="label">클립보드 복사</span><span className="label-short">복사</span></button>
+        <button className="toolbar-copy thumb-copy" aria-label="클립보드 복사" onClick={copyThumb} disabled={busy || !photo} title="1080×1080 이미지를 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)"><span className="label">클립보드 복사</span><span className="label-short">복사</span></button>
         <button className="primary thumb-save" aria-label={busy ? '처리 중…' : '썸네일 저장'} onClick={saveThumb} disabled={busy || !photo} title="1080×1080으로 출력 폴더에 저장 (Ctrl+S)">{busy ? '처리 중…' : <><span className="label">썸네일 저장</span><span className="label-short">저장</span></>}</button>
       </div>
       <div className="photo-tools" hidden={mode !== 'photo'}>
@@ -1341,7 +1401,8 @@ function App() {
           </fieldset>
         </div>
       </div>
-      <button className="primary" onClick={saveNext} disabled={!canSave} title={`${output.format === 'jpg' ? 'JPG' : 'PNG'}로 저장하고 다음 사진으로 · 이동 없이 저장은 Ctrl+S`}>{busy ? '처리 중…' : '저장하고 다음'}</button>
+      <button className="toolbar-copy" aria-label="클립보드 복사" onClick={copyPhoto} disabled={!canSave} title="편집한 사진을 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)"><span className="label">클립보드 복사</span><span className="label-short">복사</span></button>
+      <button className="primary toolbar-save-next" aria-label={busy ? '처리 중…' : '저장하고 다음'} onClick={saveNext} disabled={!canSave} title={`${output.format === 'jpg' ? 'JPG' : 'PNG'}로 저장하고 다음 사진으로 · 이동 없이 저장은 Ctrl+S`}>{busy ? '처리 중…' : <><span className="label">저장하고 다음</span><span className="label-short">저장·다음</span></>}</button>
       </div>
     </header>
     <div className="gif-host" hidden={mode !== 'gif'}>
@@ -1349,16 +1410,16 @@ function App() {
         onSaved={receipt => setOutputFolder(receipt.folderLabel)} onStatus={showStatus} onError={showError} />
     </div>
     <div className="gif-host" hidden={mode !== 'maker'}>
-      <StickerMaker active={mode === 'maker'} outputFolder={outputFolder} onBusyChange={setMakerBusy} onSaved={setOutputFolder}
+      <StickerMaker active={mode === 'maker'} outputFolder={outputFolder} actionsRef={makerActions} onOutputChange={setMakerOutput} onBusyChange={setMakerBusy} onSaved={setOutputFolder}
         onLibrary={setLibraryItems} onStatus={showStatus} onError={showError} />
     </div>
     <div className="gif-host" hidden={mode !== 'emoticon'}>
-      <EmoticonMaker active={mode === 'emoticon'} outputFolder={outputFolder} outputSize={emoticonOutputSize} onBusyChange={setEmoticonBusy} onSaved={setOutputFolder}
+      <EmoticonMaker active={mode === 'emoticon'} outputFolder={outputFolder} outputSize={emoticonOutputSize} actionsRef={emoticonActions} onOutputChange={setEmoticonOutput} onBusyChange={setEmoticonBusy} onSaved={setOutputFolder}
         onStatus={showStatus} onError={showError} />
     </div>
     <div className="gif-host" hidden={mode !== 'collage'}>
       <CollageMaker active={mode === 'collage'} photos={photos} outputFolder={outputFolder} editsOf={editsOf} turnOf={turnOf} renderPhoto={renderEditedPhoto}
-        onBusyChange={setCollageBusy} onSaved={setOutputFolder} onStatus={showStatus} onError={showError} />
+        actionsRef={collageActions} onOutputChange={setCollageOutput} onBusyChange={setCollageBusy} onSaved={setOutputFolder} onStatus={showStatus} onError={showError} />
     </div>
     <section className="workspace" hidden={mode === 'gif' || mode === 'maker' || mode === 'emoticon' || mode === 'collage'}>
       <div className="canvas-column">
@@ -1527,11 +1588,11 @@ function App() {
     </section>}
     </div>
     </div>
-    <footer className="statusbar"><p role="status" aria-live="polite">{status || (mode === 'photo' && photo ? <span className="shortcuts">Ctrl+S 저장 · Ctrl+Z 실행 취소 · Ctrl+D 복제 · Delete 삭제 · B 블러·모자이크 · T 글자 · C 자르기 · Ctrl+휠 확대</span>
-  : mode === 'thumb' ? <span className="shortcuts">Ctrl+S 썸네일 저장 · Ctrl+Z 실행 취소 · Ctrl+D 복제 · Delete 삭제 · T 글자</span>
-  : mode === 'maker' ? <span className="shortcuts">Ctrl+S PNG로 저장 · 문장에서 [ ]로 감싼 글자는 강조됩니다</span>
-  : mode === 'emoticon' ? <span className="shortcuts">Ctrl+S PNG로 저장 · 미리보기에서 글자를 끌거나 방향키로 옮길 수 있어요</span>
-  : mode === 'collage' ? <span className="shortcuts">Ctrl+S 합친 사진 저장 · 칸 끌기 위치 · 휠 확대 · 방향키 이동 · +/− 확대</span> : '')}</p>{error && !libraryOpen && !pendingPhoto && <p role="alert">{error}</p>}
+    <footer className="statusbar"><p role="status" aria-live="polite">{status || (mode === 'photo' && photo ? <span className="shortcuts">Ctrl+S 저장 · Ctrl+Shift+C 복사 · Ctrl+Z 실행 취소 · Ctrl+D 복제 · Delete 삭제 · B 블러·모자이크 · T 글자 · C 자르기 · Ctrl+휠 확대</span>
+  : mode === 'thumb' ? <span className="shortcuts">Ctrl+S 썸네일 저장 · Ctrl+Shift+C 복사 · Ctrl+Z 실행 취소 · Ctrl+D 복제 · Delete 삭제 · T 글자</span>
+  : mode === 'maker' ? <span className="shortcuts">Ctrl+S PNG로 저장 · Ctrl+Shift+C 복사 · 문장에서 [ ]로 감싼 글자는 강조됩니다</span>
+  : mode === 'emoticon' ? <span className="shortcuts">Ctrl+S PNG로 저장 · Ctrl+Shift+C 복사 · 미리보기에서 글자를 끌거나 방향키로 옮길 수 있어요</span>
+  : mode === 'collage' ? <span className="shortcuts">Ctrl+S 합친 사진 저장 · Ctrl+Shift+C 복사 · 칸 끌기 위치 · 휠 확대 · 방향키 이동 · +/− 확대</span> : '')}</p>{error && !libraryOpen && !pendingPhoto && <p role="alert">{error}</p>}
       <div className="update-area" role="group" aria-label="업데이트">
         {update?.status === 'available' && dismissedUpdate !== update.version && <>
           <span className="update-note">새 버전 {update.version}</span>

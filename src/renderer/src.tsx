@@ -231,7 +231,7 @@ function App() {
   const [collageBusy, setCollageBusy] = useState(false)
   const [makerOutput, setMakerOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false })
   const [emoticonOutput, setEmoticonOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false })
-  const [collageOutput, setCollageOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false, loading: false })
+  const [collageOutput, setCollageOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false, loading: false, saveLabel: '합친 사진 저장' })
   const makerActions = useRef({ save: () => {}, copy: () => {} })
   const emoticonActions = useRef({ save: () => {}, copy: () => {} })
   const collageActions = useRef({ save: () => {}, copy: () => {} })
@@ -1628,8 +1628,8 @@ function App() {
       <div className="photo-tools" hidden={mode !== 'collage'}>
         <span className="toolbar-mode">사진 합치기</span>
         <div className="toolbar-spacer" />
-        <button className="toolbar-copy" aria-label={collageOutput.copying ? '복사 중…' : '클립보드 복사'} disabled={!collageOutput.canCopy} onClick={() => collageActions.current.copy()} title="합친 사진을 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)">{collageOutput.copying ? '복사 중…' : <><span className="label">클립보드 복사</span><span className="label-short">복사</span></>}</button>
-        <button className="primary" aria-label={collageOutput.saving ? '저장 중…' : collageOutput.loading ? '사진 준비 중…' : '합친 사진 저장'} disabled={!collageOutput.canSave} onClick={() => collageActions.current.save()} title="출력 폴더에 <첫 사진 이름>_collage로 저장 (Ctrl+S)">{collageOutput.saving ? '저장 중…' : collageOutput.loading ? '사진 준비 중…' : '합친 사진 저장'}</button>
+        <button className="toolbar-copy" aria-label={collageOutput.copying ? '복사 중…' : '클립보드 복사'} disabled={!collageOutput.canCopy} onClick={() => collageActions.current.copy()} title={collageOutput.saveLabel === 'GIF로 저장' ? 'GIF는 파일로 저장해 사용하세요' : '합친 사진을 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)'}>{collageOutput.copying ? '복사 중…' : <><span className="label">클립보드 복사</span><span className="label-short">복사</span></>}</button>
+        <button className="primary" aria-label={collageOutput.saving ? '저장 중…' : collageOutput.loading ? '사진 준비 중…' : collageOutput.saveLabel} disabled={!collageOutput.canSave} onClick={() => collageActions.current.save()} title="출력 폴더에 저장 (Ctrl+S)">{collageOutput.saving ? '저장 중…' : collageOutput.loading ? '사진 준비 중…' : collageOutput.saveLabel}</button>
       </div>
       <div className="photo-tools" hidden={mode !== 'maker'}>
         <span className="toolbar-mode">스티커 만들기</span>

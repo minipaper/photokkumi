@@ -1,9 +1,9 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdtemp, readFile, writeFile, rm, readdir } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile, rm, readdir, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
-import type { ChildProcess } from 'node:child_process'
+import { spawnSync, type ChildProcess } from 'node:child_process'
 import { PNG } from 'pngjs'
 import jpeg from 'jpeg-js'
 
@@ -220,5 +220,200 @@ test('사진 합치기: 2×2·세로 이어붙이기 저장 픽셀, 편집 반�
   }
 
   // Originals are byte-for-byte unchanged.
+  expect(await Promise.all(paths.map(async path => hash(await readFile(path))))).toEqual(before)
+})
+
+function findSystemFfmpeg(): string | null {
+  for (const candidate of ['ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg']) {
+    const res = spawnSync(candidate, ['-hide_banner', '-version'], { encoding: 'utf8' })
+    if (res.status === 0 && res.stdout.startsWith('ffmpeg version')) return candidate
+  }
+  return null
+}
+
+test('비포/애프터 비교 카드·클립보드·움짤 GIF(스톱모션·와이프)·IPC 보안·최소 창', async () => {
+  const files: [string, Buffer][] = [
+    ['1 비포.png', makePng(1000, 1000, () => [...RED, 255])],
+    ['2 애프터.png', makePng(1000, 1000, () => [...GREEN, 255])],
+    ['3 파랑.png', makePng(1000, 1000, () => [...BLUE, 255])],
+    ['4 노랑.png', makePng(1000, 1000, () => [...YELLOW, 255])]
+  ]
+  const paths = files.map(([name]) => join(directory, name))
+  for (const [index, [, bytes]] of files.entries()) await writeFile(paths[index], bytes)
+  const before = await Promise.all(paths.map(async path => hash(await readFile(path))))
+  const output = join(directory, '결과')
+  await mkdir(output)
+
+  await select(paths); await page.getByRole('button', { name: '사진 열기', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^사진 4:/ })).toBeVisible()
+
+  await page.getByRole('tab', { name: '사진 합치기' }).click()
+  await expect(page.getByRole('tab', { name: '사진 합치기' })).toHaveAttribute('aria-selected', 'true')
+
+  // 1) Before & After comparison card with custom labels + divider + clipboard match
+  await page.getByRole('radio', { name: '비포/애프터' }).click()
+  await expect(page.getByRole('checkbox', { name: '라벨 표시' })).toBeChecked()
+  await page.getByRole('textbox', { name: '비포 라벨' }).fill('보정 전')
+  await page.getByRole('textbox', { name: '애프터 라벨' }).fill('보정 후')
+  await page.getByRole('spinbutton', { name: '간격', exact: true }).fill('0')
+  await page.getByRole('checkbox', { name: /바깥 여백/ }).uncheck()
+  await page.getByRole('radio', { name: 'PNG' }).click()
+  await expect(page.getByTestId('collage-size')).toHaveText('1080 × 540 px · PNG')
+
+  const saveButton = page.getByRole('button', { name: '합친 사진 저장' })
+  await expect(saveButton).toBeEnabled()
+  await select(output)
+  await saveButton.click()
+  await expect(page.getByRole('status')).toContainText('합친 사진 저장 완료 · 1 비포_collage.png')
+
+  const card = PNG.sync.read(await readFile(join(output, '1 비포_collage.png')))
+  expect([card.width, card.height]).toEqual([1080, 540])
+  near(rgb(card, 270, 270), RED)
+  near(rgb(card, 810, 270), GREEN)
+  // Crisp white vertical divider at center x = 540, away from center arrow badge.
+  near(rgb(card, 540, 120), [255, 255, 255], 8)
+  // Dark pill badge areas at left top-left (28, 37) and right top-right (1052, 37) blend over RED / GREEN.
+  const leftBadge = rgb(card, 28, 37)
+  const rightBadge = rgb(card, 1052, 37)
+  expect(leftBadge[0]).toBeLessThan(120)
+  expect(rightBadge[1]).toBeLessThan(100)
+
+  // Clipboard copy matches saved Before & After PNG dimensions & pixels.
+  const copyButton = page.locator('.toolbar').getByRole('button', { name: '클립보드 복사', exact: true })
+  await expect(copyButton).toBeEnabled()
+  await copyButton.click()
+  await expect(page.getByRole('status')).toContainText('클립보드에 복사했습니다')
+  const clipBytes = await app.evaluate(async ({ clipboard }) => {
+    const item = (await clipboard.read()).find(entry => entry.types.includes('image/png'))
+    return item ? [...new Uint8Array(await (await item.getType('image/png')).arrayBuffer())] : null
+  })
+  expect(clipBytes).not.toBeNull()
+  const clipCard = PNG.sync.read(Buffer.from(clipBytes!))
+  expect([clipCard.width, clipCard.height]).toEqual([1080, 540])
+  near(rgb(clipCard, 270, 270), RED)
+  near(rgb(clipCard, 810, 270), GREEN)
+  near(rgb(clipCard, 540, 120), [255, 255, 255], 8)
+  expect(rgb(clipCard, 28, 37)[0]).toBeLessThan(120)
+
+  // Unchecking labels removes the corner badges while keeping the divider.
+  await page.getByRole('checkbox', { name: '라벨 표시' }).uncheck()
+  await saveButton.click()
+  await expect(page.getByRole('status')).toContainText('1 비포_collage_1.png')
+  const noLabels = PNG.sync.read(await readFile(join(output, '1 비포_collage_1.png')))
+  near(rgb(noLabels, 28, 37), RED)
+  near(rgb(noLabels, 1052, 37), GREEN)
+  near(rgb(noLabels, 540, 120), [255, 255, 255], 8)
+
+  // 2) 움짤 GIF tab: Stopmotion (3 photos) & Before/After Wipe (2 photos) when ffmpeg is available.
+  await page.getByRole('tab', { name: '움짤 GIF' }).click()
+  await expect(page.getByRole('tab', { name: '움짤 GIF' })).toHaveAttribute('aria-selected', 'true')
+  await expect(copyButton).toBeDisabled()
+  const saveGifButton = page.getByRole('button', { name: 'GIF로 저장' })
+
+  const ffmpeg = findSystemFfmpeg()
+  if (ffmpeg) {
+    await expect(saveGifButton).toBeEnabled({ timeout: 15_000 })
+    // Deselect photo 4 so stopmotion uses 3 photos (1 비포, 2 애프터, 3 파랑).
+    await page.getByRole('button', { name: /^사진 4:/ }).click()
+    await expect(page.locator('.photo-nav h2')).toHaveText('3 / 10장')
+    await page.getByRole('combobox', { name: 'GIF 너비' }).selectOption('480')
+    await page.getByRole('combobox', { name: 'GIF 비율' }).selectOption('4:3')
+    await page.getByRole('combobox', { name: '전환 간격' }).selectOption('500')
+    await expect(page.getByTestId('collage-size')).toHaveText('480 × 360 px · GIF')
+
+    await saveGifButton.click()
+    await expect(page.getByRole('status')).toContainText('움짤 GIF 저장 완료 · 1 비포_motion.gif', { timeout: 30_000 })
+    const motionPath = join(output, '1 비포_motion.gif')
+    const motionGif = await readFile(motionPath)
+    expect(motionGif.subarray(0, 6).toString('latin1')).toBe('GIF89a')
+    expect([motionGif.readUInt16LE(6), motionGif.readUInt16LE(8)]).toEqual([480, 360])
+    const motionProbe = spawnSync(ffmpeg, ['-hide_banner', '-i', motionPath, '-map', '0:v', '-f', 'null', '-'], { encoding: 'utf8' }).stderr
+    expect(Number(/frame=\s*(\d+)/.exec(motionProbe.slice(motionProbe.lastIndexOf('frame=')))?.[1])).toBe(3)
+
+    // Switch to Before/After Wipe GIF (24 frames, left=RED, right=GREEN).
+    await page.getByRole('radiogroup', { name: '움짤 방식' }).getByRole('radio', { name: '비포/애프터' }).click()
+    await page.getByRole('textbox', { name: '슬라이드 비포 라벨' }).fill('전')
+    await page.getByRole('textbox', { name: '슬라이드 애프터 라벨' }).fill('후')
+    await expect(saveGifButton).toBeEnabled()
+    await saveGifButton.click()
+    await expect(page.getByRole('status')).toContainText('움짤 GIF 저장 완료 · 1 비포_compare.gif', { timeout: 30_000 })
+    const wipePath = join(output, '1 비포_compare.gif')
+    const wipeGif = await readFile(wipePath)
+    expect(wipeGif.subarray(0, 6).toString('latin1')).toBe('GIF89a')
+    expect([wipeGif.readUInt16LE(6), wipeGif.readUInt16LE(8)]).toEqual([480, 360])
+    const wipeProbe = spawnSync(ffmpeg, ['-hide_banner', '-i', wipePath, '-map', '0:v', '-f', 'null', '-'], { encoding: 'utf8' }).stderr
+    expect(Number(/frame=\s*(\d+)/.exec(wipeProbe.slice(wipeProbe.lastIndexOf('frame=')))?.[1])).toBe(24)
+
+    // Decode middle frame (index 12: wipeProgress = 0.50) and verify left/right split pixels + divider.
+    const midPngPath = join(directory, 'wipe-mid.png')
+    const extract = spawnSync(ffmpeg, ['-hide_banner', '-y', '-i', wipePath, '-vf', 'select=eq(n\\,12)', '-vsync', '0', midPngPath], { encoding: 'utf8' })
+    expect(extract.status).toBe(0)
+    const mid = PNG.sync.read(await readFile(midPngPath))
+    expect([mid.width, mid.height]).toEqual([480, 360])
+    near(rgb(mid, 120, 180), RED, 20)
+    near(rgb(mid, 360, 180), GREEN, 20)
+    near(rgb(mid, 240, 80), [255, 255, 255], 20)
+  }
+
+  // 3) Invalid savePhotoGif IPC requests must be refused by main.
+  await select(paths)
+  const forgedGif = await page.evaluate(async () => {
+    const mkPng = async (w: number, h: number) => {
+      const c = new OffscreenCanvas(w, h); c.getContext('2d')!.fillRect(0, 0, w, h)
+      return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer())
+    }
+    const p4 = await mkPng(4, 4)
+    const p8 = await mkPng(8, 4)
+    const opened = await window.photokkumi.choosePhotos()
+    const realId = opened.ok && opened.value ? opened.value[0].id : crypto.randomUUID()
+    const fakeId = crypto.randomUUID()
+    const raw = window.photokkumi.savePhotoGif as (req: unknown) => Promise<{ ok: boolean; error?: string }>
+    return Promise.all([
+      raw({ firstPhotoId: fakeId, mode: 'stopmotion', fps: 2, frames: [p4, p4] }),
+      raw({ firstPhotoId: '../../etc/passwd'.padEnd(36, 'x'), mode: 'stopmotion', fps: 2, frames: [p4, p4] }),
+      raw({ firstPhotoId: realId, mode: 'stopmotion', fps: 2, frames: [p4] }),
+      raw({ firstPhotoId: realId, mode: 'stopmotion', fps: 0, frames: [p4, p4] }),
+      raw({ firstPhotoId: realId, mode: 'stopmotion', fps: 25, frames: [p4, p4] }),
+      raw({ firstPhotoId: realId, mode: 'stopmotion', fps: 2, frames: [p4, p8] }),
+      raw({ firstPhotoId: realId, mode: 'stopmotion', fps: 2, frames: [new Uint8Array([1, 2, 3, 4]), p4] }),
+      raw({ firstPhotoId: realId, mode: 'stopmotion', fps: 2, frames: [p4, p4], path: '/tmp' })
+    ])
+  })
+  expect(forgedGif.map(item => item.ok)).toEqual([false, false, false, false, false, false, false, false])
+
+  // 4) 760×580 minimum window layout check for 움짤 GIF and 비포/애프터 collage panel.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(760, 580))
+  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(580)
+  const checkMinLayout = () => page.evaluate(() => {
+    const overflow = (element: Element | null) => !!element && element.scrollHeight > element.clientHeight + 1
+    const rail = document.querySelector('.mode-rail')!
+    const tabs = [...rail.querySelectorAll('button')]
+    const toolbar = document.querySelector('.toolbar')!
+    const panel = document.querySelector('.collage-panel')!
+    return {
+      page: document.documentElement.scrollHeight > window.innerHeight || document.documentElement.scrollWidth > window.innerWidth,
+      aside: overflow(document.querySelector('.collage-side')), panel: overflow(panel),
+      rail: rail.scrollHeight > rail.clientHeight + 1 || rail.scrollWidth > rail.clientWidth + 1,
+      toolbar: toolbar.scrollWidth > toolbar.clientWidth + 1 || toolbar.getBoundingClientRect().height > 52,
+      tabs: tabs.some(item => item.scrollWidth > item.clientWidth + 1),
+      stage: document.querySelector('[data-testid=collage-stage]')!.getBoundingClientRect().height,
+      spare: Math.round(panel.getBoundingClientRect().bottom - panel.lastElementChild!.getBoundingClientRect().bottom)
+    }
+  })
+
+  // 움짤 GIF (비포/애프터 mode)
+  const gifWipeLayout = await checkMinLayout()
+  expect(gifWipeLayout).toMatchObject({ page: false, aside: false, panel: false, rail: false, toolbar: false, tabs: false })
+  expect(gifWipeLayout.stage).toBeGreaterThan(200)
+  expect(gifWipeLayout.spare).toBeGreaterThanOrEqual(16)
+
+  // 합친 사진 (비포/애프터 layout with label inputs)
+  await page.getByRole('tab', { name: '합친 사진' }).click()
+  const baLayout = await checkMinLayout()
+  expect(baLayout).toMatchObject({ page: false, aside: false, panel: false, rail: false, toolbar: false, tabs: false })
+  expect(baLayout.stage).toBeGreaterThan(200)
+  expect(baLayout.spare).toBeGreaterThanOrEqual(16)
+
+  // Originals remain byte-for-byte unchanged.
   expect(await Promise.all(paths.map(async path => hash(await readFile(path))))).toEqual(before)
 })

@@ -21,3 +21,11 @@
 ## 미검증·남은 것
 - Windows 실제 화면(맑은 고딕 너비·높이에서 760×580 패널 여유, DPI 배율), 큰 사진 10장 이어붙이기의 속도·메모리.
 - 칸 배정·확대 위치는 앱을 끄면 사라진다(프로젝트 저장 없음).
+
+## 비포/애프터 비교 카드 & 움짤 GIF (2026-11-30)
+- **비포/애프터 레이아웃 (`before-after`)**: 1:1 정사각형 2칸 가로 비교. `CollageOptions`에 선택 필드(`showLabels`, `beforeLabel`, `afterLabel`, 각 최대 20자)를 더해 기존 `pk.collage` 저장값과 100% 하위 호환. `drawBeforeAfterOverlay`로 두 칸 사이 세로 구분선·중앙 화살표(`→`)·좌상/우상 반투명 다크 필 배지를 그려 미리보기·저장·클립보드 복사가 동일 픽셀을 출력한다.
+- **움짤 GIF 탭 (`합친 사진 | 움짤 GIF`)**:
+  - `스톱모션`(편집한 사진 2~10장, 간격 300/500/800/1000/1500ms)과 `비포/애프터`(2장 좌우 24프레임 슬라이드 와이프 루프, 라벨 옵션 포함) 지원. 너비 480/600/720/800px, 비율 1:1/4:3/3:4/16:9, 중앙 캔버스 실시간 재생/일시정지.
+  - `움짤 GIF` 탭에서는 상단 툴바 `클립보드 복사`를 비활성화하고 저장 버튼을 `GIF로 저장`으로 표시한다.
+  - 저장은 `collage:save-gif` (`savePhotoGif`) IPC로 PNG 프레임 배열(2~40장, 총 80 MiB 이하, fps 1~20, 모든 프레임 크기·디코드 일치 검증)을 전달해 main이 `0700` 임시 디렉토리에서 사용자 설치 ffmpeg(`shell: false`, `palettegen=stats_mode=diff` + `paletteuse=dither=bayer:bayer_scale=3`)로 인코딩 후 `<첫 사진>_motion.gif` 또는 `_compare.gif`로 `saveUnique` 저장하고 임시 폴더를 즉시 삭제한다.
+  - ffmpeg 미설치 시 `동영상` 탭과 동일한 설치 안내(`winget install Gyan.FFmpeg` / `brew install ffmpeg`)와 `다시 찾기`·`ffmpeg 위치 선택` 버튼을 표시한다.

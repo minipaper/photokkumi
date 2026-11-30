@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
-  COLLAGE_LAYOUTS, COLLAGE_MAX_PIXELS, COLLAGE_MAX_SIDE, DEFAULT_COLLAGE, DEFAULT_VIEW, STACK_MAX, arrangeCells, cellCount, coverSource, panView,
+  COLLAGE_LAYOUTS, COLLAGE_MAX_PIXELS, COLLAGE_MAX_SIDE, DEFAULT_AFTER_LABEL, DEFAULT_BEFORE_LABEL, DEFAULT_COLLAGE, DEFAULT_VIEW,
+  MAX_COMPARE_LABEL, STACK_MAX, arrangeCells, cellCount, compareLabels, coverSource, panView,
   placePhoto, planCollage, removeCell, swapCells, validCollageOptions, validCollageSaveRequest, zoomView, type CollageCell, type CollageOptions, type Rect
 } from '../src/shared/collage'
 
@@ -17,10 +18,18 @@ function disjoint(cells: Rect[], width: number, height: number) {
 }
 
 describe('사진 합치기 레이아웃', () => {
-  it('레이아웃 6종과 칸 수', () => {
-    expect(COLLAGE_LAYOUTS.map(item => item.name)).toEqual(['2장 가로', '2장 세로', '3장 (큰 1 + 작은 2)', '3장 가로', '4장 2×2', '세로 이어붙이기'])
-    expect(COLLAGE_LAYOUTS.map(item => cellCount(item.id))).toEqual([2, 2, 3, 3, 4, 2])
+  it('레이아웃 7종과 칸 수', () => {
+    expect(COLLAGE_LAYOUTS.map(item => item.name)).toEqual(['2장 가로', '2장 세로', '3장 (큰 1 + 작은 2)', '3장 가로', '4장 2×2', '세로 이어붙이기', '비포/애프터'])
+    expect(COLLAGE_LAYOUTS.map(item => cellCount(item.id))).toEqual([2, 2, 3, 3, 4, 2, 2])
     expect(cellCount('stack', 7)).toBe(7); expect(cellCount('stack', 30)).toBe(STACK_MAX); expect(cellCount('stack', 0)).toBe(2)
+  })
+  it('비포/애프터: 1:1 정사각형 2칸 가로 비교', () => {
+    const flush = planCollage(options({ layout: 'before-after', width: 1080, gap: 0, margin: false }))
+    expect(flush).toMatchObject({ width: 1080, height: 540, gap: 0, margin: 0, scale: 1 })
+    expect(flush.cells).toEqual([{ x: 0, y: 0, width: 540, height: 540 }, { x: 540, y: 0, width: 540, height: 540 }])
+    const spaced = planCollage(options({ layout: 'before-after', width: 1080, gap: 10, margin: true }))
+    expect(spaced).toMatchObject({ width: 1080, height: 545, gap: 10, margin: 10, scale: 1 })
+    expect(spaced.cells).toEqual([{ x: 10, y: 10, width: 525, height: 525 }, { x: 545, y: 10, width: 525, height: 525 }])
   })
   it('2×2: 간격·바깥 여백이 정수 픽셀로 정확하다', () => {
     const plan = planCollage(options({ layout: 'grid-4', width: 1080, gap: 10, margin: true }))
@@ -154,8 +163,16 @@ describe('칸 배정·바꾸기·빼기', () => {
 })
 
 describe('설정·저장 요청 검증', () => {
-  it('설정 값의 범위와 형식', () => {
+  it('설정 값의 범위와 형식 (비포/애프터 라벨 하위 호환 포함)', () => {
     expect(validCollageOptions(DEFAULT_COLLAGE)).toBe(true)
+    expect(validCollageOptions({ ...DEFAULT_COLLAGE, layout: 'before-after' })).toBe(true)
+    expect(validCollageOptions({ ...DEFAULT_COLLAGE, layout: 'before-after', showLabels: true, beforeLabel: '보정 전', afterLabel: '보정 후' })).toBe(true)
+    expect(validCollageOptions({ ...DEFAULT_COLLAGE, showLabels: false, beforeLabel: '', afterLabel: 'A'.repeat(MAX_COMPARE_LABEL) })).toBe(true)
+    expect(compareLabels(DEFAULT_COLLAGE)).toEqual({ showLabels: true, beforeLabel: DEFAULT_BEFORE_LABEL, afterLabel: DEFAULT_AFTER_LABEL })
+    expect(compareLabels({ showLabels: false, beforeLabel: '전', afterLabel: '후' })).toEqual({ showLabels: false, beforeLabel: '전', afterLabel: '후' })
+    expect(validCollageOptions({ ...DEFAULT_COLLAGE, showLabels: 'yes' })).toBe(false)
+    expect(validCollageOptions({ ...DEFAULT_COLLAGE, beforeLabel: 'A'.repeat(MAX_COMPARE_LABEL + 1) })).toBe(false)
+    expect(validCollageOptions({ ...DEFAULT_COLLAGE, afterLabel: 123 })).toBe(false)
     expect(validCollageOptions({ ...DEFAULT_COLLAGE, gap: 41 })).toBe(false)
     expect(validCollageOptions({ ...DEFAULT_COLLAGE, radius: 1.5 })).toBe(false)
     expect(validCollageOptions({ ...DEFAULT_COLLAGE, width: 1200 })).toBe(false)

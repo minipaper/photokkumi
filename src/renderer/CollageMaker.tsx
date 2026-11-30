@@ -1,15 +1,25 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type PointerEvent } from 'react'
 import type { PhotoInfo } from '../shared/model'
+import type { ToolStatus } from '../shared/gif'
 import {
-  COLLAGE_BACKGROUNDS, COLLAGE_LAYOUTS, COLLAGE_WIDTHS, DEFAULT_COLLAGE, cellCount, MAX_GAP, MAX_RADIUS, MAX_ZOOM, STACK_MAX, arrangeCells, layoutById, panView, placePhoto,
-  planCollage, removeCell, swapCells, updateView, validCollageOptions, zoomView,
+  COLLAGE_BACKGROUNDS, COLLAGE_LAYOUTS, COLLAGE_WIDTHS, DEFAULT_AFTER_LABEL, DEFAULT_BEFORE_LABEL, DEFAULT_COLLAGE,
+  MAX_COMPARE_LABEL, MAX_GAP, MAX_RADIUS, MAX_ZOOM, STACK_MAX, arrangeCells, cellCount, compareLabels, layoutById,
+  panView, placePhoto, planCollage, removeCell, swapCells, updateView, validCollageOptions, zoomView,
   type CellView, type CollageCell, type CollageLayoutId, type CollageOptions, type CollagePlan, type Size
 } from '../shared/collage'
-import { cellPath, drawCell, renderCollage, type CollageSource } from './collage-draw'
+import {
+  DEFAULT_PHOTO_GIF, PHOTO_GIF_ASPECTS, PHOTO_GIF_DELAYS, PHOTO_GIF_MAX_PHOTOS, PHOTO_GIF_MIN_PHOTOS,
+  PHOTO_GIF_WIDTHS, WIPE_FPS, WIPE_FRAME_COUNT, photoGifSize, validPhotoGifOptions, wipeProgress,
+  type PhotoGifAspect, type PhotoGifDelay, type PhotoGifMode, type PhotoGifOptions, type PhotoGifWidth
+} from '../shared/photo-gif'
+import {
+  cellPath, drawBeforeAfterOverlay, drawCell, drawCoverFrame, drawWipeFrame,
+  renderCollage, renderStopmotionFrames, renderWipeFrames, type CollageSource
+} from './collage-draw'
 import { loadPref, savePref } from './remember'
 import { ColorField } from './TextPanel'
 
-interface CollageOutputState { canSave: boolean; canCopy: boolean; saving: boolean; copying: boolean; loading: boolean }
+export interface CollageOutputState { canSave: boolean; canCopy: boolean; saving: boolean; copying: boolean; loading: boolean; saveLabel: string }
 interface Props {
   active: boolean
   photos: PhotoInfo[]
@@ -27,26 +37,44 @@ interface Props {
   onError(text: string): void
   onBusyChange(busy: boolean): void
 }
+type CollageTab = 'collage' | 'gif'
 const OPTIONS_KEY = 'pk.collage'
+const GIF_OPTIONS_KEY = 'pk.photoGif'
 /** Long edge of the cached preview copy of each photo. */
 const PREVIEW_EDGE = 1200
+const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgent)
+const formatBytes = (bytes: number) => bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`
 interface Cached extends CollageSource { edits: unknown }
 
 /** Small pictogram of a layout, drawn from its real plan. */
 function LayoutIcon({ layout }: { layout: CollageLayoutId }) {
   const plan = planCollage({ layout, width: 240, gap: 24, margin: false, radius: 0 }, [{ width: 10, height: 4 }, { width: 10, height: 4 }, { width: 10, height: 4 }])
   const size = Math.max(plan.width, plan.height)
-  return <svg width="22" height="22" viewBox={`${(plan.width - size) / 2} ${(plan.height - size) / 2} ${size} ${size}`} aria-hidden="true">
+  const midX = plan.width / 2, midY = plan.height / 2
+  return <svg width="20" height="20" viewBox={`${(plan.width - size) / 2} ${(plan.height - size) / 2} ${size} ${size}`} aria-hidden="true">
     {plan.cells.map((cell, index) => <rect key={index} x={cell.x} y={cell.y} width={cell.width} height={cell.height} rx="14" fill="currentColor" fillOpacity={index ? 0.55 : 0.9} />)}
+    {layout === 'before-after' && <>
+      <line x1={midX} y1={0} x2={midX} y2={plan.height} stroke="currentColor" strokeWidth="14" />
+      <circle cx={midX} cy={midY} r="28" fill="currentColor" />
+    </>}
   </svg>
 }
 
 export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, renderPhoto, actionsRef, onOutputChange, onSaved, onStatus, onError, onBusyChange }: Props) {
   const api = window.photokkumi
+  const [tab, setTab] = useState<CollageTab>('collage')
   const [options, setOptions] = useState<CollageOptions>(() => loadPref(OPTIONS_KEY, DEFAULT_COLLAGE, validCollageOptions))
+  const [gifOptions, setGifOptions] = useState<PhotoGifOptions>(() => loadPref(GIF_OPTIONS_KEY, DEFAULT_PHOTO_GIF, validPhotoGifOptions))
   const [cells, setCells] = useState<CollageCell[]>([])
   const [selected, setSelected] = useState<number | null>(null)
   const [swapFrom, setSwapFrom] = useState<number | null>(null)
+  const [gifIds, setGifIds] = useState<string[]>([])
+  const [wipePair, setWipePair] = useState<[string | null, string | null]>([null, null])
+  const [wipeSlot, setWipeSlot] = useState<0 | 1>(0)
+  const [gifPlaying, setGifPlaying] = useState(true)
+  const [gifFrame, setGifFrame] = useState(0)
+  const [tool, setTool] = useState<ToolStatus | null>(null)
+  const [toolBusy, setToolBusy] = useState(false)
   const [loading, setLoading] = useState(false)
   const [work, setWork] = useState<'save' | 'copy' | null>(null)
   const [, setVersion] = useState(0)
@@ -55,7 +83,22 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
   const busy = loading || work !== null
   useEffect(() => { onBusyChange(busy) }, [busy, onBusyChange])
   useEffect(() => { savePref(OPTIONS_KEY, options) }, [options])
+  useEffect(() => { savePref(GIF_OPTIONS_KEY, gifOptions) }, [gifOptions])
   const change = (patch: Partial<CollageOptions>) => setOptions(current => ({ ...current, ...patch }))
+  const changeGif = (patch: Partial<PhotoGifOptions>) => setGifOptions(current => ({ ...current, ...patch }))
+
+  // Check ffmpeg when the user opens the 움짤 GIF tab (does not lock photo editing).
+  useEffect(() => {
+    if (!active || tab !== 'gif' || tool !== null || toolBusy) return
+    let cancelled = false
+    setToolBusy(true)
+    void api.gifToolStatus().then(result => {
+      if (cancelled) return
+      if (result.ok) setTool(result.value)
+      else onError(result.error)
+    }).finally(() => { if (!cancelled) setToolBusy(false) })
+    return () => { cancelled = true }
+  }, [active, tab, tool, toolBusy, api, onError])
 
   // Cells follow the layout and the photo list: placed photos stay, removed ones leave, empty cells take unused photos.
   const photoIds = useMemo(() => photos.map(item => item.id), [photos])
@@ -65,6 +108,25 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
     setSelected(current => current !== null && current < cellCount(options.layout, STACK_MAX) ? current : null)
     setSwapFrom(null)
   }, [active, options.layout, photoIds])
+
+  // Keep stopmotion list and wipe pair synced with the opened photo list.
+  useEffect(() => {
+    if (!active) return
+    const valid = new Set(photoIds)
+    setGifIds(current => {
+      const kept = current.filter(id => valid.has(id))
+      if (kept.length) return kept
+      return photoIds.slice(0, PHOTO_GIF_MAX_PHOTOS)
+    })
+    setWipePair(current => {
+      let [a, b] = current
+      if (a && !valid.has(a)) a = null
+      if (b && !valid.has(b)) b = null
+      if (!a) a = photoIds.find(id => id !== b) ?? photoIds[0] ?? null
+      if (!b) b = photoIds.find(id => id !== a) ?? photoIds[1] ?? null
+      return [a, b]
+    })
+  }, [active, photoIds])
 
   // Preview copies of the edited photos, redrawn when a photo's edits change. One at a time: reading photos shares main's lock.
   const cache = useRef(new Map<string, Cached>())
@@ -100,11 +162,14 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
     } finally { pumping.current = false; setLoading(false) }
   }, [])
   useEffect(() => {
-    wanted.current = [...new Set(cells.map(cell => cell.photoId).filter((id): id is string => !!id))]
-    // Only photos in a cell keep a preview copy.
+    const activeIds = tab === 'collage'
+      ? cells.map(cell => cell.photoId)
+      : gifOptions.mode === 'wipe' ? wipePair : gifIds
+    wanted.current = [...new Set(activeIds.filter((id): id is string => !!id))]
+    // Only photos referenced by the active tab keep a preview copy.
     for (const [id, entry] of cache.current) if (!wanted.current.includes(id)) { entry.bitmap.close(); cache.current.delete(id) }
     if (active) void pump()
-  }, [active, cells, pump])
+  }, [active, tab, cells, gifOptions.mode, gifIds, wipePair, pump])
   useEffect(() => () => { for (const entry of cache.current.values()) entry.bitmap.close(); cache.current.clear() }, [])
 
   // Real (edited) photo sizes for the stack; the photo's opened size stands in until its preview is ready.
@@ -119,9 +184,10 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
   try { if (cells.length) plan = planCollage(options, options.layout === 'stack' ? cells.map(cell => sizeOf(cell.photoId)) : []) }
   catch (error) { planError = error instanceof Error ? error.message : '합칠 수 없습니다.' }
 
-  // Preview: the same plan drawn scaled into the available area.
+  // Preview stage sizing (shared by both tabs).
   const stage = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const gifCanvas = useRef<HTMLCanvasElement>(null)
   const [room, setRoom] = useState<Size>({ width: 1, height: 1 })
   useEffect(() => {
     const node = stage.current
@@ -131,7 +197,14 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
     return () => observer.disconnect()
   }, [])
   const scale = plan ? Math.min(1, Math.max(1, room.width - 32) / plan.width, Math.max(1, room.height - 32) / plan.height) : 1
+  const compare = compareLabels(options)
+  const gifCompare = compareLabels(gifOptions)
+  const gifSize = photoGifSize(gifOptions.width, gifOptions.aspect)
+  const gifScale = Math.min(1, Math.max(1, room.width - 32) / gifSize.width, Math.max(1, room.height - 32) / gifSize.height)
+
+  // Draw collage preview canvas.
   useEffect(() => {
+    if (tab !== 'collage') return
     const node = canvas.current, context = node?.getContext('2d')
     if (!node || !context || !plan) return
     const ratio = window.devicePixelRatio || 1
@@ -148,6 +221,48 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
       context.fillStyle = '#6b7280'; context.font = `${Math.round(28 / scale)}px system-ui, sans-serif`; context.textAlign = 'center'; context.textBaseline = 'middle'
       context.fillText(cell?.photoId ? '…' : '+', rect.x + rect.width / 2, rect.y + rect.height / 2)
     })
+    if (options.layout === 'before-after') drawBeforeAfterOverlay(context, plan, compare)
+  })
+
+  // Animate GIF preview frame counter.
+  const gifReady = gifOptions.mode === 'stopmotion' ? gifIds.length >= PHOTO_GIF_MIN_PHOTOS : !!(wipePair[0] && wipePair[1])
+  const gifTotalFrames = gifOptions.mode === 'stopmotion' ? Math.max(1, gifIds.length) : WIPE_FRAME_COUNT
+  useEffect(() => { setGifFrame(0) }, [gifOptions.mode, gifIds.length, wipePair[0], wipePair[1]])
+  useEffect(() => {
+    if (!active || tab !== 'gif' || !gifPlaying || !gifReady || work !== null || (tool && !tool.found)) return
+    const intervalMs = gifOptions.mode === 'stopmotion' ? gifOptions.delayMs : Math.round(1000 / WIPE_FPS)
+    const timer = window.setInterval(() => setGifFrame(current => (current + 1) % gifTotalFrames), intervalMs)
+    return () => window.clearInterval(timer)
+  }, [active, tab, gifPlaying, gifReady, gifOptions.mode, gifOptions.delayMs, gifTotalFrames, work, tool])
+
+  // Draw live GIF animation preview canvas.
+  useEffect(() => {
+    if (tab !== 'gif' || !gifReady || (tool && !tool.found)) return
+    const node = gifCanvas.current, context = node?.getContext('2d')
+    if (!node || !context) return
+    const ratio = window.devicePixelRatio || 1
+    node.width = Math.max(1, Math.round(gifSize.width * gifScale * ratio))
+    node.height = Math.max(1, Math.round(gifSize.height * gifScale * ratio))
+    context.setTransform(gifScale * ratio, 0, 0, gifScale * ratio, 0, 0)
+    context.imageSmoothingEnabled = true; context.imageSmoothingQuality = 'high'
+    context.fillStyle = '#111827'
+    context.fillRect(0, 0, gifSize.width, gifSize.height)
+    if (gifOptions.mode === 'stopmotion') {
+      const id = gifIds[gifFrame % gifIds.length]
+      const entry = id ? cache.current.get(id) : undefined
+      if (entry) { drawCoverFrame(context, gifSize, entry); return }
+    } else {
+      const before = wipePair[0] ? cache.current.get(wipePair[0]) : undefined
+      const after = wipePair[1] ? cache.current.get(wipePair[1]) : undefined
+      if (before && after) {
+        drawWipeFrame(context, gifSize, before, after, wipeProgress(gifFrame, WIPE_FRAME_COUNT), gifCompare)
+        return
+      }
+    }
+    context.fillStyle = '#9ca3af'
+    context.font = `${Math.round(24 / gifScale)}px system-ui, sans-serif`
+    context.textAlign = 'center'; context.textBaseline = 'middle'
+    context.fillText('…', gifSize.width / 2, gifSize.height / 2)
   })
 
   // Drag inside a cell pans its photo; the wheel zooms it.
@@ -193,19 +308,64 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
 
   const choosePhoto = (id: string) => {
     if (busy) return
-    const placed = placePhoto(cells, options.layout, selected, id)
-    if (!placed) { onStatus(options.layout === 'stack' ? `세로 이어붙이기는 ${STACK_MAX}장까지입니다.` : '바꿀 칸을 먼저 누르세요.'); return }
-    setCells(placed.cells); setSelected(placed.index); setSwapFrom(null)
+    if (tab === 'collage') {
+      const placed = placePhoto(cells, options.layout, selected, id)
+      if (!placed) { onStatus(options.layout === 'stack' ? `세로 이어붙이기는 ${STACK_MAX}장까지입니다.` : '바꿀 칸을 먼저 누르세요.'); return }
+      setCells(placed.cells); setSelected(placed.index); setSwapFrom(null)
+      return
+    }
+    if (gifOptions.mode === 'stopmotion') {
+      setGifIds(current => {
+        if (current.includes(id)) return current.filter(item => item !== id)
+        if (current.length >= PHOTO_GIF_MAX_PHOTOS) { onStatus(`스톱모션 GIF는 최대 ${PHOTO_GIF_MAX_PHOTOS}장까지 선택할 수 있습니다.`); return current }
+        return [...current, id]
+      })
+      return
+    }
+    setWipePair(current => {
+      const next: [string | null, string | null] = [current[0], current[1]]
+      next[wipeSlot] = id
+      return next
+    })
+    setWipeSlot(current => current === 0 ? 1 : 0)
   }
 
   const missing = cells.some(cell => !cell.photoId)
-  const canSave = !busy && !!plan && !missing && photos.length > 0
+  const canSaveCollage = !busy && !!plan && !missing && photos.length > 0
+  const canSaveGif = !busy && !toolBusy && !!tool?.found && gifReady && photos.length >= 2
+  const canSave = tab === 'collage' ? canSaveCollage : canSaveGif
+  const canCopy = tab === 'collage' ? canSaveCollage : false
+  const saveLabel = tab === 'gif' ? 'GIF로 저장' : '합친 사진 저장'
+
+  const loadFullSource = async (id: string): Promise<CollageSource> => {
+    const bitmap = await renderPhoto(id)
+    return { bitmap, width: bitmap.width, height: bitmap.height }
+  }
+
   const save = async () => {
-    if (!canSave || !plan) return
+    if (tab === 'gif') {
+      if (!canSaveGif) return
+      setWork('save'); onError('')
+      try {
+        onStatus('움짤 GIF를 만드는 중…')
+        const firstPhotoId = gifOptions.mode === 'stopmotion' ? gifIds[0] : wipePair[0]!
+        const rendered = gifOptions.mode === 'stopmotion'
+          ? await renderStopmotionFrames(gifSize, gifIds, gifOptions.delayMs, loadFullSource)
+          : await renderWipeFrames(gifSize, wipePair[0]!, wipePair[1]!, gifCompare, loadFullSource)
+        const result = await api.savePhotoGif({ firstPhotoId, mode: gifOptions.mode, fps: rendered.fps, frames: rendered.frames })
+        if (!result.ok) throw new Error(result.error)
+        if (!result.value) { onStatus('저장이 취소되었습니다.'); return }
+        onSaved(result.value.folderLabel)
+        onStatus(`움짤 GIF 저장 완료 · ${result.value.name} · ${formatBytes(result.value.bytes)}`)
+      } catch (error) { onStatus(''); onError(error instanceof Error ? error.message : '움짤 GIF를 저장하지 못했습니다.') }
+      finally { setWork(null) }
+      return
+    }
+    if (!canSaveCollage || !plan) return
     setWork('save'); onError('')
     try {
       onStatus('합친 사진을 만드는 중…')
-      const png = await renderCollage(plan, options.background, cells, async id => { const bitmap = await renderPhoto(id); return { bitmap, width: bitmap.width, height: bitmap.height } })
+      const png = await renderCollage(plan, options.background, cells, loadFullSource, options.layout === 'before-after' ? compare : undefined)
       const result = await api.saveCollage({ photoId: cells[0].photoId!, png, format: options.format, width: plan.width, height: plan.height })
       if (!result.ok) throw new Error(result.error)
       if (!result.value) { onStatus('저장이 취소되었습니다.'); return }
@@ -215,11 +375,11 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
     finally { setWork(null) }
   }
   const copy = async () => {
-    if (!canSave || !plan) return
+    if (!canCopy || !plan) return
     setWork('copy'); onError('')
     try {
       onStatus('복사 중…')
-      const png = await renderCollage(plan, options.background, cells, async id => { const bitmap = await renderPhoto(id); return { bitmap, width: bitmap.width, height: bitmap.height } })
+      const png = await renderCollage(plan, options.background, cells, loadFullSource, options.layout === 'before-after' ? compare : undefined)
       const result = await api.copyImage(png)
       if (!result.ok) throw new Error(result.error)
       onStatus('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
@@ -228,8 +388,8 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
   }
   if (actionsRef) actionsRef.current = { save: () => void save(), copy: () => void copy() }
   useEffect(() => {
-    onOutputChange?.({ canSave, canCopy: canSave, saving, copying, loading })
-  }, [canSave, saving, copying, loading, onOutputChange])
+    onOutputChange?.({ canSave, canCopy, saving, copying, loading, saveLabel })
+  }, [canSave, canCopy, saving, copying, loading, saveLabel, onOutputChange])
   const saveShortcut = useRef(save)
   saveShortcut.current = save
   useEffect(() => {
@@ -243,16 +403,56 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
     return () => window.removeEventListener('keydown', onKey)
   }, [active])
 
+  const locateTool = async () => {
+    setToolBusy(true); onError('')
+    try {
+      const result = await api.locateGifTool()
+      if (!result.ok) throw new Error(result.error)
+      setTool(result.value)
+      onStatus(result.value.found ? 'ffmpeg를 찾았습니다.' : 'ffmpeg를 찾지 못했습니다. 설치가 끝났는지 확인하거나 위치를 지정하세요.')
+    } catch (error) { onError(error instanceof Error ? error.message : 'ffmpeg를 찾지 못했습니다.') }
+    finally { setToolBusy(false) }
+  }
+  const chooseTool = async () => {
+    setToolBusy(true); onError('')
+    try {
+      const result = await api.chooseGifTool()
+      if (!result.ok) throw new Error(result.error)
+      if (result.value) { setTool(result.value); onStatus('ffmpeg 위치를 저장했습니다.') }
+    } catch (error) { onError(error instanceof Error ? error.message : 'ffmpeg 위치를 지정하지 못했습니다.') }
+    finally { setToolBusy(false) }
+  }
+
   const layout = layoutById(options.layout)
   const nameOf = (id: string | null) => photos.find(item => item.id === id)?.name ?? '빈 칸'
   const current = selected !== null ? cells[selected] : undefined
-  const sizeLabel = plan ? `${plan.width} × ${plan.height} px${plan.scale < 1 ? ' (한도에 맞춰 줄임)' : ''}` : '-'
+  const sizeLabel = tab === 'gif'
+    ? `${gifSize.width} × ${gifSize.height} px · GIF`
+    : plan ? `${plan.width} × ${plan.height} px${plan.scale < 1 ? ' (한도에 맞춰 줄임)' : ''} · ${options.format === 'jpg' ? 'JPG' : 'PNG'}` : '-'
 
   return <div className="collage-host">
     <div className="maker-workspace" aria-label="사진 합치기">
       <div className="maker-main">
         <div className="collage-stage" ref={stage} data-testid="collage-stage">
-          {!photos.length ? <p className="hint">사진 편집 탭에서 사진을 2장 이상 열면 여기서 한 장으로 합칠 수 있습니다.</p>
+          {tab === 'gif' && tool && !tool.found ? <section className="gif-setup" aria-label="ffmpeg 설치 안내">
+            <h2>움짤 GIF 저장에는 ffmpeg가 필요합니다</h2>
+            <p>포토꾸미는 ffmpeg를 포함하지 않습니다. 무료 프로그램인 ffmpeg를 한 번만 설치하면 선택한 사진으로 스톱모션·비포/애프터 GIF를 저장할 수 있습니다.</p>
+            <ol>
+              <li>{isMac ? '터미널을 엽니다.' : '시작 메뉴에서 “터미널” 또는 “명령 프롬프트”를 엽니다.'}</li>
+              <li>아래 명령을 복사해 붙여 넣고 Enter를 누릅니다.
+                <input className="command" readOnly aria-label="설치 명령" value={isMac ? 'brew install ffmpeg' : 'winget install Gyan.FFmpeg'} onFocus={event => event.currentTarget.select()} /></li>
+              <li>설치가 끝나면 <b>다시 찾기</b>를 누릅니다.</li>
+            </ol>
+            <div className="gif-setup-actions">
+              <button className="primary" disabled={toolBusy || busy} onClick={() => void locateTool()}>다시 찾기</button>
+              <button disabled={toolBusy || busy} onClick={() => void chooseTool()}>ffmpeg 위치 선택</button>
+            </div>
+          </section>
+          : !photos.length ? <p className="hint">사진 편집 탭에서 사진을 2장 이상 열면 여기서 한 장으로 합치거나 움짤 GIF로 만들 수 있습니다.</p>
+          : tab === 'gif' ? (!gifReady ? <p className="hint">아래 사진 목록에서 2장 이상 선택하세요.</p>
+            : <div className="collage-frame" style={{ width: gifSize.width * gifScale, height: gifSize.height * gifScale }}>
+              <canvas ref={gifCanvas} aria-label="움짤 GIF 미리보기" style={{ width: gifSize.width * gifScale, height: gifSize.height * gifScale }} />
+            </div>)
           : planError ? <p role="alert">{planError}</p>
           : plan && <div className="collage-frame" style={{ width: plan.width * scale, height: plan.height * scale }}>
             <canvas ref={canvas} aria-label="합친 사진 미리보기" style={{ width: plan.width * scale, height: plan.height * scale }} />
@@ -266,19 +466,39 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
           </div>}
         </div>
         <div className="view-tools">
-          <span className="hint" data-testid="collage-hint">{swapFrom !== null ? `바꿀 칸을 누르세요 (${swapFrom + 1}번 칸과 바꿉니다) · Esc 취소`
+          {tab === 'gif' ? <>
+            <button className="collage-play" aria-label={gifPlaying ? '미리보기 일시정지' : '미리보기 재생'} disabled={!gifReady || busy || (!!tool && !tool.found)} onClick={() => setGifPlaying(value => !value)}>
+              {gifPlaying ? '❚❚' : '▶'}
+            </button>
+            <span className="hint" data-testid="collage-hint">
+              {gifOptions.mode === 'stopmotion'
+                ? `${gifIds.length}장 · ${(gifFrame % Math.max(1, gifIds.length)) + 1}/${Math.max(1, gifIds.length)}프레임 · ${(gifOptions.delayMs / 1000).toFixed(1)}초 간격 — 아래 사진을 눌러 선택·해제`
+                : `비포/애프터 슬라이드 · ${WIPE_FRAME_COUNT}프레임 루프 — 아래 사진을 눌러 ${wipeSlot === 0 ? 'BEFORE' : 'AFTER'} 지정`}
+            </span>
+          </> : <span className="hint" data-testid="collage-hint">{swapFrom !== null ? `바꿀 칸을 누르세요 (${swapFrom + 1}번 칸과 바꿉니다) · Esc 취소`
             : selected !== null ? `${selected + 1}번 칸 · ${current?.photoId ? nameOf(current.photoId) : '빈 칸'} — 아래 사진을 누르면 바뀝니다`
-            : '칸을 누르고 아래 사진을 누르면 바뀝니다 · 끌어서 위치, 휠로 확대'}</span>
-          <span className="maker-size" data-testid="collage-size">{sizeLabel} · {options.format === 'jpg' ? 'JPG' : 'PNG'}</span>
+            : '칸을 누르고 아래 사진을 누르면 바뀝니다 · 끌어서 위치, 휠로 확대'}</span>}
+          <span className="maker-size" data-testid="collage-size">{sizeLabel}</span>
         </div>
       </div>
       <aside className="collage-side">
-        <section className="collage-panel" aria-label="합치기 설정">
+        <div className="side-tabs" role="tablist" aria-label="합치기 방식">
+          <button role="tab" aria-selected={tab === 'collage'} disabled={busy} onClick={() => setTab('collage')}>합친 사진</button>
+          <button role="tab" aria-selected={tab === 'gif'} disabled={busy} onClick={() => setTab('gif')}>움짤 GIF</button>
+        </div>
+        {tab === 'collage' ? <section className="collage-panel" aria-label="합치기 설정">
           <div className="pane-heading"><h2>레이아웃 <small>{layout.name}</small></h2></div>
           <div className="collage-layouts" role="radiogroup" aria-label="레이아웃">
             {COLLAGE_LAYOUTS.map(item => <button key={item.id} role="radio" aria-checked={options.layout === item.id} aria-label={item.name} title={item.id === 'stack' ? `${item.name} (2~${STACK_MAX}장, 사진마다 비율 유지)` : item.name}
               disabled={busy} onClick={() => change({ layout: item.id })}><LayoutIcon layout={item.id} /></button>)}
           </div>
+          {options.layout === 'before-after' && <div className="collage-compare" role="group" aria-label="비포/애프터 라벨">
+            <label className="check"><input type="checkbox" aria-label="라벨 표시" checked={compare.showLabels} disabled={busy} onChange={e => change({ showLabels: e.target.checked })} />라벨</label>
+            <input type="text" aria-label="비포 라벨" maxLength={MAX_COMPARE_LABEL} placeholder={DEFAULT_BEFORE_LABEL} disabled={busy || !compare.showLabels}
+              value={options.beforeLabel ?? DEFAULT_BEFORE_LABEL} onChange={e => change({ beforeLabel: e.target.value.slice(0, MAX_COMPARE_LABEL) })} />
+            <input type="text" aria-label="애프터 라벨" maxLength={MAX_COMPARE_LABEL} placeholder={DEFAULT_AFTER_LABEL} disabled={busy || !compare.showLabels}
+              value={options.afterLabel ?? DEFAULT_AFTER_LABEL} onChange={e => change({ afterLabel: e.target.value.slice(0, MAX_COMPARE_LABEL) })} />
+          </div>}
           <label className="collage-range">간격
             <input type="range" aria-label="간격 슬라이더" min="0" max={MAX_GAP} step="1" disabled={busy} value={options.gap} onChange={e => change({ gap: e.target.valueAsNumber })} />
             <input type="number" aria-label="간격" min="0" max={MAX_GAP} step="1" disabled={busy} value={options.gap}
@@ -317,6 +537,55 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
             </div>
           </div>
         </section>
+        : <section className="collage-panel" aria-label="움짤 GIF 설정">
+          <div className="pane-heading"><h2>움짤 방식 <small>{gifOptions.mode === 'stopmotion' ? '2~10장' : '2장 비교'}</small></h2></div>
+          <div className="segmented" role="radiogroup" aria-label="움짤 방식">
+            {([['stopmotion', '스톱모션'], ['wipe', '비포/애프터']] as [PhotoGifMode, string][]).map(([mode, label]) =>
+              <button key={mode} role="radio" aria-checked={gifOptions.mode === mode} disabled={busy} onClick={() => changeGif({ mode })}>{label}</button>
+            )}
+          </div>
+          {gifOptions.mode === 'stopmotion' ? <>
+            <div className="collage-gif-row">
+              <label>전환 간격<select aria-label="전환 간격" value={gifOptions.delayMs} disabled={busy} onChange={e => changeGif({ delayMs: Number(e.target.value) as PhotoGifDelay })}>
+                {PHOTO_GIF_DELAYS.map(ms => <option key={ms} value={ms}>{(ms / 1000).toFixed(1)}초 ({ms}ms)</option>)}
+              </select></label>
+            </div>
+            <div className="collage-gif-order" role="group" aria-label="사진 순서">
+              <span className="hint">선택한 사진 {gifIds.length}장 (2~{PHOTO_GIF_MAX_PHOTOS}장)</span>
+              <div className="collage-gif-btns">
+                <button disabled={busy || gifIds.length < 2} onClick={() => setGifIds(current => [...current].reverse())}>순서 뒤집기</button>
+                <button disabled={busy || !photos.length} onClick={() => setGifIds(photoIds.slice(0, PHOTO_GIF_MAX_PHOTOS))}>전체 선택</button>
+                <button disabled={busy || !gifIds.length} onClick={() => setGifIds([])}>비우기</button>
+              </div>
+            </div>
+          </> : <>
+            <div className="collage-wipe-slots" role="group" aria-label="비포/애프터 사진 선택">
+              <button aria-pressed={wipeSlot === 0} disabled={busy} onClick={() => setWipeSlot(0)} title="누른 뒤 아래 사진 목록에서 BEFORE 사진을 고르세요">
+                <strong>BEFORE</strong><span>{nameOf(wipePair[0])}</span>
+              </button>
+              <button aria-pressed={wipeSlot === 1} disabled={busy} onClick={() => setWipeSlot(1)} title="누른 뒤 아래 사진 목록에서 AFTER 사진을 고르세요">
+                <strong>AFTER</strong><span>{nameOf(wipePair[1])}</span>
+              </button>
+            </div>
+            <button className="collage-wipe-swap" disabled={busy || (!wipePair[0] && !wipePair[1])} onClick={() => setWipePair(([a, b]) => [b, a])}>⇄ 비포·애프터 바꾸기</button>
+            <div className="collage-compare" role="group" aria-label="슬라이드 라벨">
+              <label className="check"><input type="checkbox" aria-label="슬라이드 라벨 표시" checked={gifCompare.showLabels} disabled={busy} onChange={e => changeGif({ showLabels: e.target.checked })} />라벨</label>
+              <input type="text" aria-label="슬라이드 비포 라벨" maxLength={MAX_COMPARE_LABEL} placeholder={DEFAULT_BEFORE_LABEL} disabled={busy || !gifCompare.showLabels}
+                value={gifOptions.beforeLabel} onChange={e => changeGif({ beforeLabel: e.target.value.slice(0, MAX_COMPARE_LABEL) })} />
+              <input type="text" aria-label="슬라이드 애프터 라벨" maxLength={MAX_COMPARE_LABEL} placeholder={DEFAULT_AFTER_LABEL} disabled={busy || !gifCompare.showLabels}
+                value={gifOptions.afterLabel} onChange={e => changeGif({ afterLabel: e.target.value.slice(0, MAX_COMPARE_LABEL) })} />
+            </div>
+          </>}
+          <div className="collage-output">
+            <label>너비<select aria-label="GIF 너비" value={gifOptions.width} disabled={busy} onChange={e => changeGif({ width: Number(e.target.value) as PhotoGifWidth })}>
+              {PHOTO_GIF_WIDTHS.map(width => <option key={width} value={width}>{width}px</option>)}
+            </select></label>
+            <label>비율<select aria-label="GIF 비율" value={gifOptions.aspect} disabled={busy} onChange={e => changeGif({ aspect: e.target.value as PhotoGifAspect })}>
+              {PHOTO_GIF_ASPECTS.map(aspect => <option key={aspect} value={aspect}>{aspect}</option>)}
+            </select></label>
+          </div>
+          <p className="hint collage-gif-note">GIF는 클립보드 복사 대신 파일로 저장해 블로그에 올리세요.</p>
+        </section>}
         <div className="maker-footer">
           <div className="gif-output"><span>출력 폴더</span><span className="folder-name" title={outputFolder ?? undefined}>{outputFolder ?? '미지정 · 저장 시 선택'}</span></div>
         </div>
@@ -324,16 +593,40 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
     </div>
     {/* Only while shown: the editor's own strip uses the same classes and names. */}
     {active && !!photos.length && <section className="photo-list" aria-label="합칠 사진">
-      <div className="photo-nav"><h2>{cells.filter(cell => cell.photoId).length} / {cells.length}칸</h2></div>
+      <div className="photo-nav">
+        <h2>{tab === 'collage'
+          ? `${cells.filter(cell => cell.photoId).length} / ${cells.length}칸`
+          : gifOptions.mode === 'stopmotion'
+            ? `${gifIds.length} / ${PHOTO_GIF_MAX_PHOTOS}장`
+            : `${wipePair.filter(Boolean).length} / 2장`}</h2>
+      </div>
       <div className="photo-strip">
         {photos.map((item, index) => {
-          const used = cells.map((cell, at) => cell.photoId === item.id ? at + 1 : 0).filter(Boolean)
           const turn = turnOf(item.id)
+          let activeBadge: string
+          let pressed: boolean
+          if (tab === 'collage') {
+            const used = cells.map((cell, at) => cell.photoId === item.id ? at + 1 : 0).filter(Boolean)
+            pressed = used.length > 0
+            activeBadge = used.length ? `${used.join('·')}번 칸` : '안 씀'
+          } else if (gifOptions.mode === 'stopmotion') {
+            const pos = gifIds.indexOf(item.id)
+            pressed = pos >= 0
+            activeBadge = pos >= 0 ? `${pos + 1}번` : '안 씀'
+          } else {
+            const tags = [wipePair[0] === item.id ? 'BEFORE' : '', wipePair[1] === item.id ? 'AFTER' : ''].filter(Boolean)
+            pressed = tags.length > 0
+            activeBadge = tags.length ? tags.join('·') : '안 씀'
+          }
           return <div key={item.id} className="photo-cell">
-            <button className="photo-item" disabled={busy} aria-label={`사진 ${index + 1}: ${item.name}`} aria-pressed={used.length > 0} title={selected !== null ? `${selected + 1}번 칸에 넣기` : '빈 칸에 넣기'} onClick={() => choosePhoto(item.id)}>
+            <button className="photo-item" disabled={busy} aria-label={`사진 ${index + 1}: ${item.name}`} aria-pressed={pressed}
+              title={tab === 'collage' ? (selected !== null ? `${selected + 1}번 칸에 넣기` : '빈 칸에 넣기')
+                : gifOptions.mode === 'stopmotion' ? (pressed ? '스톱모션에서 빼기' : '스톱모션에 추가')
+                : `${wipeSlot === 0 ? 'BEFORE' : 'AFTER'} 사진으로 지정`}
+              onClick={() => choosePhoto(item.id)}>
               <img src={item.thumbnail} alt="" width="80" height="60" loading="lazy" data-turn={turn} style={turn ? { transform: `rotate(${turn * 90}deg)` } : undefined} />
               <span>{index + 1}. {item.name}</span>
-              <small>{used.length ? `${used.join('·')}번 칸` : '안 씀'}</small>
+              <small>{activeBadge}</small>
             </button>
           </div>
         })}

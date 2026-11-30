@@ -72,7 +72,7 @@ python3 -I scripts/convert-esdnet.py /tmp/demoire-dl/mix.pth /tmp/demoire-work/m
 - **비파괴 편집·합성 순서(`src/shared/scene.ts`, `src/renderer/ai-compose.ts`, `src/renderer/export.ts`)**:
   `원본(회전·수평) → AI 모아레 지우기 → AI 지우개 패치 → 보정 → AI 배경 제거 → 블러/모자이크/테이프 → 스티커 → 주석 → 글자 → 워터마크 → 프레임`.
   - 원본 해상도 출력(화면 프리뷰 캡처 금지), 원본 파일 불변, `MAX_AI_LAYER_PIXELS(48,000,000)` 한도 준수, 한 번의 undo(`Ctrl+Z`)와 90° 회전(`turnScene`) 지원.
-- **UI(`src/renderer/AiPanel.tsx`)**: 기존 AI 패널 세그먼트에 `모아레` 서브탭 추가, 작업 크기(`기본 (1024px)` / `세밀 (1536px)`), 타일 진행률 및 `취소` 버튼 제공.
+- **UI(`src/renderer/AiPanel.tsx`)**: 기존 AI 패널 세그먼트에 `모아레` 서브탭 추가, 작업 크기(`기본` 1024px / `세밀` 1536px — 버튼에는 짧은 이름만, px는 툴팁. 0.1.31: Windows 글꼴에서 패널 밖으로 넘치던 문제 수정, e2e가 넘침·글자 잘림 검사), 타일 진행률 및 `취소` 버튼 제공.
 
 ## 5. 검증 기록
 

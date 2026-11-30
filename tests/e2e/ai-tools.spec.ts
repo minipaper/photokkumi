@@ -369,6 +369,18 @@ test('온디맨드 AI 모델 다운로드·AI 지우개·AI 배경 제거(투명
   await expect(page.getByTestId('ai-model-card-esdnet')).toBeVisible()
   await page.getByTestId('ai-model-card-esdnet').getByRole('button', { name: /모델 다운로드/ }).click()
   await expect(page.getByTestId('ai-demoire-controls')).toBeVisible()
+  // 작업 크기 버튼이 패널 밖으로 삐져나오지 않는다(Windows 글꼴은 더 넓음 — 글자 넘침도 함께 검사)
+  const demoireOverflow = await page.getByTestId('ai-demoire-controls').evaluate(root => {
+    const box = root.getBoundingClientRect()
+    const group = root.querySelector('[role=radiogroup]') as HTMLElement
+    const buttons = [...group.querySelectorAll('button')]
+    return {
+      outside: [...root.querySelectorAll('*')].filter(el => el.getBoundingClientRect().right > box.right + 0.5).length,
+      clipped: buttons.filter(button => button.scrollWidth > button.clientWidth + 1).length
+    }
+  })
+  expect(demoireOverflow).toEqual({ outside: 0, clipped: 0 })
+  await expect(page.getByRole('radio', { name: '기본', exact: true })).toHaveAttribute('title', /1024px/)
 
   // 이전 배경 제거를 되돌려 순수 모아레 출력 픽셀 검증
   await page.locator('[data-testid=canvas-area]').focus()

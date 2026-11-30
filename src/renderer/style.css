@@ -942,6 +942,8 @@ dialog.emoticon-edit-dialog { width: min(320px, 90vw); padding: 14px; border: 1p
 .ai-progress-row button { height: 24px; padding: 0 8px; font-size: 11px; }
 .ai-fields { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .ai-fields .field-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.ai-fields .field-row .segmented { flex: 0 1 150px; min-width: 0; }
+.ai-fields .field-row .segmented button { min-width: 0; padding: 0 4px; }
 .ai-range { display: grid; grid-template-columns: 42px minmax(0, 1fr) 36px; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .ai-range input[type=range] { width: 100%; min-width: 0; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); }
 .ai-range .slider-value { text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text); }

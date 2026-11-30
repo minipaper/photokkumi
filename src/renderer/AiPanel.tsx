@@ -350,9 +350,10 @@ export function AiPanel({
                     role="radio"
                     aria-checked={demoireMaxSide === side}
                     disabled={busy || aiWorking}
+                    title={side === 1024 ? '긴 변 1024px로 분석 — 굵은 물결 줄무늬에 적합' : '긴 변 1536px로 분석 — 잔 격자무늬에 적합'}
                     onClick={() => onDemoireMaxSideChange(side)}
                   >
-                    {side === 1024 ? '기본 (1024px)' : '세밀 (1536px)'}
+                    {side === 1024 ? '기본' : '세밀'}
                   </button>
                 ))}
               </div>

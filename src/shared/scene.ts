@@ -4,6 +4,7 @@ import { NEUTRAL_ADJUSTMENTS, validAdjustments, type Adjustments } from './filte
 import { MAX_TEXTS, scaleText, validTextItem, type TextItem } from './text'
 import type { Crop } from './crop'
 import type { Turn } from './turn'
+import { isNoFrame, validPhotoFrame, type PhotoFrame } from './frame'
 import { MAX_SHAPES, SHAPE_STYLE_KEYS, validBackground, validShapeItem, type Palette, type ShapeItem, type ShapeStyle, type ThumbBackground } from './shapes'
 export const MAX_INSTANCES = 200
 export const MAX_DECODED_STICKER_PIXELS = 32_000_000
@@ -24,12 +25,24 @@ export interface Scene {
   turn?: Turn
   /** Tilt of the photo alone in degrees clockwise (see straighten.ts); undefined = level. Photo editor only. */
   straighten?: number
+  /** Photo border / Polaroid / EXIF frame (see frame.ts); undefined = no frame. Photo editor only. */
+  frame?: PhotoFrame
 }
 export interface SceneHistory { present: Scene; past: Scene[]; future: Scene[] }
 export const emptyHistory = (): SceneHistory => ({ present: { stickers: [], regions: [], shapes: [], texts: [], adjust: { ...NEUTRAL_ADJUSTMENTS }, selectedId: null }, past: [], future: [] })
 export function setAdjustments(scene: Scene, adjust: Adjustments): Scene {
   if (!validAdjustments(adjust)) throw new Error('보정 값은 -100~100 정수입니다.')
   return { ...scene, adjust: { ...adjust } }
+}
+export function setFrame(scene: Scene, frame: PhotoFrame | undefined): Scene {
+  if (frame !== undefined && !validPhotoFrame(frame)) throw new Error('프레임 설정을 확인하세요.')
+  if (isNoFrame(frame)) {
+    if (!scene.frame) return scene
+    const next: Scene = { ...scene }
+    delete next.frame
+    return next
+  }
+  return { ...scene, frame: { ...frame!, color: frame!.color.toLowerCase() } }
 }
 export const validStrength = (value: number) => Number.isInteger(value) && value >= 1 && value <= 100
 const validOptionalColor = (color: unknown) => color === undefined || validRegionColor(color)

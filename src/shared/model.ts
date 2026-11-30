@@ -7,6 +7,7 @@ import type { UpdateState } from './update'
 import type { ThumbSaveRequest } from './shapes'
 import type { CropRect } from './crop'
 import type { Turn } from './turn'
+import type { PhotoFrame } from './frame'
 import type { MakerItem, MakerRequest, MakerSaveReceipt } from './sticker-maker'
 import type { EmoticonTheme, UserEmoticon, UserEmoticonAddResult, UserEmoticonCharacter, UserEmoticonMetadata } from './emoticon'
 import type { CollageSaveRequest } from './collage'
@@ -73,7 +74,7 @@ export interface PhotoBatch { photos: PhotoInfo[]; rejected: string[] }
 export interface DropBatch extends PhotoBatch { videos: VideoRef[] }
 export interface SaveReceipt { name: string; folderLabel: string }
 /** `turn` is the photo's quarter turns clockwise; `crop` (turned photo pixels) is the saved part, without it the whole photo is saved. */
-export interface SaveRequest { photoId: string; png: Uint8Array; output: OutputSettings; crop?: CropRect; turn?: Turn }
+export interface SaveRequest { photoId: string; png: Uint8Array; output: OutputSettings; crop?: CropRect; turn?: Turn; frame?: PhotoFrame }
 export interface CloseResolution { requestId: string; action: 'close' | 'cancel' }
 export interface PhotoApi {
   onCloseRequested(callback: (requestId: string) => void): () => void

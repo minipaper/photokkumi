@@ -1,5 +1,5 @@
 import { DEFAULT_OUTPUT, outputSize, type OutputSettings } from '../shared/output'
-import { isColorRegionStyle, type BlurRegion, type StickerInstance } from '../shared/model'
+import { isColorRegionStyle, type BlurRegion, type PhotoExif, type StickerInstance } from '../shared/model'
 import { buildRegionPatch, drawColorRegion, regionPath } from './regions'
 import { renderAdjusted, releaseCanvas } from './filters'
 import { NEUTRAL_ADJUSTMENTS, type Adjustments } from '../shared/filters'
@@ -8,6 +8,8 @@ import { drawText, ensureTextFonts } from './text'
 import { drawShape } from './thumb'
 import type { ShapeItem } from '../shared/shapes'
 import { cropArea, type CropRect } from '../shared/crop'
+import { isNoFrame, type PhotoFrame } from '../shared/frame'
+import { drawFramedCanvas } from './frame-draw'
 /** PNG encoding runs in a worker: main-thread canvas encoding waits for idle time and stalled saves for seconds when the window was behind. */
 export function encodePng(bitmap: ImageBitmap): Promise<Uint8Array> {
   const worker = new Worker(new URL('./encode-worker.ts', import.meta.url), { type: 'module' })
@@ -21,8 +23,8 @@ export function encodePng(bitmap: ImageBitmap): Promise<Uint8Array> {
 export async function composePng(...args: Parameters<typeof composeBitmap>): Promise<Uint8Array> {
   return encodePng(await composeBitmap(...args))
 }
-/** The saved picture as a bitmap (photo → adjustments → regions → shapes → stickers → texts); the caller closes it. 사진 합치기 draws edited photos with it. */
-export async function composeBitmap(photo: ImageBitmap, instances: StickerInstance[], assets: ReadonlyMap<string, { bitmap: ImageBitmap }>, output: OutputSettings = DEFAULT_OUTPUT, regions: BlurRegion[] = [], adjust: Adjustments = NEUTRAL_ADJUSTMENTS, texts: TextItem[] = [], shapes: ShapeItem[] = [], crop?: CropRect): Promise<ImageBitmap> {
+/** The saved picture as a bitmap (photo → adjustments → regions → shapes → stickers → texts → frame); the caller closes it. 사진 합치기 draws edited photos with it. */
+export async function composeBitmap(photo: ImageBitmap, instances: StickerInstance[], assets: ReadonlyMap<string, { bitmap: ImageBitmap }>, output: OutputSettings = DEFAULT_OUTPUT, regions: BlurRegion[] = [], adjust: Adjustments = NEUTRAL_ADJUSTMENTS, texts: TextItem[] = [], shapes: ShapeItem[] = [], crop?: CropRect, frame?: PhotoFrame, exif?: PhotoExif): Promise<ImageBitmap> {
   // Fonts must be ready before drawing, or canvas silently falls back to another face.
   await ensureTextFonts(texts)
   const canvas = new OffscreenCanvas(1, 1)
@@ -76,6 +78,15 @@ export async function composeBitmap(photo: ImageBitmap, instances: StickerInstan
       context.rotate(text.rotation * Math.PI / 180)
       drawText(context, text)
       context.restore()
+    }
+    if (!isNoFrame(frame)) {
+      const framed = drawFramedCanvas(canvas, frame, exif)
+      try {
+        return framed.transferToImageBitmap()
+      } finally {
+        framed.width = 0
+        framed.height = 0
+      }
     }
     return canvas.transferToImageBitmap()
   } finally { canvas.width = 0; canvas.height = 0; releaseCanvas(adjusted) }

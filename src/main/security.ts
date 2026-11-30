@@ -1,6 +1,7 @@
 import { validOutput } from '../shared/output'
 import type { SaveRequest } from '../shared/model'
 import { validTurn } from '../shared/turn'
+import { validPhotoFrame } from '../shared/frame'
 import { MAX_OUTPUT_BYTES } from './images'
 const validCropShape = (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 4
   && ['x', 'y', 'width', 'height'].every(key => Number.isInteger((value as Record<string, unknown>)[key]))
@@ -37,9 +38,10 @@ export function validSaveRequest(value: unknown): value is SaveRequest {
   const keys = Object.keys(request)
   // crop is checked against the photo's size in the save handler; here only its shape. turn is 1–3 quarter turns when present.
   const optional = keys.filter(key => key !== 'photoId' && key !== 'png' && key !== 'output')
-  if (keys.length !== 3 + optional.length || !optional.every(key => key === 'crop' || key === 'turn')) return false
+  if (keys.length !== 3 + optional.length || !optional.every(key => key === 'crop' || key === 'turn' || key === 'frame')) return false
   if ('crop' in request && !validCropShape(request.crop)) return false
   if ('turn' in request && (request.turn === undefined || !validTurn(request.turn))) return false
+  if ('frame' in request && !validPhotoFrame(request.frame)) return false
   return keys.includes('photoId') && keys.includes('png') && keys.includes('output') && typeof request.photoId === 'string'
     && request.photoId.length === 36 && request.png instanceof Uint8Array && validOutput(request.output)
 }

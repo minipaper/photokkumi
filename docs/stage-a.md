@@ -14,7 +14,7 @@
 - Electron 45.2.1 / electron-vite 6.0.0 / Vite 8.3.5 / React 19.3.1 / react-konva 19.3.2 / Konva 10.9.1. npm registry의 실제 engines/peerDependencies 확인 후 lockfile 고정. Node 24.22.2 LTS를 `.nvmrc` 및 개발 의존성에 고정했다. 호스트 Node 25.8.2 대신 npm 스크립트는 로컬 Node 24를 사용한다.
 - renderer는 로컬 `app://bundle` 정적 HTML/JS/CSS만 로드한다. CSP, sandbox, context isolation, Node 차단, navigation/window.open/권한 요청 차단을 설정했다. 개발 서버와 HMR 예외는 개발 빌드에만 있다.
 - preload는 사진 선택/PNG 선택/PNG 저장 3개 API만 노출한다. 파일 대화상자 결과를 main 내부 ID에 매핑한다. 임의 경로나 범용 파일 읽기를 허용하지 않는다. ID·payload·sender·main frame·정확한 URL·동시 요청을 검증한다.
-- 입력은 magic/header → 픽셀 제한 → 실제 디코드 순으로 검증한다. 고정 크기 읽기로 파일 증가 경합 시 할당량을 제한한다. 32 MiB / 사진 16,000,000px / 스티커 4,000,000px / 한 변 8,192px. PNG 출력은 80 MiB 제한이다. 이미지 방향은 Chromium ImageBitmap에서 한 번 적용한다.
+- 입력은 magic/header → 픽셀 제한 → 실제 디코드 순으로 검증한다. 고정 크기 읽기로 파일 증가 경합 시 할당량을 제한한다. 32 MiB / 사진 작업용·출력 16,000,000px(이후 고해상도 폰 사진 대응으로 JPG/PNG/HEIC 입력은 50,000,000px·한 변 16,384px까지 받아 16,000,000px·한 변 8,192px 작업용 사본으로 축소, 세부는 [HEIC 및 큰 사진 기록](./heic.md)) / 스티커 4,000,000px / 한 변 8,192px. PNG 출력은 80 MiB 제한이다. 이미지 방향은 Chromium ImageBitmap에서 한 번 적용한다(작업용 사본을 만들 때는 사본에 EXIF 방향을 한 번만 미리 적용하고 EXIF 태그 없이 저장한다).
 - 미리보기는 원본 좌표에 fit 배율만 적용한다. Transformer scale을 실제 width/height로 환산하고 scale=1로 초기화한다. 저장은 별도 원본 크기 Canvas를 사용하고 PNG로 인코딩한다. main에서 원본 ID/크기/PNG 디코드를 다시 검사하고 픽셀만 재인코딩한다.
 - 임시 파일을 `wx`로 생성·쓰기·fsync한 뒤 같은 폴더에서 exclusive hard link로 최종 이름을 확정한다. 이름 경합과 원본/기존 파일 덮어쓰기를 막는다. `finally`에서 임시 파일 정리를 시도한다. 정상 취소·쓰기 실패 시 편집 상태를 유지한다. 하드 링크가 없는 FAT/exFAT 등은 현재 지원하지 않는다. 전원 중단 시 임시 파일 복구/정리는 후속 과제다.
 - 한 장의 세션만 지원한다. 스티커 선택을 다시 하면 기존 하나를 교체한다. 라이브러리·다중 사진·undo/redo·미저장 종료 확인은 단계 B/C로 남겼다. 사진 교체 버튼은 첫 사진을 연 뒤 비활성화한다.

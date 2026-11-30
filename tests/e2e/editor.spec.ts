@@ -372,6 +372,91 @@ test('HEIC: 아이폰 사진을 열어 원본 그대로 두고 저장하며, Dis
   await expect.poll(async () => readdir(cache).then(() => 'exists', () => 'gone')).toBe('gone')
 })
 
+test('큰 사진(JPG·PNG): 16MP 초과는 작업용 사본으로 축소·방향 1회 적용·알파 보존하고 50MP 초과는 거부한다', async () => {
+  const bigJpg = join(directory, '폰사진.jpg')
+  const bigPng = join(directory, '투명큰사진.png')
+  const hugeJpg = join(directory, '초대형.jpg')
+  // Generate large test images at runtime in the temp directory (never committed as fixtures).
+  await app.evaluate(async ({ nativeImage }, paths) => {
+    const fs = process.getBuiltinModule('node:fs/promises') as typeof import('node:fs/promises')
+    // 5000x4000 (20MP) BGRA: left half red (R=220,G=40,B=40), right half green (R=40,G=200,B=40).
+    const w1 = 5000, h1 = 4000
+    const buf1 = Buffer.alloc(w1 * h1 * 4)
+    const row1 = Buffer.alloc(w1 * 4)
+    for (let x = 0; x < w1; x++) {
+      const o = x * 4
+      if (x < w1 / 2) { row1[o] = 40; row1[o + 1] = 40; row1[o + 2] = 220; row1[o + 3] = 255 }
+      else { row1[o] = 40; row1[o + 1] = 200; row1[o + 2] = 40; row1[o + 3] = 255 }
+    }
+    for (let y = 0; y < h1; y++) row1.copy(buf1, y * w1 * 4)
+    const encodedJpg = nativeImage.createFromBitmap(buf1, { width: w1, height: h1 }).toJPEG(95)
+    // Inject EXIF APP1 with orientation=6 (90° CW -> portrait 4000x5000, top red / bottom green).
+    const exif = Buffer.from('45786966000049492a0008000000010012010300010000000600000000000000', 'hex')
+    const app1 = Buffer.alloc(4); app1[0] = 0xff; app1[1] = 0xe1; app1.writeUInt16BE(exif.length + 2, 2)
+    await fs.writeFile(paths.bigJpg, Buffer.concat([encodedJpg.subarray(0, 2), app1, exif, encodedJpg.subarray(2)]))
+
+    // 5712x4284 (24.5MP) PNG with alpha: left half opaque blue, right half fully transparent.
+    const w2 = 5712, h2 = 4284
+    const buf2 = Buffer.alloc(w2 * h2 * 4)
+    const row2 = Buffer.alloc(w2 * 4)
+    for (let x = 0; x < w2 / 2; x++) {
+      const o = x * 4
+      row2[o] = 220; row2[o + 1] = 80; row2[o + 2] = 40; row2[o + 3] = 255
+    }
+    for (let y = 0; y < h2; y++) row2.copy(buf2, y * w2 * 4)
+    await fs.writeFile(paths.bigPng, nativeImage.createFromBitmap(buf2, { width: w2, height: h2 }).toPNG())
+
+    // 8000x7000 (56MP > 50MP) minimal JPEG header to verify 50MP rejection without huge allocation.
+    const jfif = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00])
+    const sof0 = Buffer.from([0xff, 0xc0, 0x00, 0x11, 0x08, (7000 >> 8) & 0xff, 7000 & 0xff, (8000 >> 8) & 0xff, 8000 & 0xff, 0x03, 0x01, 0x11, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01])
+    await fs.writeFile(paths.hugeJpg, Buffer.concat([jfif, sof0, Buffer.from([0xff, 0xda, 0x00, 0x0c, 0x03, 0x01, 0x00, 0x02, 0x11, 0x03, 0x11, 0x00, 0x3f, 0x00, 0xff, 0xd9])]))
+  }, { bigJpg, bigPng, hugeJpg })
+
+  const hash = async (path: string) => createHash('sha256').update(await readFile(path)).digest('hex')
+  const before = await Promise.all([bigJpg, bigPng].map(hash))
+
+  await select([bigJpg, bigPng])
+  await page.getByRole('button', { name: '사진 열기', exact: true }).click()
+  await expect(page.getByRole('button', { name: '사진 1: 폰사진.jpg', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: /^사진 \d+:/ })).toHaveCount(2)
+  await expect(page.getByRole('status')).toContainText('큰 사진 2장 1,600만 화소로 축소')
+
+  const cache = join(directory, 'profile', 'converted')
+  expect(await readdir(cache)).toHaveLength(2)
+
+  // Thumbnail of orientation=6 photo must be portrait (height > width).
+  const thumbDims = await page.locator('.photo-item img').first().evaluate(img => [(img as HTMLImageElement).naturalWidth, (img as HTMLImageElement).naturalHeight])
+  expect(thumbDims[1]).toBeGreaterThan(thumbDims[0])
+
+  // Save big JPG: 5000x4000 -> fitPixels 4472x3577 -> orientation 6 -> 3577x4472, top red / bottom green.
+  await save()
+  const savedJpg = await output('폰사진_kkumi.png')
+  expect([savedJpg.width, savedJpg.height]).toEqual([3577, 4472])
+  expect(pixel(savedJpg, 1788, 500)[0]).toBeGreaterThan(200)
+  expect(pixel(savedJpg, 1788, 500)[1]).toBeLessThan(70)
+  expect(pixel(savedJpg, 1788, 3900)[1]).toBeGreaterThan(180)
+  expect(pixel(savedJpg, 1788, 3900)[0]).toBeLessThan(70)
+
+  // Save 24.5MP alpha PNG: 5712x4284 -> 4618x3464, left blue opaque / right transparent.
+  await page.getByRole('button', { name: '사진 2: 투명큰사진.png', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('투명큰사진.png · 편집 중')
+  await save()
+  const savedPng = await output('투명큰사진_kkumi.png')
+  expect([savedPng.width, savedPng.height]).toEqual([4618, 3464])
+  expect(pixel(savedPng, 500, 1700)[2]).toBeGreaterThan(200)
+  expect(pixel(savedPng, 500, 1700)[3]).toBe(255)
+  expect(pixel(savedPng, 4100, 1700)[3]).toBe(0)
+
+  // Originals untouched (SHA-256 identical).
+  expect(await Promise.all([bigJpg, bigPng].map(hash))).toEqual(before)
+
+  // >50MP photo is rejected with clear resolution error, keeping existing photos intact.
+  await select([hugeJpg])
+  await page.getByRole('button', { name: '사진 열기', exact: true }).click()
+  await expect(page.getByRole('alert')).toContainText('해상도')
+  await expect(page.getByRole('button', { name: /^사진 \d+:/ })).toHaveCount(2)
+})
+
 async function requestClose(quit = false) {
   await app.evaluate(({ BrowserWindow, app }, shouldQuit) => {
     setTimeout(() => { if (shouldQuit) app.quit(); else BrowserWindow.getAllWindows()[0]?.close() }, 0)

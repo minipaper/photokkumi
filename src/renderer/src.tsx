@@ -1110,7 +1110,9 @@ function App() {
     if (result.value) await acceptBatch(result.value, [])
   })
   async function acceptBatch(imported: PhotoInfo[], rejected: string[]) {
-    const added = imported.filter(item => !sessions.current.has(item.id)).length
+    const addedItems = imported.filter(item => !sessions.current.has(item.id))
+    const added = addedItems.length
+    const downscaled = addedItems.filter(item => item.downscaled).length
     for (const item of imported) if (!sessions.current.has(item.id)) sessions.current.set(item.id, createPhotoSession())
     setPhotos(current => {
       const byId = new Map(imported.map(item => [item.id, item]))
@@ -1120,7 +1122,8 @@ function App() {
     })
     if (added) setSortMode(null)
     if (!activeId.current && imported[0]) await activatePhoto(imported[0].id)
-    setStatus(`사진 ${added}장 추가 · 전체 ${imported.length}장.${rejected.length ? ` 지원하지 않거나 읽을 수 없는 파일 ${rejected.length}개 제외: ${rejected.slice(0, 3).join(', ')}${rejected.length > 3 ? ' 외' : ''}` : ''}`)
+    const resizedNote = downscaled ? ` (큰 사진 ${downscaled}장 1,600만 화소로 축소)` : ''
+    setStatus(`사진 ${added}장 추가 · 전체 ${imported.length}장.${resizedNote}${rejected.length ? ` 지원하지 않거나 읽을 수 없는 파일 ${rejected.length}개 제외: ${rejected.slice(0, 3).join(', ')}${rejected.length > 3 ? ' 외' : ''}` : ''}`)
   }
   const handleExtractedFrame = (extracted: ExtractedFrameResult) => run(async () => {
     for (const item of extracted.photos) if (!sessions.current.has(item.id)) sessions.current.set(item.id, createPhotoSession())

@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import type { ExtractedFrameResult, ImageAsset, PictureFile, Result, SaveRequest, SaveReceipt } from '../shared/model'
 import { imageSize } from 'image-size'
 import { orientThumbnail } from '../shared/thumbnail'
-import { inspectImage, MAX_FILE_BYTES, MAX_OUTPUT_BYTES, MAX_PIXELS } from './images'
+import { extractIccProfile, inspectImage, inspectPhotoInput, MAX_FILE_BYTES, MAX_OUTPUT_BYTES, MAX_PIXELS, MAX_SIDE, orientBitmap } from './images'
 import { decodeHeicInWorker, fitPixels, withIccProfile } from './heic'
 import heicWorker from './heic-worker?modulePath'
 import { publishUnique, saveUnique, SaveCleanupError } from './files'
@@ -58,16 +58,43 @@ const userEmoticons = new UserEmoticonStore(app.getPath('userData'), normalizePn
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
 app.enableSandbox()
 let win: BrowserWindow | null = null
-/** Converted HEIC copies live here only while the app runs (cleared at start and quit; single-instance lock). */
+/** Working copies (HEIC and downscaled >16MP JPG/PNG) live here only while the app runs (cleared at start and quit; single-instance lock). */
 const convertedDirectory = join(app.getPath('userData'), 'converted')
 /** HEIC → JPEG (quality 95, ICC kept) shrunk to the photo pixel limit; PNG when the HEIC has transparency. */
-async function convertHeic(bytes: Uint8Array): Promise<Buffer> {
+async function convertHeic(bytes: Uint8Array): Promise<{ bytes: Buffer; downscaled: boolean }> {
   const decoded = await decodeHeicInWorker(heicWorker, bytes)
   let image = nativeImage.createFromBitmap(Buffer.from(decoded.pixels.buffer, decoded.pixels.byteOffset, decoded.pixels.byteLength), { width: decoded.width, height: decoded.height })
-  const size = fitPixels(decoded.width, decoded.height, MAX_PIXELS, 8192)
-  if (size.width !== decoded.width || size.height !== decoded.height) image = image.resize({ ...size, quality: 'best' })
+  const size = fitPixels(decoded.width, decoded.height, MAX_PIXELS, MAX_SIDE)
+  const downscaled = size.width !== decoded.width || size.height !== decoded.height
+  if (downscaled) image = image.resize({ ...size, quality: 'best' })
   if (image.isEmpty()) throw new Error('HEIC 사진을 읽지 못했습니다.')
-  return decoded.alpha ? image.toPNG() : withIccProfile(image.toJPEG(95), decoded.icc)
+  return { bytes: decoded.alpha ? image.toPNG() : withIccProfile(image.toJPEG(95), decoded.icc), downscaled }
+}
+/** Oversized (>16MP or >8192px) JPG/PNG → ≤16MP working copy with EXIF orientation baked in once, ICC kept, alpha PNG preserved. */
+function downscalePhoto(bytes: Uint8Array): Buffer {
+  const input = inspectPhotoInput(bytes)
+  let image = nativeImage.createFromBuffer(Buffer.from(bytes))
+  if (image.isEmpty()) throw new Error('사진을 읽지 못했습니다.')
+  const raw = image.getSize()
+  if (!raw.width || !raw.height) throw new Error('사진을 읽지 못했습니다.')
+  const size = fitPixels(raw.width, raw.height, MAX_PIXELS, MAX_SIDE)
+  if (size.width !== raw.width || size.height !== raw.height) image = image.resize({ ...size, quality: 'best' })
+  if (image.isEmpty()) throw new Error('사진을 축소하지 못했습니다.')
+  const resized = image.getSize()
+  let alpha = false
+  if (input.orientation !== 1 || input.mime === 'image/png') {
+    const bitmap = image.toBitmap()
+    if (input.mime === 'image/png') {
+      for (let i = 3; i < bitmap.length; i += 4) if (bitmap[i] < 255) { alpha = true; break }
+    }
+    if (input.orientation !== 1) {
+      const oriented = orientBitmap(bitmap, resized.width, resized.height, input.orientation)
+      image = nativeImage.createFromBitmap(Buffer.from(oriented.bytes), { width: oriented.width, height: oriented.height })
+      if (image.isEmpty()) throw new Error('사진 방향을 적용하지 못했습니다.')
+    }
+  }
+  if (alpha) return image.toPNG()
+  return withIccProfile(image.toJPEG(95), extractIccProfile(bytes))
 }
 const photos = new PhotoStore(bytes => {
   const image = nativeImage.createFromBuffer(bytes)
@@ -77,7 +104,7 @@ const photos = new PhotoStore(bytes => {
   const dimensions = small.getSize()
   const oriented = orientThumbnail(small.toBitmap(), dimensions.width, dimensions.height, imageSize(bytes).orientation ?? 1)
   return nativeImage.createFromBitmap(Buffer.from(oriented.bytes), { width: oriented.width, height: oriented.height }).toDataURL()
-}, { directory: convertedDirectory, convert: convertHeic })
+}, { directory: convertedDirectory, convert: convertHeic, downscale: downscalePhoto })
 photos.onProgress = (done, total) => win?.webContents.send('photo:progress', { done, total })
 const outputStore = new OutputStore(app.getPath('userData'))
 // Output folder, last photo folder and window placement survive restarts (userData/prefs.json).

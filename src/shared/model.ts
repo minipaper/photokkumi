@@ -37,7 +37,7 @@ export interface PhotoExif {
   exposureTime?: string
   iso?: number
 }
-export interface PhotoInfo extends Omit<ImageAsset, 'bytes'> { thumbnail: string; exif?: PhotoExif }
+export interface PhotoInfo extends Omit<ImageAsset, 'bytes'> { thumbnail: string; exif?: PhotoExif; downscaled?: boolean }
 export interface Placement {
   x: number
   y: number

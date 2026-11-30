@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   COLLAGE_LAYOUTS, COLLAGE_MAX_PIXELS, COLLAGE_MAX_SIDE, DEFAULT_AFTER_LABEL, DEFAULT_BEFORE_LABEL, DEFAULT_COLLAGE, DEFAULT_VIEW,
-  MAX_COMPARE_LABEL, STACK_MAX, arrangeCells, cellCount, compareLabels, coverSource, panView,
+  DEFAULT_LABEL_BACKGROUND, DEFAULT_LABEL_COLOR, DEFAULT_LABEL_FONT, MAX_COMPARE_LABEL, STACK_MAX, arrangeCells, cellCount, centeredBaseline,
+  compareLabels, coverSource, panView,
   placePhoto, planCollage, removeCell, swapCells, validCollageOptions, validCollageSaveRequest, zoomView, type CollageCell, type CollageOptions, type Rect
 } from '../src/shared/collage'
 
@@ -168,8 +169,9 @@ describe('설정·저장 요청 검증', () => {
     expect(validCollageOptions({ ...DEFAULT_COLLAGE, layout: 'before-after' })).toBe(true)
     expect(validCollageOptions({ ...DEFAULT_COLLAGE, layout: 'before-after', showLabels: true, beforeLabel: '보정 전', afterLabel: '보정 후' })).toBe(true)
     expect(validCollageOptions({ ...DEFAULT_COLLAGE, showLabels: false, beforeLabel: '', afterLabel: 'A'.repeat(MAX_COMPARE_LABEL) })).toBe(true)
-    expect(compareLabels(DEFAULT_COLLAGE)).toEqual({ showLabels: true, beforeLabel: DEFAULT_BEFORE_LABEL, afterLabel: DEFAULT_AFTER_LABEL })
-    expect(compareLabels({ showLabels: false, beforeLabel: '전', afterLabel: '후' })).toEqual({ showLabels: false, beforeLabel: '전', afterLabel: '후' })
+    const look = { font: DEFAULT_LABEL_FONT, color: DEFAULT_LABEL_COLOR, background: DEFAULT_LABEL_BACKGROUND }
+    expect(compareLabels(DEFAULT_COLLAGE)).toEqual({ showLabels: true, beforeLabel: DEFAULT_BEFORE_LABEL, afterLabel: DEFAULT_AFTER_LABEL, ...look })
+    expect(compareLabels({ showLabels: false, beforeLabel: '전', afterLabel: '후' })).toEqual({ showLabels: false, beforeLabel: '전', afterLabel: '후', ...look })
     expect(validCollageOptions({ ...DEFAULT_COLLAGE, showLabels: 'yes' })).toBe(false)
     expect(validCollageOptions({ ...DEFAULT_COLLAGE, beforeLabel: 'A'.repeat(MAX_COMPARE_LABEL + 1) })).toBe(false)
     expect(validCollageOptions({ ...DEFAULT_COLLAGE, afterLabel: 123 })).toBe(false)
@@ -190,5 +192,23 @@ describe('설정·저장 요청 검증', () => {
     expect(validCollageSaveRequest({ ...request, width: 8000, height: 8000 })).toBe(false)
     expect(validCollageSaveRequest({ ...request, width: 10.5 })).toBe(false)
     expect(validCollageSaveRequest({ ...request, path: '/etc' })).toBe(false)
+  })
+})
+
+describe('비포/애프터 라벨 모양', () => {
+  it('글꼴·색은 앱 내장 글꼴과 #rrggbb만 쓰고, 잘못된 값은 기본값으로', () => {
+    expect(compareLabels({ labelFont: 'jua', labelColor: '#FFEE00', labelBackground: '#000000' })).toMatchObject({ font: 'jua', color: '#FFEE00', background: '#000000' })
+    expect(compareLabels({ labelFont: 'system:Arial', labelColor: 'red', labelBackground: '#12345' }))
+      .toMatchObject({ font: DEFAULT_LABEL_FONT, color: DEFAULT_LABEL_COLOR, background: DEFAULT_LABEL_BACKGROUND })
+  })
+  it('글자 잉크 상자를 라벨 높이 가운데에 둔다 (위·아래 여백 같음)', () => {
+    // Hangul at 36 px: ink 30 px above the baseline, 3 px below, in a 56 px pill starting at y = 10.
+    const baseline = centeredBaseline(10, 56, 30, 3)
+    expect(baseline - 30 - 10).toBeCloseTo(10 + 56 - (baseline + 3), 9)
+    // Caps only (no descent), a deep descender and a glyph that ends above the baseline stay centered too.
+    for (const [ascent, descent] of [[25, 0], [15.6, 5.6], [22, -1.4]]) {
+      const y = centeredBaseline(0, 40, ascent, descent)
+      expect(y - ascent).toBeCloseTo(40 - (y + descent), 9)
+    }
   })
 })

@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   DEFAULT_PHOTO_GIF, PHOTO_GIF_ASPECTS, PHOTO_GIF_DELAYS, PHOTO_GIF_MAX_FPS, PHOTO_GIF_MAX_FRAME_BYTES,
   PHOTO_GIF_MAX_FRAMES, PHOTO_GIF_MAX_PHOTOS, PHOTO_GIF_MAX_TOTAL_BYTES, PHOTO_GIF_MIN_FPS, PHOTO_GIF_WIDTHS,
-  WIPE_FRAME_COUNT, photoGifArgs, photoGifSize, stopmotionSchedule, validPhotoGifOptions, validPhotoGifRequest, wipeProgress
+  WIPE_FRAME_COUNT, WIPE_SPEEDS, photoGifArgs, photoGifSize, stopmotionSchedule, validPhotoGifOptions, validPhotoGifRequest, wipeFps, wipeProgress,
+  withGifDefaults
 } from '../src/shared/photo-gif'
 
 const validId = '11111111-2222-4333-8444-555555555555'
@@ -73,6 +74,35 @@ describe('움짤 GIF 설정·IPC 요청 검증', () => {
     expect(validPhotoGifOptions({ ...DEFAULT_PHOTO_GIF, aspect: '21:9' })).toBe(false)
     expect(validPhotoGifOptions({ ...DEFAULT_PHOTO_GIF, beforeLabel: 'x'.repeat(21) })).toBe(false)
     expect(validPhotoGifOptions({ ...DEFAULT_PHOTO_GIF, extra: true })).toBe(false)
+    // Speed and label look
+    expect(validPhotoGifOptions({ ...DEFAULT_PHOTO_GIF, wipeSpeed: 'fast', labelFont: 'dohyeon', labelColor: '#ffff00', labelBackground: '#000000' })).toBe(true)
+    expect(validPhotoGifOptions({ ...DEFAULT_PHOTO_GIF, wipeSpeed: 'turbo' })).toBe(false)
+    expect(validPhotoGifOptions({ ...DEFAULT_PHOTO_GIF, labelFont: 'system:Arial' })).toBe(false)
+    expect(validPhotoGifOptions({ ...DEFAULT_PHOTO_GIF, labelFont: 'nope' })).toBe(false)
+    expect(validPhotoGifOptions({ ...DEFAULT_PHOTO_GIF, labelColor: 'white' })).toBe(false)
+    expect(validPhotoGifOptions({ ...DEFAULT_PHOTO_GIF, labelBackground: '#0000' })).toBe(false)
+  })
+
+  it('이전 버전에 저장된 설정(속도·라벨 모양 없음)도 그대로 읽고 기본값을 채운다', () => {
+    const saved = { mode: 'wipe', delayMs: 800, width: 720, aspect: '1:1', showLabels: true, beforeLabel: '이전', afterLabel: '이후' }
+    expect(validPhotoGifOptions(saved)).toBe(true)
+    expect(withGifDefaults(saved as never)).toEqual({ ...DEFAULT_PHOTO_GIF, ...saved })
+    expect(validPhotoGifOptions({ ...saved, afterLabel: undefined })).toBe(false)
+  })
+
+  it('막대 속도는 프레임 수를 바꾸지 않고 FPS만 바꿔 용량 한도 안에 머문다', () => {
+    expect(WIPE_SPEEDS.map(item => item.id)).toEqual(['slow', 'normal', 'fast'])
+    expect(wipeFps('normal')).toBe(12)
+    const seconds = WIPE_SPEEDS.map(item => WIPE_FRAME_COUNT / item.fps)
+    expect(seconds[0]).toBeGreaterThan(seconds[1])
+    expect(seconds[1]).toBeGreaterThan(seconds[2])
+    for (const item of WIPE_SPEEDS) {
+      expect(item.fps).toBeGreaterThanOrEqual(PHOTO_GIF_MIN_FPS)
+      expect(item.fps).toBeLessThanOrEqual(PHOTO_GIF_MAX_FPS)
+      // GIF frame delays are whole 1/100 s steps; browsers slow down delays under 2/100 s.
+      expect(100 / item.fps).toBeGreaterThanOrEqual(2)
+      expect(validPhotoGifRequest({ firstPhotoId: validId, mode: 'wipe', fps: item.fps, frames: Array.from({ length: WIPE_FRAME_COUNT }, () => sampleFrame) })).toBe(true)
+    }
   })
 
   it('validPhotoGifRequest: 정상 요청 허용, 범위 초과·악성 입력 거부', () => {

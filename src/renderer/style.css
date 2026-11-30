@@ -582,9 +582,12 @@ aside .thumb-panel[aria-label=꾸미기] { flex: none; max-height: 52%; border-b
   .sticker-use img { width: 44px; height: 44px; }
 }
 @media (max-height: 640px) {
-  .annotation-panel { gap: 6px; padding: 8px 10px; }
-  .annotation-tools button { height: 28px; }
-  .annotation-list { max-height: 54px; }
+  .annotation-panel { gap: 4px; padding: 6px 8px; }
+  .annotation-tools { gap: 4px; }
+  .annotation-tools button { height: 25px; }
+  .annotation-fields { gap: 5px; padding: 6px 8px; }
+  .annotation-list { max-height: 46px; }
+  .annotation-hint { font-size: 11px; line-height: 1.3; }
   .frame-panel { gap: 6px; padding: 8px 10px; }
   .frame-fields { gap: 6px; padding: 8px; }
   .frame-styles button { height: 26px; font-size: 11.5px; }

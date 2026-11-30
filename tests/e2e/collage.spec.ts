@@ -59,6 +59,15 @@ function labelPadding(image: { width: number; data: Uint8Array | Buffer }, [x0, 
   expect(Number.isFinite(pillTop) && Number.isFinite(textTop)).toBe(true)
   return { top: textTop - pillTop, bottom: pillBottom - textBottom }
 }
+/** Opens the layout list (count tab `group`), picks `name`, and closes the list again. */
+async function chooseLayout(name: string, group?: string) {
+  const pick = page.getByRole('button', { name: /^레이아웃:/ })
+  if (await pick.getAttribute('aria-expanded') !== 'true') await pick.click()
+  if (group) await page.getByRole('radiogroup', { name: '사진 장수' }).getByRole('radio', { name: group, exact: true }).click()
+  await page.getByRole('radiogroup', { name: '레이아웃', exact: true }).getByRole('radio', { name, exact: true }).click()
+  await pick.click()
+  await expect(pick).toHaveAttribute('aria-label', `레이아웃: ${name}`)
+}
 
 test.beforeEach(async () => {
   errors.length = 0
@@ -103,7 +112,7 @@ test('사진 합치기: 2×2·세로 이어붙이기 저장 픽셀, 편집 반�
 
   await page.getByRole('tab', { name: '사진 합치기' }).click()
   await expect(page.getByRole('tab', { name: '사진 합치기' })).toHaveAttribute('aria-selected', 'true')
-  await expect(page.getByRole('radio', { name: '4장 2×2' })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('button', { name: '레이아웃: 4장 2×2' })).toBeVisible()
   const saveButton = page.getByRole('button', { name: '합친 사진 저장' })
   await expect(saveButton).toBeEnabled()
   await expect(page.getByRole('button', { name: /^칸 1: 1 빨강/ })).toBeVisible()
@@ -153,7 +162,7 @@ test('사진 합치기: 2×2·세로 이어붙이기 저장 픽셀, 편집 반�
   await page.getByRole('button', { name: '⇄ 다른 칸과 바꾸기' }).click()
   await page.getByRole('button', { name: /^칸 4:/ }).click()
   await expect(page.getByRole('button', { name: /^칸 1: 4 노랑/ })).toBeVisible()
-  await page.getByRole('radio', { name: '세로 이어붙이기' }).click()
+  await chooseLayout('세로 이어붙이기')
   await page.getByRole('spinbutton', { name: '간격', exact: true }).fill('10')
   await page.getByRole('checkbox', { name: /바깥 여백/ }).uncheck()
   await page.getByRole('radio', { name: '배경색: 흰색' }).click()
@@ -238,6 +247,116 @@ test('사진 합치기: 2×2·세로 이어붙이기 저장 픽셀, 편집 반�
   expect(await Promise.all(paths.map(async path => hash(await readFile(path))))).toEqual(before)
 })
 
+test('사선·만화 컷 레이아웃: 레이아웃 고르기, 사선 칸 누르기, 미리보기·저장 픽셀, 최소 창', async () => {
+  const files: [string, Buffer][] = [
+    ['1 빨강.png', makePng(1000, 1000, () => [...RED, 255])],
+    ['2 파랑.png', makePng(1000, 1000, () => [...BLUE, 255])],
+    ['3 초록.png', makePng(1000, 1000, () => [...GREEN, 255])]
+  ]
+  const paths = files.map(([name]) => join(directory, name))
+  for (const [index, [, bytes]] of files.entries()) await writeFile(paths[index], bytes)
+  const before = await Promise.all(paths.map(async path => hash(await readFile(path))))
+  const output = join(directory, '결과')
+  await mkdir(output)
+  await select(paths); await page.getByRole('button', { name: '사진 열기', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^사진 3:/ })).toBeVisible()
+  await page.getByRole('tab', { name: '사진 합치기' }).click()
+
+  // The list opens on the current layout's count tab (2×2 → 4장) with generated icons; every count tab has layouts.
+  const pick = page.getByRole('button', { name: /^레이아웃:/ })
+  await pick.click()
+  await expect(pick).toHaveAttribute('aria-expanded', 'true')
+  const groups = page.getByRole('radiogroup', { name: '사진 장수' })
+  await expect(groups.getByRole('radio', { name: '4장', exact: true })).toHaveAttribute('aria-checked', 'true')
+  const list = page.getByRole('radiogroup', { name: '레이아웃', exact: true })
+  for (const group of ['2장', '3장', '4장', '5장', '6장', '7장+']) {
+    await groups.getByRole('radio', { name: group, exact: true }).click()
+    expect(await list.getByRole('radio').count(), group).toBeGreaterThanOrEqual(5)
+    expect(await list.locator('svg polygon, svg rect').count()).toBeGreaterThan(10)
+  }
+  await page.keyboard.press('Escape')
+  await expect(pick).toHaveAttribute('aria-expanded', 'false')
+  await chooseLayout('2장 대각선', '2장')
+
+  await page.getByRole('spinbutton', { name: '간격', exact: true }).fill('20')
+  await page.getByRole('checkbox', { name: /바깥 여백/ }).uncheck()
+  await page.getByRole('radio', { name: '배경색: 검정' }).click()
+  await page.getByRole('radio', { name: 'PNG' }).click()
+  await expect(page.getByTestId('collage-size')).toHaveText('1080 × 1080 px · PNG')
+
+  // Both cells' boxes cover the whole picture; only the triangle under the pointer takes the click.
+  const frame = (await page.locator('.collage-frame').boundingBox())!
+  await page.mouse.click(frame.x + frame.width * 0.8, frame.y + frame.height * 0.8)
+  await expect(page.getByRole('button', { name: /^칸 2:/ })).toHaveAttribute('aria-pressed', 'true')
+  await page.mouse.click(frame.x + frame.width * 0.2, frame.y + frame.height * 0.2)
+  await expect(page.getByRole('button', { name: /^칸 1:/ })).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('Escape')
+
+  // The preview canvas shows the same split as the saved file.
+  await expect.poll(() => page.evaluate(() => {
+    const canvas = document.querySelector('canvas[aria-label="합친 사진 미리보기"]') as HTMLCanvasElement
+    const context = canvas.getContext('2d')!
+    return [[0.2, 0.2], [0.8, 0.8], [0.5, 0.5]].map(([x, y]) => [...context.getImageData(Math.round(canvas.width * x), Math.round(canvas.height * y), 1, 1).data.slice(0, 3)])
+  })).toEqual([RED, BLUE, [0, 0, 0]])
+
+  await select(output)
+  const saveButton = page.getByRole('button', { name: '합친 사진 저장' })
+  await saveButton.click()
+  await expect(page.getByRole('status')).toContainText('합친 사진 저장 완료 · 1 빨강_collage.png')
+  const diagonal = PNG.sync.read(await readFile(join(output, '1 빨강_collage.png')))
+  expect([diagonal.width, diagonal.height]).toEqual([1080, 1080])
+  // Seam along x + y = 1080, 20 px wide across: 5 px off the line (diagonally) is gap, 18 px is photo on each side.
+  for (const t of [150, 540, 930]) {
+    near(rgb(diagonal, t, 1080 - t), [0, 0, 0], 2)
+    near(rgb(diagonal, t - 5, 1080 - t - 5), [0, 0, 0], 2); near(rgb(diagonal, t + 5, 1080 - t + 5), [0, 0, 0], 2)
+    near(rgb(diagonal, t - 18, 1080 - t - 18), RED); near(rgb(diagonal, t + 18, 1080 - t + 18), BLUE)
+  }
+  near(rgb(diagonal, 2, 2), RED); near(rgb(diagonal, 1077, 1077), BLUE) // no outer margin
+
+  // A comic page: slanted tiers on white with rounded corners.
+  await chooseLayout('3장 만화 컷', '3장')
+  await page.getByRole('spinbutton', { name: '간격', exact: true }).fill('12')
+  await page.getByRole('radio', { name: '배경색: 흰색' }).click()
+  await page.getByRole('spinbutton', { name: '모서리 둥글게', exact: true }).fill('20')
+  await expect(page.getByTestId('collage-size')).toHaveText('1080 × 1404 px · PNG')
+  await saveButton.click()
+  await expect(page.getByRole('status')).toContainText('1 빨강_collage_1.png')
+  const comic = PNG.sync.read(await readFile(join(output, '1 빨강_collage_1.png')))
+  expect([comic.width, comic.height]).toEqual([1080, 1404])
+  near(rgb(comic, 540, 300), RED); near(rgb(comic, 250, 1100), BLUE); near(rgb(comic, 850, 1100), GREEN)
+  // Top seam at y = 0.43 × 1404 under x = 540; the slanted bottom seam at x ≈ 0.53 × 1080 for y = 0.7 × 1404.
+  near(rgb(comic, 540, 604), [255, 255, 255], 4); near(rgb(comic, 572, 983), [255, 255, 255], 4)
+  near(rgb(comic, 1, 1), [255, 255, 255], 4) // rounded outer corner
+
+  // Smallest window: the open list fits in the panel without the page, the panel or the list scrolling.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(760, 580))
+  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(580)
+  await pick.click()
+  for (const group of ['2장', '3장', '4장', '5장', '6장', '7장+']) {
+    await groups.getByRole('radio', { name: group, exact: true }).click()
+    const fit = await page.evaluate(() => {
+      const overflow = (element: Element | null) => !!element && element.scrollHeight > element.clientHeight + 1
+      const tiles = [...document.querySelectorAll('.collage-layouts button span')]
+      return {
+        page: document.documentElement.scrollHeight > window.innerHeight || document.documentElement.scrollWidth > window.innerWidth,
+        aside: overflow(document.querySelector('.collage-side')), panel: overflow(document.querySelector('.collage-panel')),
+        list: overflow(document.querySelector('.collage-layouts')),
+        clipped: tiles.some(item => item.scrollWidth > item.clientWidth + 1),
+        spare: Math.round(document.querySelector('.collage-panel')!.getBoundingClientRect().bottom - document.querySelector('.collage-layouts')!.getBoundingClientRect().bottom)
+      }
+    })
+    test.info().annotations.push({ type: `picker-min-window ${group}`, description: JSON.stringify(fit) })
+    expect({ ...fit, spare: undefined }, group).toEqual({ page: false, aside: false, panel: false, list: false, clipped: false, spare: undefined })
+    // Headroom for Windows' taller Malgun Gothic.
+    expect(fit.spare, group).toBeGreaterThanOrEqual(12)
+  }
+  await page.keyboard.press('Escape')
+  await expect(pick).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByRole('button', { name: '빼기', exact: true })).toBeInViewport()
+
+  expect(await Promise.all(paths.map(async path => hash(await readFile(path))))).toEqual(before)
+})
+
 function findSystemFfmpeg(): string | null {
   for (const candidate of ['ffmpeg', '/opt/homebrew/bin/ffmpeg', '/usr/local/bin/ffmpeg', '/usr/bin/ffmpeg']) {
     const res = spawnSync(candidate, ['-hide_banner', '-version'], { encoding: 'utf8' })
@@ -266,7 +385,7 @@ test('비포/애프터 비교 카드·클립보드·움짤 GIF(스톱모션·와
   await expect(page.getByRole('tab', { name: '사진 합치기' })).toHaveAttribute('aria-selected', 'true')
 
   // 1) Before & After comparison card with custom labels + divider + clipboard match
-  await page.getByRole('radio', { name: '비포/애프터' }).click()
+  await chooseLayout('비포/애프터', '2장')
   await expect(page.getByRole('checkbox', { name: '라벨 표시' })).toBeChecked()
   await page.getByRole('textbox', { name: '비포 라벨' }).fill('보정 전')
   await page.getByRole('textbox', { name: '애프터 라벨' }).fill('보정 후')

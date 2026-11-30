@@ -783,9 +783,23 @@ dialog.emoticon-edit-dialog { width: min(320px, 90vw); padding: 14px; border: 1p
 .collage-side .side-tabs button { height: 32px; }
 .collage-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 9px; padding: 10px 12px; overflow: hidden; }
 .collage-panel > * { flex: none; }
-.collage-layouts { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
-.collage-layouts button { height: 32px; padding: 0; display: grid; place-items: center; color: var(--muted); }
+.collage-cell.shaped[aria-pressed=true], .collage-cell.shaped[data-swap] { outline: none; }
+.collage-outline { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+.collage-outline polygon { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linejoin: round; }
+.collage-outline polygon[data-swap] { stroke-dasharray: 8 5; }
+/* Layout picker: the current layout as one row; opened, it takes the panel (count tabs + generated icons). */
+.collage-layout-pick { display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--accent); }
+.collage-layout-pick .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); text-align: left; }
+.collage-layout-pick .summary { flex: none; color: var(--muted); font-size: 12px; }
+.collage-layout-pick[aria-expanded=true] { border-color: var(--accent); background: var(--accent-soft); }
+.collage-panel > .collage-picker { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.collage-groups { grid-template-columns: repeat(6, 1fr); }
+.collage-groups button { padding: 0; }
+.collage-layouts { flex: 0 1 auto; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(4, 1fr); grid-auto-rows: max-content; gap: 4px; }
+.collage-layouts button { height: auto; min-width: 0; padding: 5px 2px 4px; display: flex; flex-direction: column; align-items: center; gap: 3px; color: var(--muted); }
+.collage-layouts button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 11px; line-height: 1.2; color: var(--text); }
 .collage-layouts button[aria-checked=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.collage-layouts button[aria-checked=true] span { color: var(--accent); font-weight: 600; }
 .collage-compare { display: grid; grid-template-columns: auto 1fr 1fr; gap: 5px; align-items: center; }
 .collage-compare input[type=text] { min-width: 0; width: 100%; height: 26px; padding: 0 6px; font-size: 12px; }
 .collage-play { flex: none; width: 26px; height: 24px; padding: 0; display: grid; place-items: center; font-size: 11px; }
@@ -830,7 +844,8 @@ dialog.emoticon-edit-dialog { width: min(320px, 90vw); padding: 14px; border: 1p
 @media (max-height: 660px) {
   .collage-side .side-tabs button { height: 28px; }
   .collage-panel { gap: 5px; padding: 7px 12px; }
-  .collage-layouts button { height: 28px; }
+  .collage-layout-pick { height: 28px; }
+  .collage-layouts button { padding: 3px 2px; }
   .collage-compare input[type=text] { height: 24px; }
   .collage-selected { gap: 4px; padding-top: 5px; }
   .collage-actions button { height: 26px; }

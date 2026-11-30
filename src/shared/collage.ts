@@ -3,22 +3,60 @@ import { DEFAULT_FONT, bundledFont } from './fonts'
  * 사진 합치기 (collage): pure layout math shared by the preview, the full-size render and the tests.
  * All lengths are output pixels; the preview draws the same plan scaled down.
  */
-export type CollageLayoutId = 'pair-h' | 'pair-v' | 'trio-big' | 'trio-h' | 'grid-4' | 'stack' | 'before-after'
+import { SHAPE_LAYOUTS, shapeCells, type LayoutStyle, type NormPolygon, type Point } from './collage-layouts'
+export type { LayoutStyle, Point } from './collage-layouts'
+export type CollageLayoutId = string
 /** One row of a grid layout: `cols` equal cells whose height is `aspect` × their width. */
 interface RowSpec { cols: number; aspect: number }
-export interface CollageLayout { id: CollageLayoutId; name: string; rows: readonly RowSpec[] | null }
-export const COLLAGE_LAYOUTS: readonly CollageLayout[] = [
+/**
+ * A layout is one of: `rows` (cells keep their aspect ratio, so gaps make the picture taller), `shape` (convex polygon
+ * cells in a fixed-aspect picture, see collage-layouts.ts) or neither (the stack: photos one under another).
+ */
+export interface CollageLayout {
+  id: CollageLayoutId
+  name: string
+  short: string
+  style: LayoutStyle
+  rows: readonly RowSpec[] | null
+  shape: { aspect: number; cells: readonly NormPolygon[] } | null
+}
+const rowLayout = (id: string, name: string, short: string, style: LayoutStyle, rows: readonly RowSpec[] | null): CollageLayout => ({ id, name, short, style, rows, shape: null })
+const ROW_LAYOUTS: readonly CollageLayout[] = [
   // Side by side photos are portrait 3:4 cells; stacked ones landscape 4:3; the big + two layout uses 3:2 cells everywhere.
-  { id: 'pair-h', name: '2장 가로', rows: [{ cols: 2, aspect: 4 / 3 }] },
-  { id: 'pair-v', name: '2장 세로', rows: [{ cols: 1, aspect: 3 / 4 }, { cols: 1, aspect: 3 / 4 }] },
-  { id: 'trio-big', name: '3장 (큰 1 + 작은 2)', rows: [{ cols: 1, aspect: 2 / 3 }, { cols: 2, aspect: 2 / 3 }] },
-  { id: 'trio-h', name: '3장 가로', rows: [{ cols: 3, aspect: 4 / 3 }] },
-  { id: 'grid-4', name: '4장 2×2', rows: [{ cols: 2, aspect: 1 }, { cols: 2, aspect: 1 }] },
-  // Each photo keeps its own aspect ratio at the output width (a blog "long image").
-  { id: 'stack', name: '세로 이어붙이기', rows: null },
+  rowLayout('pair-h', '2장 가로', '가로', 'grid', [{ cols: 2, aspect: 4 / 3 }]),
+  rowLayout('pair-v', '2장 세로', '세로', 'grid', [{ cols: 1, aspect: 3 / 4 }, { cols: 1, aspect: 3 / 4 }]),
   // Before & After comparison card: two 1:1 square cells side by side with divider & optional badges.
-  { id: 'before-after', name: '비포/애프터', rows: [{ cols: 2, aspect: 1 }] }
+  rowLayout('before-after', '비포/애프터', '전후 비교', 'special', [{ cols: 2, aspect: 1 }]),
+  rowLayout('trio-big', '3장 (큰 1 + 작은 2)', '큰1+작2', 'big', [{ cols: 1, aspect: 2 / 3 }, { cols: 2, aspect: 2 / 3 }]),
+  rowLayout('trio-h', '3장 가로', '가로', 'grid', [{ cols: 3, aspect: 4 / 3 }]),
+  rowLayout('grid-4', '4장 2×2', '2×2', 'grid', [{ cols: 2, aspect: 1 }, { cols: 2, aspect: 1 }])
 ]
+/** Each photo keeps its own aspect ratio at the output width (a blog "long image"). */
+const STACK_LAYOUT = rowLayout('stack', '세로 이어붙이기', '세로 잇기', 'strip', null)
+const STYLE_ORDER: readonly LayoutStyle[] = ['grid', 'big', 'strip', 'diagonal', 'comic', 'special']
+const fixedCount = (layout: CollageLayout) => layout.shape ? layout.shape.cells.length : (layout.rows ?? []).reduce((sum, row) => sum + row.cols, 0)
+/** Every layout, by photo count then style (stable within a style); the stack comes last. */
+export const COLLAGE_LAYOUTS: readonly CollageLayout[] = [
+  ...[...ROW_LAYOUTS, ...SHAPE_LAYOUTS.map(spec => ({ id: spec.id, name: spec.name, short: spec.short, style: spec.style, rows: null, shape: { aspect: spec.aspect, cells: spec.cells } }))]
+    .map((layout, order) => ({ layout, order }))
+    .sort((a, b) => fixedCount(a.layout) - fixedCount(b.layout) || STYLE_ORDER.indexOf(a.layout.style) - STYLE_ORDER.indexOf(b.layout.style) || a.order - b.order)
+    .map(item => item.layout),
+  STACK_LAYOUT
+]
+export const isStack = (layout: CollageLayout) => !layout.rows && !layout.shape
+/** Photo-count tabs of the layout picker; the stack (2–10 photos) shows in every tab. */
+export const LAYOUT_GROUPS = [
+  { id: '2', name: '2장', min: 2, max: 2 }, { id: '3', name: '3장', min: 3, max: 3 }, { id: '4', name: '4장', min: 4, max: 4 },
+  { id: '5', name: '5장', min: 5, max: 5 }, { id: '6', name: '6장', min: 6, max: 6 }, { id: '7+', name: '7장+', min: 7, max: 99 }
+] as const
+export type LayoutGroupId = typeof LAYOUT_GROUPS[number]['id']
+export function layoutGroupOf(count: number): LayoutGroupId {
+  return (LAYOUT_GROUPS.find(group => count >= group.min && count <= group.max) ?? LAYOUT_GROUPS[0]).id
+}
+export function layoutsInGroup(group: LayoutGroupId): CollageLayout[] {
+  const spec = LAYOUT_GROUPS.find(item => item.id === group)!
+  return COLLAGE_LAYOUTS.filter(layout => isStack(layout) || (fixedCount(layout) >= spec.min && fixedCount(layout) <= spec.max))
+}
 export const layoutById = (id: CollageLayoutId) => COLLAGE_LAYOUTS.find(item => item.id === id)!
 export const STACK_MIN = 2, STACK_MAX = 10
 export const COLLAGE_WIDTHS = [1080, 1600, 2000] as const
@@ -97,7 +135,10 @@ export function validCollageOptions(value: unknown): value is CollageOptions {
 export interface Size { width: number; height: number }
 export interface Rect extends Size { x: number; y: number }
 export interface CollagePlan extends Size {
+  /** Each cell's box; for shape layouts the bounding box of its polygon (the photo covers it, the polygon clips it). */
   cells: Rect[]
+  /** Shape layouts only: each cell's polygon in output pixels. */
+  shapes?: Point[][]
   gap: number
   margin: number
   radius: number
@@ -106,8 +147,8 @@ export interface CollagePlan extends Size {
 }
 /** Number of photo cells; a stack has as many as it holds (2–10). */
 export function cellCount(layout: CollageLayoutId, stackCount = STACK_MIN): number {
-  const rows = layoutById(layout).rows
-  return rows ? rows.reduce((sum, row) => sum + row.cols, 0) : Math.min(STACK_MAX, Math.max(STACK_MIN, stackCount))
+  const spec = layoutById(layout)
+  return isStack(spec) ? Math.min(STACK_MAX, Math.max(STACK_MIN, stackCount)) : fixedCount(spec)
 }
 /** Splits `length` into `count` whole-pixel parts with `gap` between them; parts differ by at most one pixel. */
 function split(length: number, count: number, gap: number) {
@@ -118,6 +159,17 @@ function split(length: number, count: number, gap: number) {
 function planAt(layout: CollageLayout, width: number, gap: number, margin: number, radius: number, photos: readonly Size[]) {
   const inner = width - margin * 2
   if (inner < 1) throw new Error('여백이 너무 큽니다.')
+  if (layout.shape) {
+    const height = Math.max(1, Math.round(width * layout.shape.aspect))
+    if (height - margin * 2 < 1) throw new Error('여백이 너무 큽니다.')
+    const shapes = shapeCells(layout.shape.cells, { x: margin, y: margin, width: inner, height: height - margin * 2 }, gap)
+    const cells = shapes.map(points => {
+      const xs = points.map(point => point.x), ys = points.map(point => point.y)
+      const x = Math.min(...xs), y = Math.min(...ys)
+      return { x, y, width: Math.max(1, Math.max(...xs) - x), height: Math.max(1, Math.max(...ys) - y) }
+    })
+    return { width, height, cells, shapes, gap, margin, radius }
+  }
   const cells: Rect[] = []
   let y = margin
   if (layout.rows) {
@@ -145,7 +197,7 @@ const fits = (size: Size) => size.width <= COLLAGE_MAX_SIDE && size.height <= CO
  */
 export function planCollage(options: Pick<CollageOptions, 'layout' | 'gap' | 'margin' | 'radius'> & { width: number }, photos: readonly Size[] = []): CollagePlan {
   const layout = layoutById(options.layout)
-  if (!layout.rows && (photos.length < STACK_MIN || photos.length > STACK_MAX)) throw new Error(`세로 이어붙이기는 사진 ${STACK_MIN}~${STACK_MAX}장입니다.`)
+  if (isStack(layout) && (photos.length < STACK_MIN || photos.length > STACK_MAX)) throw new Error(`세로 이어붙이기는 사진 ${STACK_MIN}~${STACK_MAX}장입니다.`)
   if (photos.some(photo => !(photo.width > 0 && photo.height > 0 && Number.isFinite(photo.width) && Number.isFinite(photo.height)))) throw new Error('사진 크기를 확인할 수 없습니다.')
   const at = (width: number) => {
     const ratio = width / options.width
@@ -191,7 +243,7 @@ const emptyCell = (): CollageCell => ({ photoId: null, view: { ...DEFAULT_VIEW }
 export function arrangeCells(cells: readonly CollageCell[], layout: CollageLayoutId, photoIds: readonly string[]): CollageCell[] {
   const kept = cells.map(cell => cell.photoId && photoIds.includes(cell.photoId) ? cell : emptyCell())
   const filled = kept.filter(cell => cell.photoId).length
-  const count = layoutById(layout).rows ? cellCount(layout) : cellCount(layout, filled || photoIds.length)
+  const count = isStack(layoutById(layout)) ? cellCount(layout, filled || photoIds.length) : cellCount(layout)
   const next = Array.from({ length: count }, (_, index) => kept[index] ?? emptyCell())
   const unused = photoIds.filter(id => !next.some(cell => cell.photoId === id))
   return next.map(cell => cell.photoId ? cell : unused.length ? { photoId: unused.shift()!, view: { ...DEFAULT_VIEW } } : cell)
@@ -204,7 +256,7 @@ export function placePhoto(cells: readonly CollageCell[], layout: CollageLayoutI
   let index = selected !== null && selected >= 0 && selected < cells.length ? selected : cells.findIndex(cell => !cell.photoId)
   const next = [...cells]
   if (index < 0) {
-    if (layoutById(layout).rows || cells.length >= STACK_MAX) return null
+    if (!isStack(layoutById(layout)) || cells.length >= STACK_MAX) return null
     index = next.push(emptyCell()) - 1
   }
   next[index] = { photoId, view: { ...DEFAULT_VIEW } }
@@ -219,7 +271,7 @@ export function swapCells(cells: readonly CollageCell[], a: number, b: number): 
 /** Empties a cell; in a stack with more than two photos the cell itself goes away. */
 export function removeCell(cells: readonly CollageCell[], layout: CollageLayoutId, index: number): CollageCell[] {
   if (!cells[index]) return [...cells]
-  if (!layoutById(layout).rows && cells.length > STACK_MIN) return cells.filter((_, at) => at !== index)
+  if (isStack(layoutById(layout)) && cells.length > STACK_MIN) return cells.filter((_, at) => at !== index)
   return cells.map((cell, at) => at === index ? emptyCell() : cell)
 }
 export const updateView = (cells: readonly CollageCell[], index: number, view: CellView) => cells.map((cell, at) => at === index ? { ...cell, view } : cell)

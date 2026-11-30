@@ -3,10 +3,11 @@ import type { PhotoInfo } from '../shared/model'
 import type { ToolStatus } from '../shared/gif'
 import {
   COLLAGE_BACKGROUNDS, COLLAGE_LAYOUTS, COLLAGE_WIDTHS, DEFAULT_AFTER_LABEL, DEFAULT_BEFORE_LABEL, DEFAULT_COLLAGE,
-  MAX_COMPARE_LABEL, MAX_GAP, MAX_RADIUS, MAX_ZOOM, STACK_MAX, arrangeCells, cellCount, compareLabels, layoutById,
-  panView, placePhoto, planCollage, removeCell, swapCells, updateView, validCollageOptions, zoomView,
-  type CellView, type CollageCell, type CollageLayoutId, type CollageOptions, type CollagePlan, type Size
+  LAYOUT_GROUPS, MAX_COMPARE_LABEL, MAX_GAP, MAX_RADIUS, MAX_ZOOM, STACK_MAX, arrangeCells, cellCount, compareLabels, isStack,
+  layoutById, layoutGroupOf, layoutsInGroup, panView, placePhoto, planCollage, removeCell, swapCells, updateView, validCollageOptions, zoomView,
+  type CellView, type CollageCell, type CollageLayoutId, type CollageOptions, type CollagePlan, type LayoutGroupId, type Size
 } from '../shared/collage'
+import { LAYOUT_STYLE_NAMES } from '../shared/collage-layouts'
 import {
   DEFAULT_PHOTO_GIF, PHOTO_GIF_ASPECTS, PHOTO_GIF_DELAYS, PHOTO_GIF_MAX_PHOTOS, PHOTO_GIF_MIN_PHOTOS,
   PHOTO_GIF_WIDTHS, WIPE_FRAME_COUNT, WIPE_SPEEDS, photoGifSize, validPhotoGifOptions, wipeFps, wipeProgress, withGifDefaults,
@@ -48,13 +49,21 @@ const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.userAgen
 const formatBytes = (bytes: number) => bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)}MB` : `${Math.max(1, Math.round(bytes / 1024))}KB`
 interface Cached extends CollageSource { edits: unknown }
 
+/** Visual middle of a cell: its polygon's vertex average (inside a convex cell), else the box centre. */
+function cellMiddle(plan: CollagePlan, index: number) {
+  const shape = plan.shapes?.[index], rect = plan.cells[index]
+  if (!shape) return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+  return { x: shape.reduce((sum, point) => sum + point.x, 0) / shape.length, y: shape.reduce((sum, point) => sum + point.y, 0) / shape.length }
+}
 /** Small pictogram of a layout, drawn from its real plan. */
-function LayoutIcon({ layout }: { layout: CollageLayoutId }) {
+function LayoutIcon({ layout, size: box = 20 }: { layout: CollageLayoutId; size?: number }) {
   const plan = planCollage({ layout, width: 240, gap: 24, margin: false, radius: 0 }, [{ width: 10, height: 4 }, { width: 10, height: 4 }, { width: 10, height: 4 }])
   const size = Math.max(plan.width, plan.height)
   const midX = plan.width / 2, midY = plan.height / 2
-  return <svg width="20" height="20" viewBox={`${(plan.width - size) / 2} ${(plan.height - size) / 2} ${size} ${size}`} aria-hidden="true">
-    {plan.cells.map((cell, index) => <rect key={index} x={cell.x} y={cell.y} width={cell.width} height={cell.height} rx="14" fill="currentColor" fillOpacity={index ? 0.55 : 0.9} />)}
+  return <svg width={box} height={box} viewBox={`${(plan.width - size) / 2} ${(plan.height - size) / 2} ${size} ${size}`} aria-hidden="true">
+    {plan.cells.map((cell, index) => plan.shapes
+      ? <polygon key={index} points={plan.shapes[index].map(point => `${point.x},${point.y}`).join(' ')} fill="currentColor" fillOpacity={index ? 0.55 : 0.9} />
+      : <rect key={index} x={cell.x} y={cell.y} width={cell.width} height={cell.height} rx="14" fill="currentColor" fillOpacity={index ? 0.55 : 0.9} />)}
     {layout === 'before-after' && <>
       <line x1={midX} y1={0} x2={midX} y2={plan.height} stroke="currentColor" strokeWidth="14" />
       <circle cx={midX} cy={midY} r="28" fill="currentColor" />
@@ -70,6 +79,8 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
   const [cells, setCells] = useState<CollageCell[]>([])
   const [selected, setSelected] = useState<number | null>(null)
   const [swapFrom, setSwapFrom] = useState<number | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [pickerGroup, setPickerGroup] = useState<LayoutGroupId>('4')
   const [gifIds, setGifIds] = useState<string[]>([])
   const [wipePair, setWipePair] = useState<[string | null, string | null]>([null, null])
   const [wipeSlot, setWipeSlot] = useState<0 | 1>(0)
@@ -225,11 +236,12 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
     context.fillRect(0, 0, plan.width, plan.height)
     plan.cells.forEach((rect, index) => {
       const cell = cells[index], entry = cell?.photoId ? cache.current.get(cell.photoId) : undefined
-      if (entry && cell) { drawCell(context, rect, entry, cell.view, plan.radius); return }
-      cellPath(context, rect, plan.radius)
+      if (entry && cell) { drawCell(context, rect, entry, cell.view, plan.radius, plan.shapes?.[index]); return }
+      cellPath(context, rect, plan.radius, plan.shapes?.[index])
       context.fillStyle = '#c9ced8'; context.fill()
       context.fillStyle = '#6b7280'; context.font = `${Math.round(28 / scale)}px system-ui, sans-serif`; context.textAlign = 'center'; context.textBaseline = 'middle'
-      context.fillText(cell?.photoId ? '…' : '+', rect.x + rect.width / 2, rect.y + rect.height / 2)
+      const middle = cellMiddle(plan, index)
+      context.fillText(cell?.photoId ? '…' : '+', middle.x, middle.y)
     })
     if (options.layout === 'before-after') drawBeforeAfterOverlay(context, plan, compare)
   })
@@ -436,6 +448,8 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
   }
 
   const layout = layoutById(options.layout)
+  /** The layout list opens on the tab of the current layout's photo count (the stack: the number of photos it holds). */
+  const openPicker = () => { setPickerGroup(layoutGroupOf(isStack(layout) ? cells.length || photos.length : cellCount(options.layout))); setPickerOpen(true) }
   const nameOf = (id: string | null) => photos.find(item => item.id === id)?.name ?? '빈 칸'
   const current = selected !== null ? cells[selected] : undefined
   const sizeLabel = tab === 'gif'
@@ -468,13 +482,21 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
           : planError ? <p role="alert">{planError}</p>
           : plan && <div className="collage-frame" style={{ width: plan.width * scale, height: plan.height * scale }}>
             <canvas ref={canvas} aria-label="합친 사진 미리보기" style={{ width: plan.width * scale, height: plan.height * scale }} />
-            {plan.cells.map((rect, index) => <button key={index} className="collage-cell" aria-label={`칸 ${index + 1}: ${nameOf(cells[index]?.photoId ?? null)}`}
+            {plan.cells.map((rect, index) => <button key={index} className={plan.shapes ? 'collage-cell shaped' : 'collage-cell'} aria-label={`칸 ${index + 1}: ${nameOf(cells[index]?.photoId ?? null)}`}
               aria-pressed={selected === index} data-swap={swapFrom === index || undefined} disabled={work !== null}
               title="누르면 선택 · 끌어서 위치 · 휠로 확대"
-              style={{ left: rect.x * scale, top: rect.y * scale, width: rect.width * scale, height: rect.height * scale, borderRadius: plan.radius * scale }}
+              style={{
+                left: rect.x * scale, top: rect.y * scale, width: rect.width * scale, height: rect.height * scale, borderRadius: plan.shapes ? 0 : plan.radius * scale,
+                // Slanted cells: only the polygon takes the pointer, so neighbouring boxes that overlap do not steal clicks.
+                clipPath: plan.shapes ? `polygon(${plan.shapes[index].map(point => `${(point.x - rect.x) * scale}px ${(point.y - rect.y) * scale}px`).join(', ')})` : undefined
+              }}
               onPointerDown={event => pointerDown(index, event)} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}
               onWheel={event => { if (!busy && cells[index]?.photoId) { setSelected(index); setZoom(index, cells[index].view.zoom * Math.exp(-event.deltaY * 0.0015)) } }}
               onKeyDown={event => cellKey(index, event)} />)}
+            {plan.shapes && (selected !== null || swapFrom !== null) && <svg className="collage-outline" width={plan.width * scale} height={plan.height * scale} aria-hidden="true">
+              {[selected, swapFrom].map((index, at) => index !== null && plan.shapes?.[index] && <polygon key={at} data-swap={at === 1 || undefined}
+                points={plan.shapes[index].map(point => `${point.x * scale},${point.y * scale}`).join(' ')} />)}
+            </svg>}
           </div>}
         </div>
         <div className="view-tools">
@@ -499,11 +521,22 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
           <button role="tab" aria-selected={tab === 'gif'} disabled={busy} onClick={() => setTab('gif')}>움짤 GIF</button>
         </div>
         {tab === 'collage' ? <section className="collage-panel" aria-label="합치기 설정">
-          <div className="pane-heading"><h2>레이아웃 <small>{layout.name}</small></h2></div>
-          <div className="collage-layouts" role="radiogroup" aria-label="레이아웃">
-            {COLLAGE_LAYOUTS.map(item => <button key={item.id} role="radio" aria-checked={options.layout === item.id} aria-label={item.name} title={item.id === 'stack' ? `${item.name} (2~${STACK_MAX}장, 사진마다 비율 유지)` : item.name}
-              disabled={busy} onClick={() => change({ layout: item.id })}><LayoutIcon layout={item.id} /></button>)}
-          </div>
+          <div className="pane-heading"><h2>레이아웃 <small>{COLLAGE_LAYOUTS.length}가지</small></h2></div>
+          <button className="collage-layout-pick" aria-label={`레이아웃: ${layout.name}`} aria-expanded={pickerOpen} aria-controls="collage-layout-picker" disabled={busy}
+            title={pickerOpen ? '레이아웃 목록 닫기' : '레이아웃 고르기'} onClick={() => pickerOpen ? setPickerOpen(false) : openPicker()}>
+            <LayoutIcon layout={options.layout} /><span className="name">{layout.name}</span><span className="summary">{pickerOpen ? '닫기 ▴' : '바꾸기 ▾'}</span>
+          </button>
+          {pickerOpen ? <div id="collage-layout-picker" className="collage-picker" role="group" aria-label="레이아웃 고르기"
+            onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setPickerOpen(false) } }}>
+            <div className="segmented collage-groups" role="radiogroup" aria-label="사진 장수">
+              {LAYOUT_GROUPS.map(group => <button key={group.id} role="radio" aria-checked={pickerGroup === group.id} disabled={busy} onClick={() => setPickerGroup(group.id)}>{group.name}</button>)}
+            </div>
+            <div className="collage-layouts" role="radiogroup" aria-label="레이아웃">
+              {layoutsInGroup(pickerGroup).map(item => <button key={item.id} role="radio" aria-checked={options.layout === item.id} aria-label={item.name}
+                title={isStack(item) ? `${item.name} (2~${STACK_MAX}장, 사진마다 비율 유지)` : `${item.name} · ${LAYOUT_STYLE_NAMES[item.style]}`}
+                disabled={busy} onClick={() => change({ layout: item.id })}><LayoutIcon layout={item.id} size={30} /><span>{item.short}</span></button>)}
+            </div>
+          </div> : <>
           {options.layout === 'before-after' && <div className="collage-compare" role="group" aria-label="비포/애프터 라벨">
             <label className="check"><input type="checkbox" aria-label="라벨 표시" checked={compare.showLabels} disabled={busy} onChange={e => change({ showLabels: e.target.checked })} />라벨</label>
             <input type="text" aria-label="비포 라벨" maxLength={MAX_COMPARE_LABEL} placeholder={DEFAULT_BEFORE_LABEL} disabled={busy || !compare.showLabels}
@@ -544,10 +577,11 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
             <div className="collage-actions">
               <button aria-pressed={swapFrom !== null} disabled={busy || selected === null || cells.length < 2} title="누른 뒤 바꿀 다른 칸을 누르세요"
                 onClick={() => setSwapFrom(swapFrom === null ? selected : null)}>⇄ 다른 칸과 바꾸기</button>
-              <button disabled={busy || selected === null || (!current?.photoId && (layout.rows !== null || cells.length <= 2))}
-                title={layout.rows ? '칸을 비웁니다' : '이 사진을 뺍니다'} onClick={() => { if (selected === null) return; setCells(removeCell(cells, options.layout, selected)); setSelected(null); setSwapFrom(null) }}>빼기</button>
+              <button disabled={busy || selected === null || (!current?.photoId && (!isStack(layout) || cells.length <= 2))}
+                title={isStack(layout) ? '이 사진을 뺍니다' : '칸을 비웁니다'} onClick={() => { if (selected === null) return; setCells(removeCell(cells, options.layout, selected)); setSelected(null); setSwapFrom(null) }}>빼기</button>
             </div>
           </div>
+          </>}
         </section>
         : <section className="collage-panel" aria-label="움짤 GIF 설정">
           <div className="pane-heading"><h2>움짤 방식 <small>{gifOptions.mode === 'stopmotion' ? '2~10장' : '2장 비교'}</small></h2></div>

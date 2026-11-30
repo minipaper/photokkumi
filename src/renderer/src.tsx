@@ -18,6 +18,8 @@ import type { VideoRef } from '../shared/gif'
 import type { UpdateState } from '../shared/update'
 import { loadPref, savePref } from './remember'
 import { ColorField, TextPanel } from './TextPanel'
+import { FramePanel } from './FramePanel'
+import { DEFAULT_FRAME, frameLayout, isNoFrame, sameFrame, validPhotoFrame, type PhotoFrame } from '../shared/frame'
 import { BackgroundPanel, ShapePanel, TemplateGallery, validMyTemplates, MAX_MY_TEMPLATES, type MyTemplate, type ShapePreset, type TemplateFilter } from './ThumbPanel'
 import { drawLayout, layoutTemplate, renderBackground, type ThumbLayout } from './thumb'
 import { THUMB_TEMPLATES, templateById, templateColors, type ThumbTemplate } from '../shared/thumb-templates'
@@ -30,7 +32,7 @@ const validRegionEffect = (value: unknown): value is RegionEffect => {
   return !!v && typeof v === 'object' && REGION_STYLES.includes(v.style as RegionStyle) && typeof v.strength === 'number' && validStrength(v.strength)
     && ['ellipse', 'rect'].includes(v.shape as string) && (v.color === undefined || validRegionColor(v.color))
 }
-import { addAnnotation, addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, updateAnnotation, updateSelectedShape, clearAnnotations, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
+import { addAnnotation, addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, setFrame, updateAnnotation, updateSelectedShape, clearAnnotations, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
 import { DEFAULT_ANNOTATION_SETTINGS, moveAnnotation, validAnnotationDefaults, type AnnotationDefaults, type AnnotationItem, type AnnotationKind } from '../shared/annotations'
 import { AnnotationPanel } from './AnnotationPanel'
 import { createPhotoSession, editPhotoSession, savePhotoSession, discardPhotoSession, sessionAssets, isPhotoSaved, reorderPhotos, sortPhotos, type PhotoSession, type PhotoSortMode } from '../shared/photo-session'
@@ -119,6 +121,8 @@ function App() {
   const dragDepth = useRef(0)
   const libraryDialog = useRef<HTMLDialogElement>(null)
   const [photos, setPhotos] = useState<PhotoInfo[]>([])
+  const photosRef = useRef(photos)
+  photosRef.current = photos
   const [sortMode, setSortMode] = useState<PhotoSortMode | null>(null)
   const [dragPhotoId, setDragPhotoId] = useState<string | null>(null)
   const [dropPhotoId, setDropPhotoId] = useState<string | null>(null)
@@ -159,7 +163,7 @@ function App() {
   const [regionDefaults, setRegionDefaults] = useState<RegionEffect>(() => loadPref('pk.regionDefaults', { style: 'blur', strength: 50, shape: 'ellipse' }, validRegionEffect))
   const [annotationDefaults, setAnnotationDefaults] = useState<AnnotationDefaults>(() => loadPref('pk.annotationDefaults', { ...DEFAULT_ANNOTATION_SETTINGS }, validAnnotationDefaults))
   const liveBase = useRef<Scene | null>(null)
-  type SideTab = 'stickers' | 'regions' | 'text' | 'annotations' | 'adjust' | 'crop'
+  type SideTab = 'stickers' | 'regions' | 'text' | 'annotations' | 'adjust' | 'crop' | 'frame'
   const [sideTab, setSideTab] = useState<SideTab>('stickers')
   // Look of the next text; relSize is the font size relative to the photo's short edge so captions match across photos.
   type TextDefaults = { style: TextStyle; relSize: number }
@@ -448,6 +452,26 @@ function App() {
     }
     setStatus(count ? `보정 값을 다른 사진 ${count}장에 적용했습니다. 사진마다 실행 취소할 수 있습니다.` : '다른 사진에 이미 같은 보정이 적용되어 있습니다.')
   }
+  function changeFrame(nextFrame: PhotoFrame, live = false) {
+    if (!photo || !validPhotoFrame(nextFrame)) return
+    const current = currentHistory.current.present
+    if (sameFrame(current.frame, nextFrame)) return
+    const next = setFrame(current, nextFrame)
+    if (live) liveEdit(next); else editScene(next)
+  }
+  function resetFrame() { if (photo && !isNoFrame(currentHistory.current.present.frame)) editScene(setFrame(currentHistory.current.present, DEFAULT_FRAME)) }
+  function applyFrameToAll() {
+    commitLive()
+    const frame = currentHistory.current.present.frame
+    let count = 0
+    for (const item of photos) {
+      const session = sessions.current.get(item.id)
+      if (!session || item.id === activeId.current || sameFrame(session.history.present.frame, frame)) continue
+      sessions.current.set(item.id, editPhotoSession(session, commitScene(session.history, setFrame(session.history.present, frame))))
+      count++
+    }
+    setStatus(count ? `프레임 설정을 다른 사진 ${count}장에 적용했습니다. 사진마다 실행 취소할 수 있습니다.` : '다른 사진에 이미 같은 프레임이 적용되어 있습니다.')
+  }
   /** Writes a crop draft into its photo's history (the active photo or one already switched away from). */
   function commitCropDraft(pending: CropDraft) {
     const session = sessions.current.get(pending.photoId)
@@ -600,8 +624,8 @@ function App() {
   function openTab(tab: SideTab) {
     const current = currentHistory.current.present
     const kind = selectedKind(current)
-    // The adjust tab keeps a sticker/text selection (as before); the other tabs only keep their own kind.
-    if (kind && (tab === 'adjust' ? (kind === 'regions' || kind === 'annotations') : kind !== tab)) selectInstance(null)
+    // The adjust and frame tabs keep a sticker/text selection; the other tabs only keep their own kind.
+    if (kind && (tab === 'adjust' || tab === 'frame' ? (kind === 'regions' || kind === 'annotations') : kind !== tab)) selectInstance(null)
     if (tab !== 'crop') commitCrop()
     setSideTab(tab)
   }
@@ -610,7 +634,7 @@ function App() {
     selectInstance(id)
     const current = currentHistory.current.present
     if (mode === 'thumb') { if (id) setThumbTab(current.texts.some(item => item.id === id) ? 'text' : 'deco'); return }
-    if (!id || sideTab === 'adjust') return
+    if (!id || sideTab === 'adjust' || sideTab === 'frame') return
     if (current.texts.some(item => item.id === id)) setSideTab('text')
     else if ((current.annotations ?? []).some(item => item.id === id)) setSideTab('annotations')
     else if (current.stickers.some(item => item.id === id)) setSideTab('stickers')
@@ -991,14 +1015,16 @@ function App() {
     // Typing, a slider drag or a crop still in progress becomes its undo step now, not after the save marks the photo clean.
     commitLive(); commitCrop()
     const area = cropArea(currentHistory.current.present.crop, photo)
-    outputSize(area.width, area.height, output)
+    const resized = outputSize(area.width, area.height, output)
+    frameLayout(resized.width, resized.height, currentHistory.current.present.frame)
     setStatus('저장 중…')
     const persisted = await window.photokkumi.updateOutputSettings(output)
     if (!persisted.ok) throw new Error(persisted.error)
     await ensureWatermarkSticker()
     const present = currentHistory.current.present
-    const png = await composePng(photo.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations)
-    const result = await window.photokkumi.saveImage({ photoId: photo.id, png, output, ...(present.crop ? { crop: cropArea(present.crop, photo) } : {}), ...(present.turn ? { turn: present.turn } : {}) })
+    const exif = photosRef.current.find(item => item.id === photo.id)?.exif
+    const png = await composePng(photo.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif)
+    const result = await window.photokkumi.saveImage({ photoId: photo.id, png, output, ...(present.crop ? { crop: cropArea(present.crop, photo) } : {}), ...(present.turn ? { turn: present.turn } : {}), ...(!isNoFrame(present.frame) ? { frame: present.frame } : {}) })
     if (!result.ok) throw new Error(result.error)
     if (!result.value) { setStatus('저장이 취소되었습니다. 편집 내용은 유지됩니다.'); return false }
     sessions.current.set(photo.id, savePhotoSession(sessions.current.get(photo.id)!, outputKey(output), result.value.folderLabel))
@@ -1016,11 +1042,13 @@ function App() {
     commitLive(); commitCrop()
     const present = currentHistory.current.present
     const area = cropArea(present.crop, currentPhoto)
-    outputSize(area.width, area.height, output)
+    const resized = outputSize(area.width, area.height, output)
+    frameLayout(resized.width, resized.height, present.frame)
     setStatus('복사 중…')
     try {
       await ensureWatermarkSticker()
-      const png = await composePng(currentPhoto.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations)
+      const exif = photosRef.current.find(item => item.id === currentPhoto.id)?.exif
+      const png = await composePng(currentPhoto.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif)
       const result = await window.photokkumi.copyImage(png)
       if (!result.ok) throw new Error(result.error)
       setStatus('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
@@ -1096,9 +1124,10 @@ function App() {
             : raw.bitmap
           const logical = turnedSize(raw, present.turn)
           const area = cropArea(present.crop, logical)
-          outputSize(area.width, area.height, output)
+          const resized = outputSize(area.width, area.height, output)
+          frameLayout(resized.width, resized.height, present.frame)
           if (present.crop) crop = area
-          png = await composePng(base, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations)
+          png = await composePng(base, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, item.exif)
         } finally {
           raw.bitmap.close()
           oriented?.close()
@@ -1108,7 +1137,8 @@ function App() {
           png,
           output,
           ...(crop ? { crop } : {}),
-          ...(present.turn ? { turn: present.turn } : {})
+          ...(present.turn ? { turn: present.turn } : {}),
+          ...(!isNoFrame(present.frame) ? { frame: present.frame } : {})
         })
         if (!saved.ok) throw new Error(saved.error)
         if (!saved.value) {
@@ -1217,7 +1247,8 @@ function App() {
     let oriented: ImageBitmap | null = null
     try {
       if (present.turn || present.straighten) oriented = renderOriented(raw.bitmap, present.turn, present.straighten)
-      return await composeBitmap(oriented ?? raw.bitmap, present.stickers, assets.current, DEFAULT_OUTPUT, present.regions, present.adjust, present.texts, [], present.crop, present.annotations)
+      const exif = photosRef.current.find(item => item.id === id)?.exif
+      return await composeBitmap(oriented ?? raw.bitmap, present.stickers, assets.current, DEFAULT_OUTPUT, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif)
     } finally { raw.bitmap.close(); oriented?.close() }
   }, [])
   const editsOf = useCallback((id: string) => sessions.current.get(id)?.history.present, [])
@@ -1440,7 +1471,12 @@ function App() {
   let outputError = '', outputLabel = ''
   try {
     if (!validOutput(output)) throw new Error('출력 길이는 1~8192 정수로 입력하세요. JPG 품질은 100입니다.')
-    if (photo) { const area = cropArea(cropMode && cropDraft ? cropDraft.crop : scene.crop, photo), size = outputSize(area.width, area.height, output); outputLabel = `${size.width} × ${size.height} px` }
+    if (photo) {
+      const area = cropArea(cropMode && cropDraft ? cropDraft.crop : scene.crop, photo)
+      const resized = outputSize(area.width, area.height, output)
+      const finalSize = mode === 'photo' ? frameLayout(resized.width, resized.height, scene.frame) : resized
+      outputLabel = `${finalSize.width} × ${finalSize.height} px`
+    }
   } catch (value) { outputError = value instanceof Error ? value.message : '출력 설정을 확인하세요.' }
   const libraryProps = { items: libraryItems, disabled: busy, canUse: !!photo, activeIds: referencedIds,
     onUse: useSticker, onImport: importStickers, onBackup: backupLibrary, onRestore: restoreLibrary,
@@ -1825,6 +1861,7 @@ function App() {
           annotationTool={annotationMode ? annotationDefaults : null} onAddAnnotation={addAnnotationItem} onUpdateAnnotation={item => updateAnnotationItem(item, false)}
           crop={scene.crop} cropEdit={cropMode && cropDraft?.photoId === photo.id ? { rect: cropDraft.crop, ratio: aspectRatio(cropDraft.crop.aspect, photo), onChange: changeCropRect } : undefined}
           watermark={output.watermark} watermarkBitmap={watermarkBitmap}
+          exif={photos.find(item => item.id === photo.id)?.exif}
           info={(() => {
             const area = cropArea(cropMode && cropDraft ? cropDraft.crop : scene.crop, photo), cut = area.width !== photo.width || area.height !== photo.height
             return <>{photo.name} · {photo.width} × {photo.height} px{cut ? ` → 자르기 ${area.width} × ${area.height}` : ''}{outputLabel && outputLabel !== `${area.width} × ${area.height} px` ? ` → ${outputLabel}` : ''} · <b className={dirty || cropPending ? 'dirty' : ''}>{dirty || cropPending ? '수정됨' : '원본 / 저장됨'}</b></>
@@ -1856,6 +1893,7 @@ function App() {
           <button role="tab" aria-selected={sideTab === 'annotations'} onClick={() => openTab('annotations')}>주석{!!(scene.annotations?.length) && <span className="tab-count">{scene.annotations.length}</span>}</button>
           <button role="tab" aria-selected={sideTab === 'adjust'} onClick={() => openTab('adjust')}>보정{!isNeutral(scene.adjust) && <span className="tab-dot" aria-label="(적용됨)" />}</button>
           <button role="tab" aria-selected={sideTab === 'crop'} title="자르기·회전 (C)" onClick={() => openTab('crop')}>자르기{(!!scene.crop || !!scene.turn || !!scene.straighten) && <span className="tab-dot" aria-label="(적용됨)" />}</button>
+          <button role="tab" aria-selected={sideTab === 'frame'} onClick={() => openTab('frame')}>프레임{!isNoFrame(scene.frame) && <span className="tab-dot" aria-label="(적용됨)" />}</button>
         </div>
         {sideTab === 'regions' ? <section className="region-panel" aria-label="블러·모자이크">
           <button className="face-auto" disabled={busy || !photo} onClick={autoBlurFaces}
@@ -1940,7 +1978,17 @@ function App() {
             </div>
             {!photo && <p className="hint">사진을 열면 자르고 돌릴 수 있습니다.</p>}
           </section>
-        })() : sideTab === 'text' ? textPanel : sideTab === 'annotations' ? (
+        })() : sideTab === 'frame' ? <FramePanel
+          frame={scene.frame ?? DEFAULT_FRAME}
+          exif={photo ? photos.find(item => item.id === photo.id)?.exif : undefined}
+          photoOpen={!!photo}
+          photoCount={photos.length}
+          busy={busy}
+          onChange={changeFrame}
+          onCommit={commitLive}
+          onReset={resetFrame}
+          onApplyAll={applyFrameToAll}
+        /> : sideTab === 'text' ? textPanel : sideTab === 'annotations' ? (
           <AnnotationPanel
             photoOpen={!!photo}
             busy={busy}

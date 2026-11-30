@@ -243,10 +243,32 @@ aside {
   background: var(--surface); border-left: 1px solid var(--line);
 }
 .side-tabs { flex: none; display: flex; align-items: stretch; border-bottom: 1px solid var(--line); }
-.side-tabs button { flex: 1 0 auto; min-width: 0; height: 38px; padding: 0 4px; font-size: 12px; white-space: nowrap; border: 0; border-radius: 0; background: none; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; display: inline-flex; align-items: center; justify-content: center; }
+.side-tabs button { flex: 1 0 auto; min-width: 0; height: 38px; padding: 0 3px; font-size: 12px; white-space: nowrap; border: 0; border-radius: 0; background: none; color: var(--muted); font-weight: 600; border-bottom: 2px solid transparent; display: inline-flex; align-items: center; justify-content: center; }
 .side-tabs button[aria-selected=true] { color: var(--accent); border-bottom-color: var(--accent); }
 .side-tabs button:hover:not(:disabled) { background: var(--surface-2); }
-.tab-dot { display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
+.tab-dot { display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: var(--accent); vertical-align: 2px; }
+.frame-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow-y: auto; scrollbar-width: thin; }
+.frame-styles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.frame-styles button { height: 30px; padding: 0 4px; font-size: 12px; }
+.frame-styles button[aria-checked=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.frame-fields { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.frame-fields .field-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.frame-colors { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.frame-swatches { display: flex; align-items: center; gap: 5px; }
+.frame-swatches .swatch { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid #00000033; flex: none; }
+.frame-swatches .swatch[aria-checked=true] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.frame-colors input.color { width: 28px; height: 24px; }
+.frame-range { display: grid; grid-template-columns: 44px minmax(0, 1fr) 36px; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.frame-range input[type=range] { width: 100%; min-width: 0; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); }
+.frame-range .slider-value { text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text); }
+.frame-caption { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.frame-caption input { width: 100%; color: var(--text); }
+.frame-checks { display: flex; flex-wrap: wrap; gap: 8px 12px; font-size: 12px; color: var(--text); }
+.frame-checks label { gap: 4px; cursor: pointer; }
+.frame-exif-preview { display: grid; gap: 2px; padding: 8px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--line); font-size: 11.5px; line-height: 1.4; }
+.frame-exif-preview strong { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frame-exif-preview span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frame-exif-preview .empty-exif { white-space: normal; }
 .adjust-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; padding: 14px 12px; }
 .adjust-row { display: grid; gap: 6px; }
 .adjust-head { display: flex; align-items: center; justify-content: space-between; font-weight: 600; font-size: 12px; }
@@ -550,12 +572,22 @@ aside .thumb-panel[aria-label=꾸미기] { flex: none; max-height: 52%; border-b
   .annotation-panel { padding: 8px 10px; gap: 6px; }
   .annotation-tools button { height: 28px; font-size: 11.5px; }
   aside { width: 248px; }
+  .side-tabs button { padding: 0 2px; font-size: 11.5px; }
+  .side-tabs .tab-dot { width: 5px; height: 5px; margin-left: 2px; }
+  .side-tabs .tab-count { margin-left: 2px; padding: 0 4px; font-size: 10px; }
+  .frame-panel { gap: 8px; padding: 10px; }
+  .frame-swatches { gap: 4px; }
+  .frame-swatches .swatch { width: 18px; height: 18px; }
+  .frame-colors input.color { width: 24px; height: 22px; }
   .sticker-use img { width: 44px; height: 44px; }
 }
 @media (max-height: 640px) {
   .annotation-panel { gap: 6px; padding: 8px 10px; }
   .annotation-tools button { height: 28px; }
   .annotation-list { max-height: 54px; }
+  .frame-panel { gap: 6px; padding: 8px 10px; }
+  .frame-fields { gap: 6px; padding: 8px; }
+  .frame-styles button { height: 26px; font-size: 11.5px; }
   .text-panel { gap: 6px; padding: 8px 10px; }
   /* Same action as the toolbar T button / T key; dropped so the panel fits 580px without nesting scrollbars. */
   .text-add { display: none; }

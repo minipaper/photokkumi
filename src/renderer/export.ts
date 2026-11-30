@@ -1,5 +1,5 @@
 import { DEFAULT_OUTPUT, outputSize, type OutputSettings } from '../shared/output'
-import { isColorRegionStyle, type BlurRegion, type StickerInstance } from '../shared/model'
+import { isColorRegionStyle, type BlurRegion, type PhotoExif, type StickerInstance } from '../shared/model'
 import { buildRegionPatch, drawColorRegion, regionPath } from './regions'
 import { renderAdjusted, releaseCanvas } from './filters'
 import { NEUTRAL_ADJUSTMENTS, type Adjustments } from '../shared/filters'
@@ -11,6 +11,8 @@ import type { AnnotationItem } from '../shared/annotations'
 import { drawAnnotations } from './annotations'
 import { cropArea, type CropRect } from '../shared/crop'
 import { drawWatermark, ensureWatermarkFont } from './watermark'
+import { isNoFrame, type PhotoFrame } from '../shared/frame'
+import { drawFramedCanvas } from './frame-draw'
 /** PNG encoding runs in a worker: main-thread canvas encoding waits for idle time and stalled saves for seconds when the window was behind. */
 export function encodePng(bitmap: ImageBitmap): Promise<Uint8Array> {
   const worker = new Worker(new URL('./encode-worker.ts', import.meta.url), { type: 'module' })
@@ -24,8 +26,8 @@ export function encodePng(bitmap: ImageBitmap): Promise<Uint8Array> {
 export async function composePng(...args: Parameters<typeof composeBitmap>): Promise<Uint8Array> {
   return encodePng(await composeBitmap(...args))
 }
-/** The saved picture as a bitmap (photo → adjustments → regions → shapes → stickers → annotations → texts); the caller closes it. 사진 합치기 draws edited photos with it. */
-export async function composeBitmap(photo: ImageBitmap, instances: StickerInstance[], assets: ReadonlyMap<string, { bitmap: ImageBitmap }>, output: OutputSettings = DEFAULT_OUTPUT, regions: BlurRegion[] = [], adjust: Adjustments = NEUTRAL_ADJUSTMENTS, texts: TextItem[] = [], shapes: ShapeItem[] = [], crop?: CropRect, annotations: AnnotationItem[] = []): Promise<ImageBitmap> {
+/** The saved picture as a bitmap (photo → adjustments → regions → shapes → stickers → annotations → texts → watermark → frame); the caller closes it. 사진 합치기 draws edited photos with it. */
+export async function composeBitmap(photo: ImageBitmap, instances: StickerInstance[], assets: ReadonlyMap<string, { bitmap: ImageBitmap }>, output: OutputSettings = DEFAULT_OUTPUT, regions: BlurRegion[] = [], adjust: Adjustments = NEUTRAL_ADJUSTMENTS, texts: TextItem[] = [], shapes: ShapeItem[] = [], crop?: CropRect, annotations: AnnotationItem[] = [], frame?: PhotoFrame, exif?: PhotoExif): Promise<ImageBitmap> {
   // Fonts must be ready before drawing, or canvas silently falls back to another face.
   await Promise.all([ensureTextFonts(texts), ensureWatermarkFont(output.watermark)])
   const canvas = new OffscreenCanvas(1, 1)
@@ -108,6 +110,15 @@ export async function composeBitmap(photo: ImageBitmap, instances: StickerInstan
         ? assets.get(output.watermark.stickerId)?.bitmap ?? null
         : null
       drawWatermark(context, canvas.width, canvas.height, output.watermark, wmSticker)
+    }
+    if (!isNoFrame(frame)) {
+      const framed = drawFramedCanvas(canvas, frame, exif)
+      try {
+        return framed.transferToImageBitmap()
+      } finally {
+        framed.width = 0
+        framed.height = 0
+      }
     }
     return canvas.transferToImageBitmap()
   } finally {

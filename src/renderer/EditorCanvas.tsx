@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Stage, Layer, Image as CanvasImage, Transformer, Group, Ellipse, Rect, Shape, Line, Circle } from 'react-konva'
 import type Konva from 'konva'
-import { isColorRegionStyle, type BlurRegion, type Placement, type RegionShape } from '../shared/model'
+import { isColorRegionStyle, type BlurRegion, type PhotoExif, type Placement, type RegionShape } from '../shared/model'
 import { buildRegionPatch, drawColorRegion, regionPath, regionKey, type RegionPatch } from './regions'
 import { renderAdjusted, releaseCanvas } from './filters'
 import { isNeutral } from '../shared/filters'
@@ -16,6 +16,8 @@ import { drawAnnotation } from './annotations'
 import { cropArea, moveCrop, resizeCrop, roundCrop, type CropRect } from '../shared/crop'
 import type { WatermarkSettings } from '../shared/watermark'
 import { drawWatermark } from './watermark'
+import { frameLayout, isNoFrame, type FrameLayout } from '../shared/frame'
+import { drawFrameBackdrop, drawFrameText, roundedRectPath } from './frame-draw'
 // A bundled vector cursor keeps the rotation affordance crisp at high DPI.
 const rotationCursor = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><g fill="none" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M24 11a10 10 0 1 0 1 9M24 4v8h-8"/></g><g fill="none" stroke="#262b36" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M24 11a10 10 0 1 0 1 9M24 4v8h-8"/></g></svg>')}") 16 16, crosshair`
 interface Props {
@@ -43,6 +45,8 @@ interface Props {
   /** Non-interactive watermark preview drawn in cropped frame coordinates, matching export output. */
   watermark?: WatermarkSettings
   watermarkBitmap?: ImageBitmap | null
+  /** EXIF metadata of the current photo for live EXIF frame preview. */
+  exif?: PhotoExif
 }
 type Point = { x: number; y: number }
 type Draft = { start: Point; end: Point; circle: boolean; client: Point; moved: boolean }
@@ -92,13 +96,36 @@ function buildDraftAnnotation(
     }
   }
 }
-export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, annotationTool = null, onAddAnnotation, onUpdateAnnotation, selectionTools, crop, cropEdit, watermark, watermarkBitmap }: Props) {
+export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, annotationTool = null, onAddAnnotation, onUpdateAnnotation, selectionTools, crop, cropEdit, watermark, watermarkBitmap, exif }: Props) {
   const drawMode = drawRequested && !cropEdit
   const annotationMode = !!annotationTool && !drawMode && !cropEdit
   const annotations = useMemo(() => scene.annotations ?? [], [scene.annotations])
   // The visible part of the photo, in photo pixels: the crop (or all of it while cropping).
   const frame = cropArea(cropEdit ? undefined : crop, photo)
   const frameKey = `${frame.x},${frame.y},${frame.width},${frame.height}`
+  const activeFrame = !cropEdit && !isNoFrame(scene.frame) ? scene.frame : undefined
+  const mat = useMemo<FrameLayout>(() => {
+    if (!activeFrame) {
+      return { width: frame.width, height: frame.height, photoX: 0, photoY: 0, photoWidth: frame.width, photoHeight: frame.height, top: 0, right: 0, bottom: 0, left: 0 }
+    }
+    const raw = frameLayout(frame.width, frame.height, activeFrame)
+    const factor = frame.width / raw.photoWidth
+    if (factor === 1) return raw
+    return {
+      width: raw.width * factor,
+      height: raw.height * factor,
+      photoX: raw.photoX * factor,
+      photoY: raw.photoY * factor,
+      photoWidth: frame.width,
+      photoHeight: frame.height,
+      top: raw.top * factor,
+      right: raw.right * factor,
+      bottom: raw.bottom * factor,
+      left: raw.left * factor
+    }
+  }, [activeFrame, frame.width, frame.height])
+  const matRef = useRef(mat)
+  matRef.current = mat
   const area = useRef<HTMLDivElement>(null)
   const images = useRef(new Map<string, Konva.Node>())
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -198,12 +225,16 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     document.fonts.addEventListener('loadingdone', redraw)
     return () => document.fonts.removeEventListener('loadingdone', redraw)
   }, [])
+  useEffect(() => { stage.current?.batchDraw() }, [activeFrame, exif, mat])
   /** Photo coordinates for a client point, clamped to the photo. Works outside the stage too. */
   const toPhoto = (clientX: number, clientY: number): Point | null => {
     const node = stage.current
     if (!node) return null
-    const rect = node.container().getBoundingClientRect(), s = node.scaleX()
-    return { x: Math.min(frame.x + frame.width, Math.max(frame.x, frame.x + (clientX - rect.left - node.x()) / s)), y: Math.min(frame.y + frame.height, Math.max(frame.y, frame.y + (clientY - rect.top - node.y()) / s)) }
+    const rect = node.container().getBoundingClientRect(), s = node.scaleX(), offset = matRef.current
+    return {
+      x: Math.min(frame.x + frame.width, Math.max(frame.x, frame.x + (clientX - rect.left - node.x()) / s - offset.photoX)),
+      y: Math.min(frame.y + frame.height, Math.max(frame.y, frame.y + (clientY - rect.top - node.y()) / s - offset.photoY))
+    }
   }
   const draftRef = useRef<Draft | null>(null)
   const startDraft = (event: MouseEvent) => {
@@ -283,11 +314,11 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   // The crop tool keeps a margin around the photo so handles on the photo's edge stay whole and easy to grab.
   const pad = cropEdit ? 14 : 0
   const room = { width: Math.max(1, size.width - 2 * pad), height: Math.max(1, size.height - 2 * pad) }
-  const scale = zoom ?? fitScale(frame.width, frame.height, room.width, room.height)
-  const viewport = { width: Math.min(frame.width * scale, room.width) + 2 * pad, height: Math.min(frame.height * scale, room.height) + 2 * pad }
+  const scale = zoom ?? fitScale(mat.width, mat.height, room.width, room.height)
+  const viewport = { width: Math.min(mat.width * scale, room.width) + 2 * pad, height: Math.min(mat.height * scale, room.height) + 2 * pad }
   const constrain = (point: { x: number; y: number }, nextScale = scale) => ({
-    x: Math.max(Math.min(0, Math.min(frame.width * nextScale, room.width) - frame.width * nextScale), Math.min(0, point.x)),
-    y: Math.max(Math.min(0, Math.min(frame.height * nextScale, room.height) - frame.height * nextScale), Math.min(0, point.y))
+    x: Math.max(Math.min(0, Math.min(mat.width * nextScale, room.width) - mat.width * nextScale), Math.min(0, point.x)),
+    y: Math.max(Math.min(0, Math.min(mat.height * nextScale, room.height) - mat.height * nextScale), Math.min(0, point.y))
   })
   const position = constrain(pan)
   function changeZoom(next: number, pointer?: { x: number; y: number }) {
@@ -295,7 +326,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     // Pointer positions include the crop tool's margin; pan is measured inside it.
     const inside = pointer && { x: pointer.x - pad, y: pointer.y - pad }
     const origin = inside ?? { x: viewport.width / 2 - pad, y: viewport.height / 2 - pad }
-    const target = inside ?? { x: Math.min(frame.width * nextScale, room.width) / 2, y: Math.min(frame.height * nextScale, room.height) / 2 }
+    const target = inside ?? { x: Math.min(mat.width * nextScale, room.width) / 2, y: Math.min(mat.height * nextScale, room.height) / 2 }
     setPan(constrain({ x: target.x - (origin.x - position.x) / scale * nextScale, y: target.y - (origin.y - position.y) / scale * nextScale }, nextScale))
     setZoom(nextScale)
   }
@@ -307,7 +338,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   if (selectedBox && selectedOnLayer && selectionTools && !moving && !draft && !annotationDraft && !annotationLive && !panMode && !disabled && !cropEdit) {
     const angle = selectedBox.rotation * Math.PI / 180, cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle))
     const halfH = (selectedBox.width * sin + selectedBox.height * cos) / 2
-    const cx = (selectedBox.x - frame.x) * scale + position.x, top = (selectedBox.y - halfH - frame.y) * scale + position.y, bottom = (selectedBox.y + halfH - frame.y) * scale + position.y
+    const cx = (selectedBox.x - frame.x + mat.photoX) * scale + position.x, top = (selectedBox.y - halfH - frame.y + mat.photoY) * scale + position.y, bottom = (selectedBox.y + halfH - frame.y + mat.photoY) * scale + position.y
     // Below the box by default: the rotation handle owns the ~50px above it. Above (clear of that handle) only when there is no room below.
     const below = bottom + 14, above = top - 100
     const y = below + 36 <= viewport.height ? below : above >= 4 ? above : Math.max(4, viewport.height - 40)
@@ -476,7 +507,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     const handleStroke = 2 / scale
     const dash = [5 / scale, 4 / scale]
     if (item.kind === 'arrow') {
-      return <Group x={-frame.x} y={-frame.y}>
+      return <Group x={mat.photoX - frame.x} y={mat.photoY - frame.y}>
         {(['start', 'end'] as const).map(end => {
           const hx = end === 'start' ? item.x1 : item.x2
           const hy = end === 'start' ? item.y1 : item.y2
@@ -499,12 +530,12 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
       </Group>
     }
     if (item.kind === 'badge') {
-      return <Group x={-frame.x} y={-frame.y} listening={false}>
+      return <Group x={mat.photoX - frame.x} y={mat.photoY - frame.y} listening={false}>
         <Circle x={item.x} y={item.y} radius={item.radius + 4 / scale} stroke="#5b45c9" strokeWidth={1.5 / scale} dash={dash} />
       </Group>
     }
     if (item.kind === 'loupe') {
-      return <Group x={-frame.x} y={-frame.y} listening={false}>
+      return <Group x={mat.photoX - frame.x} y={mat.photoY - frame.y} listening={false}>
         <Circle x={item.sourceX} y={item.sourceY} radius={item.sourceRadius + 4 / scale} stroke="#5b45c9" strokeWidth={1.5 / scale} dash={dash} />
         <Circle x={item.x} y={item.y} radius={item.radius + 4 / scale} stroke="#5b45c9" strokeWidth={1.5 / scale} dash={dash} />
       </Group>
@@ -567,7 +598,8 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
         }}
         onTouchStart={deselect}>
         <Layer ref={layer => { layer?.getNativeCanvasElement().setAttribute('data-testid', 'photo-content') }}>
-          <Group x={-frame.x} y={-frame.y} clipX={frame.x} clipY={frame.y} clipWidth={frame.width} clipHeight={frame.height}>
+          {activeFrame && <Shape listening={false} sceneFunc={context => drawFrameBackdrop(context._context, mat, activeFrame, activeFrame.radius)} />}
+          <Group x={mat.photoX - frame.x} y={mat.photoY - frame.y} clipFunc={context => roundedRectPath(context, frame.x, frame.y, frame.width, frame.height, activeFrame ? activeFrame.radius : 0)}>
             <CanvasImage image={adjusted?.canvas ?? photo.bitmap} width={photo.width} height={photo.height} listening={false} />
             {scene.regions.map(region => {
               if (moving === region.id) return null
@@ -601,10 +633,13 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
               return preview ? <Shape listening={false} opacity={0.85} sceneFunc={context => drawAnnotation(context._context, preview, loupeSource, photoSize)} /> : null
             })()}
           </Group>
-          {watermark?.enabled && !cropEdit && <Shape name="watermark-preview" listening={false} sceneFunc={context => {
+          {watermark?.enabled && !cropEdit && <Shape name="watermark-preview" x={mat.photoX} y={mat.photoY} listening={false} sceneFunc={context => {
             const sticker = watermarkBitmap ?? (watermark.kind === 'sticker' && watermark.stickerId ? assets.get(watermark.stickerId)?.bitmap ?? null : null)
             drawWatermark(context._context, frame.width, frame.height, watermark, sticker)
           }} />}
+          {activeFrame && (activeFrame.style === 'polaroid' || activeFrame.style === 'exif') && (
+            <Shape listening={false} sceneFunc={context => drawFrameText(context._context, mat, activeFrame, exif)} />
+          )}
         </Layer>
         <Layer ref={layer => { layer?.getNativeCanvasElement().setAttribute('data-testid', 'editor-overlay') }}>
           {cropEdit && cropOverlay(cropEdit)}

@@ -691,6 +691,7 @@ dialog.maker-batch { width: min(440px, 92vw); }
 .caption-bubbles button { grid-column: span 2; }
 .caption-bubbles button:nth-child(n+4) { grid-column: span 3; }
 .caption-bubbles button { white-space: nowrap; padding: 0 2px; }
+@media (max-width: 960px) { .caption-bubbles button { font-size: 11px; } }
 .maker-preview canvas.draggable { cursor: move; touch-action: none; }
 .maker-preview canvas.draggable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* 이모티콘 만들기: single scroll region (only the character grid scrolls; no double scrollbars). */

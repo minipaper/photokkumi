@@ -14,6 +14,8 @@ import {
   clampEmoticonOutputSize, validEmoticonOutputSize
 } from '../shared/emoticon'
 import { CollageMaker } from './CollageMaker'
+import { InfoCardMaker, type InfoCardActions, type InfoCardOutputState } from './InfoCardMaker'
+import { DEFAULT_INFO_CARD_WIDTH, INFO_CARD_WIDTHS } from '../shared/info-card'
 import type { VideoRef } from '../shared/gif'
 import type { UpdateState } from '../shared/update'
 import { loadPref, savePref } from './remember'
@@ -67,7 +69,7 @@ function selectedKind(scene: Scene): 'stickers' | 'regions' | 'text' | 'annotati
 }
 
 declare global { interface Window { photokkumi: PhotoApi } }
-type Mode = 'photo' | 'collage' | 'gif' | 'thumb' | 'maker' | 'emoticon'
+type Mode = 'photo' | 'collage' | 'gif' | 'thumb' | 'maker' | 'emoticon' | 'card'
 interface ModeItem { id: Mode; label: string; name: string; group: 'photo' | 'blog'; icon: string }
 const MODES: readonly ModeItem[] = [
   { id: 'photo', label: '편집', name: '사진 편집', group: 'photo', icon: 'M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2z M7.2 9.5a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z M4.5 17l4.3-4.3 3 2.8 2.8-2.8 4.9 4.3' },
@@ -75,7 +77,8 @@ const MODES: readonly ModeItem[] = [
   { id: 'gif', label: '동영상', name: '동영상', group: 'photo', icon: 'M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 17V7A1.5 1.5 0 0 1 5 5.5z M10 9v6l5-3z' },
   { id: 'thumb', label: '썸네일', name: '썸네일 만들기', group: 'blog', icon: 'M5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4z M4 13.5h16 M7.5 8.5h5 M7.5 16.8h9' },
   { id: 'maker', label: '스티커', name: '스티커 만들기', group: 'blog', icon: 'M6 4h12a2 2 0 0 1 2 2v8l-6 6H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M14 20v-4.5a1.5 1.5 0 0 1 1.5-1.5H20' },
-  { id: 'emoticon', label: '이모티콘', name: '이모티콘 만들기', group: 'blog', icon: 'M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0z M8.5 14a4 4 0 0 0 7 0 M9 9.8h.01 M15 9.8h.01' }
+  { id: 'emoticon', label: '이모티콘', name: '이모티콘 만들기', group: 'blog', icon: 'M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0z M8.5 14a4 4 0 0 0 7 0 M9 9.8h.01 M15 9.8h.01' },
+  { id: 'card', label: '카드', name: '요약 카드 만들기', group: 'blog', icon: 'M4.5 5.5h15a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17V7a1.5 1.5 0 0 1 1.5-1.5z M7 9.5h10 M7 13h6 M7 16h8' }
 ]
 const THUMB = THUMB_SESSION_ID
 const PHOTO_DRAG_MIME = 'application/x-photokkumi-photo'
@@ -229,14 +232,17 @@ function App() {
     applyEmoticonOutputSize(Number(trimmed))
   }
   const [collageBusy, setCollageBusy] = useState(false)
+  const [cardBusy, setCardBusy] = useState(false)
   const [makerOutput, setMakerOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false })
   const [emoticonOutput, setEmoticonOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false })
   const [collageOutput, setCollageOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false, loading: false, saveLabel: '합친 사진 저장' })
   const [gifFrameState, setGifFrameState] = useState({ canExtract: false, extracting: false })
   const gifActions = useRef({ extractFrame: () => {} })
+  const [cardOutput, setCardOutput] = useState<InfoCardOutputState>({ canSave: false, canCopy: false, saving: false, copying: false, width: DEFAULT_INFO_CARD_WIDTH })
   const makerActions = useRef({ save: () => {}, copy: () => {} })
   const emoticonActions = useRef({ save: () => {}, copy: () => {} })
   const collageActions = useRef({ save: () => {}, copy: () => {} })
+  const cardActions = useRef<InfoCardActions>({ save: () => {}, copy: () => {}, setWidth: () => {} })
   const showError = useCallback((text: string) => setError(text), [])
   const showStatus = useCallback((text: string) => setStatus(text), [])
   const activeSession = photo ? sessions.current.get(photo.id) : undefined
@@ -1320,12 +1326,13 @@ function App() {
     currentHistory.current = next; setHistory(next); setDirty(false); setStatus('사진을 열어 시작하세요.')
   }
   const railRefs = useRef<Partial<Record<Mode, HTMLButtonElement | null>>>({})
-  const modeDisabled = (id: Mode) => id === 'photo' ? (gifBusy || makerBusy || emoticonBusy || collageBusy)
-    : id === 'collage' ? (busy || gifBusy || makerBusy || emoticonBusy)
-    : id === 'gif' ? (busy || makerBusy || emoticonBusy || collageBusy)
-    : id === 'maker' ? (busy || gifBusy || emoticonBusy || collageBusy)
-    : id === 'emoticon' ? (busy || gifBusy || makerBusy || collageBusy)
-    : (busy || gifBusy || makerBusy || emoticonBusy || collageBusy)
+  const modeDisabled = (id: Mode) => id === 'photo' ? (gifBusy || makerBusy || emoticonBusy || collageBusy || cardBusy)
+    : id === 'collage' ? (busy || gifBusy || makerBusy || emoticonBusy || cardBusy)
+    : id === 'gif' ? (busy || makerBusy || emoticonBusy || collageBusy || cardBusy)
+    : id === 'maker' ? (busy || gifBusy || emoticonBusy || collageBusy || cardBusy)
+    : id === 'emoticon' ? (busy || gifBusy || makerBusy || collageBusy || cardBusy)
+    : id === 'card' ? (busy || gifBusy || makerBusy || emoticonBusy || collageBusy)
+    : (busy || gifBusy || makerBusy || emoticonBusy || collageBusy || cardBusy)
   function handleRailKey(event: KeyboardEvent<HTMLElement>) {
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
     const jump = event.key === 'Home' ? 0 : event.key === 'End' ? MODES.length - 1 : -1
@@ -1350,7 +1357,7 @@ function App() {
     setSettingsOpen(false)
     // The collage uses each photo as it would be saved, so a crop still being edited becomes its undo step first.
     if (next === 'collage') commitCrop()
-    if (next === 'gif' || next === 'maker' || next === 'emoticon' || next === 'collage' || (next === 'photo' && activeId.current !== THUMB)) { commitLive(); setMode(next); return }
+    if (next === 'gif' || next === 'maker' || next === 'emoticon' || next === 'collage' || next === 'card' || (next === 'photo' && activeId.current !== THUMB)) { commitLive(); setMode(next); return }
     void run(async () => {
       commitLive()
       if (next === 'thumb') await openThumbSession(); else await restorePhotoSession()
@@ -1519,6 +1526,7 @@ function App() {
       else if (mode === 'collage') collageActions.current.copy()
       else if (mode === 'maker') makerActions.current.copy()
       else if (mode === 'emoticon') emoticonActions.current.copy()
+      else if (mode === 'card') cardActions.current.copy()
     }
     return true
   }
@@ -1542,7 +1550,7 @@ function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   const hasFiles = (event: DragEvent) => !draggingPhotoId.current && !Array.from(event.dataTransfer.types).includes(PHOTO_DRAG_MIME) && Array.from(event.dataTransfer.types).includes('Files')
-  const dropBlocked = busy || gifBusy || makerBusy || emoticonBusy || collageBusy || !!pendingPhoto || !!closeRequest || libraryOpen
+  const dropBlocked = busy || gifBusy || makerBusy || emoticonBusy || collageBusy || cardBusy || !!pendingPhoto || !!closeRequest || libraryOpen
   const effect: RegionEffect = region
     ? { style: region.style, strength: region.strength, shape: region.shape ?? 'ellipse', color: isColorRegionStyle(region.style) ? regionColor(region) : (region.color ?? regionDefaults.color) }
     : regionDefaults
@@ -1683,6 +1691,21 @@ function App() {
         <div className="toolbar-spacer" />
         <button className="toolbar-copy" aria-label={emoticonOutput.copying ? '복사 중…' : '클립보드 복사'} disabled={!emoticonOutput.canCopy} onClick={() => emoticonActions.current.copy()} title="투명 PNG를 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)">{emoticonOutput.copying ? '복사 중…' : <><span className="label">클립보드 복사</span><span className="label-short">복사</span></>}</button>
         <button className="primary toolbar-save-png" aria-label={emoticonOutput.saving ? '저장 중…' : 'PNG로 저장'} disabled={!emoticonOutput.canSave} onClick={() => emoticonActions.current.save()} title="투명 PNG로 출력 폴더에 저장 (Ctrl+S)">{emoticonOutput.saving ? '저장 중…' : <><span className="label">PNG로 저장</span><span className="label-short">저장</span></>}</button>
+      </div>
+      <div className="photo-tools" hidden={mode !== 'card'}>
+        <span className="toolbar-mode"><span className="label">요약 카드 만들기</span><span className="label-short">요약 카드</span></span>
+        <div className="toolbar-group emoticon-size-bar" role="group" aria-label="카드 너비">
+          <span className="emoticon-size-label"><span className="label">너비</span><span className="label-short">폭</span></span>
+          <div className="emoticon-size-presets" role="radiogroup" aria-label="카드 너비 프리셋">
+            {INFO_CARD_WIDTHS.map(preset => (
+              <button key={preset} role="radio" aria-checked={cardOutput.width === preset} disabled={cardBusy}
+                onClick={() => cardActions.current.setWidth(preset)}>{preset}</button>
+            ))}
+          </div>
+        </div>
+        <div className="toolbar-spacer" />
+        <button className="toolbar-copy" aria-label={cardOutput.copying ? '복사 중…' : '클립보드 복사'} disabled={!cardOutput.canCopy} onClick={() => cardActions.current.copy()} title="요약 카드 PNG를 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)">{cardOutput.copying ? '복사 중…' : <><span className="label">클립보드 복사</span><span className="label-short">복사</span></>}</button>
+        <button className="primary toolbar-save-png" aria-label={cardOutput.saving ? '저장 중…' : 'PNG로 저장'} disabled={!cardOutput.canSave} onClick={() => cardActions.current.save()} title="PNG로 출력 폴더에 저장 (Ctrl+S)">{cardOutput.saving ? '저장 중…' : <><span className="label">PNG로 저장</span><span className="label-short">저장</span></>}</button>
       </div>
       <div className="photo-tools" hidden={mode !== 'thumb'}>
         <nav aria-label="썸네일 사진" className="toolbar-group">
@@ -1878,7 +1901,11 @@ function App() {
       <CollageMaker active={mode === 'collage'} photos={photos} outputFolder={outputFolder} editsOf={editsOf} turnOf={turnOf} renderPhoto={renderEditedPhoto}
         actionsRef={collageActions} onOutputChange={setCollageOutput} onBusyChange={setCollageBusy} onSaved={setOutputFolder} onStatus={showStatus} onError={showError} />
     </div>
-    <section className="workspace" hidden={mode === 'gif' || mode === 'maker' || mode === 'emoticon' || mode === 'collage'}>
+    <div className="gif-host" hidden={mode !== 'card'}>
+      <InfoCardMaker active={mode === 'card'} outputFolder={outputFolder} actionsRef={cardActions} onOutputChange={setCardOutput} onBusyChange={setCardBusy} onSaved={setOutputFolder}
+        onStatus={showStatus} onError={showError} />
+    </div>
+    <section className="workspace" hidden={mode === 'gif' || mode === 'maker' || mode === 'emoticon' || mode === 'collage' || mode === 'card'}>
       <div className="canvas-column">
         {mode === 'thumb' ? (photo ? <EditorCanvas key={photo.id} photo={photo} assets={assets.current} scene={scene} disabled={busy} onChange={(id, value) => change(value, id)} selectionTools={editTools}
           onSelect={selectFromCanvas} info={<>썸네일 · {THUMB_SIZE} × {THUMB_SIZE} px · {thumbFormat === 'jpg' ? 'JPG' : 'PNG'} · <b className={dirty ? 'dirty' : ''}>{dirty ? '수정됨' : sessions.current.get(THUMB)?.saved ? '저장됨' : '새 썸네일'}</b></>} />
@@ -2124,6 +2151,7 @@ function App() {
   : mode === 'thumb' ? <span className="shortcuts">Ctrl+S 썸네일 저장 · Ctrl+Shift+C 복사 · Ctrl+Z 실행 취소 · Ctrl+D 복제 · Delete 삭제 · T 글자</span>
   : mode === 'maker' ? <span className="shortcuts">Ctrl+S PNG로 저장 · Ctrl+Shift+C 복사 · 문장에서 [ ]로 감싼 글자는 강조됩니다</span>
   : mode === 'emoticon' ? <span className="shortcuts">Ctrl+S PNG로 저장 · Ctrl+Shift+C 복사 · 미리보기에서 글자를 끌거나 방향키로 옮길 수 있어요</span>
+  : mode === 'card' ? <span className="shortcuts">Ctrl+S PNG로 저장 · Ctrl+Shift+C 복사 · 내용 길이에 맞춰 카드 높이가 자동으로 늘어납니다</span>
   : mode === 'collage' ? <span className="shortcuts">Ctrl+S 합친 사진 저장 · Ctrl+Shift+C 복사 · 칸 끌기 위치 · 휠 확대 · 방향키 이동 · +/− 확대</span> : '')}</p>{error && !libraryOpen && !pendingPhoto && <p role="alert">{error}</p>}
       <div className="update-area" role="group" aria-label="업데이트">
         {update?.status === 'available' && dismissedUpdate !== update.version && <>

@@ -12,6 +12,7 @@ import type { MakerItem, MakerRequest, MakerSaveReceipt } from './sticker-maker'
 import type { EmoticonTheme, UserEmoticon, UserEmoticonAddResult, UserEmoticonCharacter, UserEmoticonMetadata } from './emoticon'
 import type { CollageSaveRequest } from './collage'
 import type { PhotoGifSaveRequest } from './photo-gif'
+import type { InfoCardSaveRequest } from './info-card'
 import type { Motion } from './motion'
 export type AssetKind = 'photo' | 'sticker'
 export interface ImageAsset {
@@ -135,6 +136,8 @@ export interface PhotoApi {
   saveMakerStickers(request: MakerRequest): Promise<Result<MakerSaveReceipt | null>>
   /** Sticker maker: adds the PNGs to the sticker library under `category`. */
   addMakerStickers(request: MakerRequest): Promise<Result<LibraryImportResult>>
+  /** Info card maker: saves a blog info card PNG as <name>.png in the output folder (null when cancelled). */
+  saveInfoCard(request: InfoCardSaveRequest): Promise<Result<SaveReceipt | null>>
   /** Copies a PNG image to the system clipboard. */
   copyImage(png: Uint8Array): Promise<Result<null>>
   /** Emoticon maker ("내 캐릭터"): separate userData pool isolated from the photo sticker library. */

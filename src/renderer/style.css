@@ -407,6 +407,7 @@ button.disclosure:hover { color: var(--text); background: none; }
 .text-fields .field-row { justify-content: flex-start; }
 .text-fields .field-row .segmented.three { flex: 0 0 auto; grid-template-columns: repeat(3, 30px); }
 /* Icon-only buttons: the default 0 12px button padding would push the 14px icon out to the right of a 24~30px button. */
+.segmented.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .segmented.three button { padding: 0; display: grid; place-items: center; }
 .text-fields .field-row .color-label { margin-left: auto; }
 .text-fields .field-row { gap: 5px; }
@@ -647,26 +648,32 @@ aside .thumb-panel[aria-label=꾸미기] { flex: none; max-height: 52%; border-b
 .maker-swatches .swatch { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 1px solid #00000022; }
 .maker-swatches .swatch[aria-checked=true] { outline: 2px solid var(--accent); outline-offset: 2px; }
 .maker-footer { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
-.maker-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.maker-actions button { padding: 0 6px; font-size: 12px; }
+/* minmax(0, …): a long label shortens with an ellipsis (full text in title) instead of pushing the panel sideways. */
+.maker-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.maker-actions button { min-width: 0; padding: 0 6px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 dialog.maker-batch { width: min(440px, 92vw); }
 .maker-batch .batch-head { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; }
 .batch-list { display: grid; gap: 6px; max-height: min(320px, 50vh); overflow-y: auto; margin-top: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
 .batch-list small { color: var(--muted); }
-.maker-panel .segmented.three { grid-template-columns: repeat(3, 1fr); }
 .maker-fields .field-head { display: flex; justify-content: space-between; }
 /* 스티커 만들기: 구분선 · 이모티콘 만들기 */
 .maker-mode { flex: none; margin: 8px 12px 0; grid-template-columns: repeat(2, 1fr); }
 .maker-mode button { white-space: nowrap; padding: 0 4px; }
 .maker-actions.single { grid-template-columns: 1fr; }
+@media (max-width: 960px) { .maker-actions button { padding: 0 3px; font-size: 11px; } }
 .maker-grid.one { grid-template-columns: 1fr; gap: 4px; }
 .maker-card.wide canvas { aspect-ratio: 248 / 44; }
-.maker-range { display: grid; grid-template-columns: 64px minmax(0, 1fr) 44px; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+/* Label column fits five Hangul at Malgun Gothic's full-em width (64px wrapped "아이콘 개수" onto two lines on Windows). */
+.maker-range { display: grid; grid-template-columns: 72px minmax(0, 1fr) 44px; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.maker-range > span:first-child { white-space: nowrap; }
 .maker-fields .maker-range input[type=range] { width: 100%; min-width: 0; height: auto; padding: 0; border: 0; background: none; accent-color: var(--accent); }
 .maker-range .slider-value { text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; }
 .maker-fields label.check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text); }
 .maker-fields label.check input { width: auto; }
 .maker-fields .field-row { flex-wrap: wrap; }
+/* A segmented control next to a row label takes the rest of the row, like the other panels' .field-row .segmented. */
+.maker-fields .field-row > .segmented { flex: 1 1 0; min-width: 0; }
+.maker-fields .color-pair { display: inline-flex; align-items: center; gap: 6px; }
 .divider-icons { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; }
 .divider-icons button { height: 36px; padding: 0; display: grid; place-items: center; }
 .divider-icons canvas { width: 28px; height: 28px; }
@@ -679,7 +686,10 @@ dialog.maker-batch { width: min(440px, 92vw); }
 .caption-library img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .caption-library button[aria-checked=true] { outline: 2px solid var(--accent); outline-offset: 1px; border-color: var(--accent); }
 .maker-empty { padding: 8px; border: 1px dashed var(--line-strong); border-radius: 6px; }
-.segmented.caption-bubbles { grid-template-columns: repeat(3, 1fr); }
+/* Five styles: three on the first row and two wider ones on the second, so both rows fill the width. */
+.segmented.caption-bubbles { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.caption-bubbles button { grid-column: span 2; }
+.caption-bubbles button:nth-child(n+4) { grid-column: span 3; }
 .caption-bubbles button { white-space: nowrap; padding: 0 2px; }
 .maker-preview canvas.draggable { cursor: move; touch-action: none; }
 .maker-preview canvas.draggable:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -927,6 +937,8 @@ dialog.emoticon-edit-dialog { width: min(320px, 90vw); padding: 14px; border: 1p
   .info-card-kinds button { font-size: 10.5px; }
   .card-row-pair { grid-template-columns: 62px minmax(0, 1fr); }
   .info-card-themes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .info-card-themes .theme-chip { padding: 0 5px; gap: 5px; }
+  .info-card-themes .theme-swatch { width: 26px; }
 }
 .ai-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px; overflow-y: auto; scrollbar-width: thin; }
 .ai-subtabs { width: 100%; }

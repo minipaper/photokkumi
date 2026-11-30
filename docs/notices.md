@@ -1,0 +1,45 @@
+# 오픈소스 라이선스 · 이용 안내 · 스크린샷 출처
+
+이 문서는 포토꾸미(PhotoKkumi)에 포함된 오픈소스 구성 요소의 라이선스 고지, 번들 에셋 이용 안내, 그리고 README 스크린샷에 사용된 무료 사진 출처를 정리합니다.
+
+## 프로젝트 및 번들 에셋 이용 안내
+
+- 프로젝트 코드의 오픈소스 라이선스는 아직 정하지 않았습니다. 공개 저장소라도 코드·이미지 재사용 허가를 뜻하지 않습니다.
+- 앱에 기본으로 들어 있는 동물·꾸미기 스티커(`resources/default-stickers/`)는 AI 이미지 생성 도구로 제작했습니다.
+- `이모티콘 만들기`에 내장된 가족 캐릭터 이모티콘 167종(`src/renderer/public/emoticons/`)은 작성자(minipaper)가 AI 도구(Gemini·ChatGPT)를 활용해 제작한 창작물입니다. 포토꾸미로 만든 이모티콘은 개인·수익 블로그와 SNS 글에 자유롭게 게시할 수 있지만, 캐릭터 그림 파일 자체를 추출해 재배포·판매하거나 이모티콘 마켓 등록·AI 학습에 사용하는 것은 금지합니다([이용 안내](../src/renderer/public/emoticons/LICENSE.md)).
+
+## 내장 글꼴 (SIL Open Font License 1.1)
+
+앱에 포함된 한글 글꼴 19종은 모두 [SIL Open Font License 1.1](https://openfontlicense.org)이며, 각 글꼴 폴더에 라이선스 원문을 함께 동봉했습니다.
+
+- 프리텐다드(길형진), 수트(SUNN)
+- 나눔고딕·나눔명조·나눔손글씨 펜·붓(네이버)
+- 본고딕·본명조(Noto Sans/Serif KR, Google·Adobe)
+- 고운돋움·고운바탕·동글(류양희)
+- 검은고딕(Zess Type), 도현·주아(우아한형제들)
+- 개구(The Gaegu Project Authors)
+- 하이멜로디·감자꽃·푸어스토리·싱글데이(Google Fonts OFL)
+
+세부 목록과 서브셋 처리 방법은 [text-overlay.md](./text-overlay.md)와 [clipboard-fonts.md](./clipboard-fonts.md)에 있습니다.
+
+## 얼굴 자동 가리기 (MIT)
+
+- OpenCV Zoo의 [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) 얼굴 감지 모델(MIT, Shiqi Yu)을 [ONNX Runtime Web](https://github.com/microsoft/onnxruntime)(MIT, Microsoft)으로 PC 내부에서 실행합니다.
+- YuNet은 [WIDER FACE](http://shuoyang1213.me/WIDERFACE/) 데이터셋(비상업 연구 조건)으로 학습되었으며, 포토꾸미는 비상업 무료 앱으로 모델 가중치만 포함하고 데이터셋은 포함하지 않습니다. 라이선스 원문은 `src/renderer/public/models/`(설치본은 앱 번들의 `models/`)에 있습니다([face-blur.md](./face-blur.md)).
+
+## HEIC 사진 지원 (GNU LGPL 3.0)
+
+- [libheif](https://github.com/strukturag/libheif) · [libde265](https://github.com/strukturag/libde265)(struktur AG)의 WebAssembly 빌드인 [libheif-js](https://github.com/catdad-experiments/libheif-js)를 사용합니다.
+- 셋 다 [GNU LGPL 3.0](https://www.gnu.org/licenses/lgpl-3.0.html)이며, 설치 폴더의 `resources/app.asar.unpacked/node_modules/libheif-js/`에 라이선스 원문과 함께 분리 배치되어 다른 빌드로 교체할 수 있습니다([heic.md](./heic.md)).
+
+## README 스크린샷 샘플 사진 출처 (Unsplash License)
+
+`docs/images/*.png` 스크린샷은 [Unsplash License](https://unsplash.com/license)(상업·비상업 무료) 사진들을 `scripts/readme-shots.mjs` 실행 시 임시로 불러와 앱 화면만 캡처했습니다(원본 사진 파일은 저장소에 포함하지 않음).
+
+- 공원 커플 사진: `photo-1763739906424-757c3635e3e9` (Phuong Nguyen, Unsplash)
+- 거리 주차 차량 사진: `photo-1763268265028-1631360c07dd` (Unsplash)
+- 카페 내부 사진: `photo-1520209268518-aec60b8bb5ca` (Unsplash)
+- 해변 노을 사진: `photo-1507525428034-b723cf961d3e` (Sean Oulashin, Unsplash)
+- 라떼 아트 사진: `photo-1534778101976-62847782c213` (Unsplash)
+- 체리 팬케이크 사진: `photo-1624462966542-73575ac06d69` (Unsplash)
+- 티타임 플랫레이 사진: `photo-1596710629144-6f6abf933384` (Unsplash)

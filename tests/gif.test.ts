@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { cropFits, cropFilter, validGifOptions, gifFrameCount, previewFps, gifArgs, parseProbe, splitJpegs, parseProgress, previewArgs } from '../src/shared/gif'
+import { cropFits, cropFilter, extractFrameArgs, fitFrameSize, gifCapAttempts, gifFilterGraph, validGifOptions, gifFrameCount, previewFps, gifArgs, parseProbe, splitJpegs, parseProgress, previewArgs } from '../src/shared/gif'
 
 it('GIF 옵션은 구간·너비·FPS·길이·프레임 한도를 검증한다', () => {
   const ok = { start: 1, end: 4.5, width: 480, fps: 12 }
@@ -55,4 +55,60 @@ it('HDR 영상(HLG·PQ)은 GIF·미리보기 모두 SDR로 바꾼다', () => {
   const hlg = gifArgs('in.mov', 'o.gif', { start: 0, end: 1, width: 320, fps: 10 }, { width: 1080, height: 1920, color: 'hlg' })
   expect(hlg[hlg.indexOf('-filter_complex') + 1]).toMatch(/scale=320:-1:flags=lanczos,scale=in_color_matrix=bt2020,format=gbrp16le,lutrgb=.*blend=all_mode=multiply,colorchannelmixer=.*,format=rgb24,split\[a\]\[b\]/)
   expect(previewArgs('in.mov', 5, 'pq').join(' ')).toMatch(/fps=5,scale=640:-2,scale=in_color_matrix=bt2020,format=gbrp16le,lutrgb/)
+})
+
+it('GIF 목표 용량(maxSizeMB) 검증, 단계적 축소 후보, maxColors 팔레트 필터를 생성한다', () => {
+  const ok = { start: 0, end: 3, width: 640, fps: 15 }
+  for (const mb of [5, 10, 20, undefined]) expect(validGifOptions({ ...ok, maxSizeMB: mb }, 10)).toBe(true)
+  expect(validGifOptions({ ...ok, crop: { x: 0, y: 0, width: 320, height: 240 }, maxSizeMB: 10 }, 10)).toBe(true)
+  for (const bad of [0, 3, 7, 15, 25, -5, Number.NaN, Number.POSITIVE_INFINITY, '5', null]) {
+    expect(validGifOptions({ ...ok, maxSizeMB: bad }, 10)).toBe(false)
+  }
+
+  expect(gifCapAttempts(640, 15)).toEqual([{ width: 640, fps: 15, maxColors: 256 }])
+  const steps = gifCapAttempts(640, 15, 5)
+  expect(steps.length).toBeGreaterThanOrEqual(2)
+  expect(steps.length).toBeLessThanOrEqual(5)
+  expect(steps[0]).toEqual({ width: 640, fps: 15, maxColors: 256 })
+  expect(steps.at(-1)).toEqual({ width: 320, fps: 6, maxColors: 64 })
+  for (const step of steps) {
+    expect(step.width % 2).toBe(0)
+    expect(step.width).toBeGreaterThanOrEqual(240)
+    expect(step.fps).toBeGreaterThanOrEqual(5)
+    expect([64, 128, 256]).toContain(step.maxColors)
+  }
+  // Small source (< 240px) is never upscaled and duplicate steps are collapsed.
+  const tiny = gifCapAttempts(160, 5, 5)
+  expect(tiny).toEqual([
+    { width: 160, fps: 5, maxColors: 256 },
+    { width: 160, fps: 5, maxColors: 128 },
+    { width: 160, fps: 5, maxColors: 64 }
+  ])
+
+  const src = { width: 1280, height: 720, color: 'sdr' as const }
+  expect(gifFilterGraph(src, { width: 480, fps: 12 }, undefined, 256).graph).toContain('palettegen=stats_mode=diff[p]')
+  expect(gifFilterGraph(src, { width: 480, fps: 12 }, undefined, 128).graph).toContain('palettegen=max_colors=128:stats_mode=diff[p]')
+  expect(gifFilterGraph(src, { width: 480, fps: 12 }, undefined, 64).graph).toContain('palettegen=max_colors=64:stats_mode=diff[p]')
+  expect(gifFilterGraph(src, { width: 480, fps: 12 }, undefined, 8).graph).toContain('palettegen=max_colors=32:stats_mode=diff[p]')
+  expect(gifArgs('in.mp4', 'out.gif', ok, src, undefined, 128)[gifArgs('in.mp4', 'out.gif', ok, src, undefined, 128).indexOf('-filter_complex') + 1]).toContain('palettegen=max_colors=128')
+})
+
+it('프레임 추출 인자는 자르기·HDR 변환·16MP/8192px 자동 축소·메타데이터 제거를 적용한다', () => {
+  expect(fitFrameSize(1920, 1080)).toEqual({ width: 1920, height: 1080 })
+  const big = fitFrameSize(6000, 4000)
+  expect(big.width * big.height).toBeLessThanOrEqual(16_000_000)
+  expect(big.width).toBeLessThanOrEqual(8192)
+  const wide = fitFrameSize(10000, 1000)
+  expect(wide.width).toBeLessThanOrEqual(8192)
+
+  const sdr = extractFrameArgs('clip.mp4', 1.25, { width: 1920, height: 1080, color: 'sdr' })
+  expect(sdr.slice(sdr.indexOf('-ss'), sdr.indexOf('-ss') + 4)).toEqual(['-ss', '1.250', '-i', 'clip.mp4'])
+  expect(sdr).toContain('-map_metadata')
+  expect(sdr.slice(-5)).toEqual(['-f', 'image2pipe', '-vcodec', 'png', 'pipe:1'])
+  expect(sdr[sdr.indexOf('-vf') + 1]).toBe('format=rgb24')
+
+  const hdrCropped = extractFrameArgs('clip.mov', 2, { width: 6000, height: 4000, color: 'hlg' }, { x: 11, y: 21, width: 5001, height: 3601 })
+  const vf = hdrCropped[hdrCropped.indexOf('-vf') + 1]
+  expect(vf).toMatch(/^crop=5000:3600:10:20,scale=\d+:\d+:flags=lanczos,scale=in_color_matrix=bt2020/)
+  expect(vf).toMatch(/,format=rgb24$/)
 })

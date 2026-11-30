@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent, type DragEvent } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { ImageAsset, PhotoApi, PhotoInfo, Placement, RegionShape, RegionStyle } from '../shared/model'
+import type { ExtractedFrameResult, ImageAsset, PhotoApi, PhotoInfo, Placement, RegionShape, RegionStyle } from '../shared/model'
 import { isColorRegionStyle, REGION_COLORS, REGION_STYLE_LABELS, REGION_STYLES, regionColor, validPlacement, validRegionColor } from '../shared/model'
 import type { LibrarySticker, StickerMetadata } from '../shared/library'
 import { LibraryPanel } from './LibraryPanel'
@@ -232,6 +232,8 @@ function App() {
   const [makerOutput, setMakerOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false })
   const [emoticonOutput, setEmoticonOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false })
   const [collageOutput, setCollageOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false, loading: false })
+  const [gifFrameState, setGifFrameState] = useState({ canExtract: false, extracting: false })
+  const gifActions = useRef({ extractFrame: () => {} })
   const makerActions = useRef({ save: () => {}, copy: () => {} })
   const emoticonActions = useRef({ save: () => {}, copy: () => {} })
   const collageActions = useRef({ save: () => {}, copy: () => {} })
@@ -933,6 +935,20 @@ function App() {
     if (!activeId.current && imported[0]) await activatePhoto(imported[0].id)
     setStatus(`사진 ${added}장 추가 · 전체 ${imported.length}장.${rejected.length ? ` 지원하지 않거나 읽을 수 없는 파일 ${rejected.length}개 제외: ${rejected.slice(0, 3).join(', ')}${rejected.length > 3 ? ' 외' : ''}` : ''}`)
   }
+  const handleExtractedFrame = (extracted: ExtractedFrameResult) => run(async () => {
+    for (const item of extracted.photos) if (!sessions.current.has(item.id)) sessions.current.set(item.id, createPhotoSession())
+    setPhotos(current => {
+      const byId = new Map(extracted.photos.map(item => [item.id, item]))
+      const kept = current.filter(item => byId.has(item.id)).map(item => byId.get(item.id)!)
+      const keptIds = new Set(kept.map(item => item.id))
+      return [...kept, ...extracted.photos.filter(item => !keptIds.has(item.id))]
+    })
+    setSortMode(null)
+    photoModeId.current = extracted.photo.id
+    await activatePhoto(extracted.photo.id)
+    setMode('photo')
+    setStatus(`동영상 장면을 사진 편집으로 가져왔습니다 · ${extracted.photo.name}`)
+  })
   const choosePhotoFolder = () => run(async () => {
     const result = await importPhotos(() => window.photokkumi.choosePhotoFolder())
     if (!result.ok) throw new Error(result.error)
@@ -1624,7 +1640,16 @@ function App() {
     </nav>
     <div className="app-content">
     <header className="toolbar">
-      {mode === 'gif' && <span className="toolbar-mode">동영상</span>}
+      <div className="photo-tools" hidden={mode !== 'gif'}>
+        <span className="toolbar-mode">동영상</span>
+        <div className="toolbar-spacer" />
+        <button className="toolbar-extract-frame" aria-label={gifFrameState.extracting ? '장면 추출 중…' : '현재 장면 사진으로'}
+          disabled={gifBusy || busy || !gifFrameState.canExtract}
+          onClick={() => gifActions.current.extractFrame()}
+          title="지금 보이는 동영상 장면을 PNG 사진으로 추출해 사진 편집으로 가져옵니다">
+          {gifFrameState.extracting ? '추출 중…' : '현재 장면 사진으로'}
+        </button>
+      </div>
       <div className="photo-tools" hidden={mode !== 'collage'}>
         <span className="toolbar-mode">사진 합치기</span>
         <div className="toolbar-spacer" />
@@ -1836,7 +1861,9 @@ function App() {
       </div>
     </header>
     <div className="gif-host" hidden={mode !== 'gif'}>
-      <GifMaker incoming={incomingVideo} outputFolder={outputFolder} active={mode === 'gif'} onBusyChange={setGifBusy} library={libraryProps} loadSticker={loadVideoSticker}
+      <GifMaker incoming={incomingVideo} outputFolder={outputFolder} active={mode === 'gif'} onBusyChange={setGifBusy}
+        actionsRef={gifActions} onFrameStateChange={setGifFrameState} onFrameExtracted={handleExtractedFrame}
+        library={libraryProps} loadSticker={loadVideoSticker}
         onSaved={receipt => setOutputFolder(receipt.folderLabel)} onStatus={showStatus} onError={showError} />
     </div>
     <div className="gif-host" hidden={mode !== 'maker'}>

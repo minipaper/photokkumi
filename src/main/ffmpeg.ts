@@ -3,8 +3,13 @@ import fs from 'node:fs/promises'
 import { basename, extname, isAbsolute, join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { readBounded } from './library'
-import { VIDEO_EXTENSIONS, type ToolStatus, type VideoRef } from '../shared/gif'
+import { MAX_FILE_BYTES } from './images'
+import {
+  VIDEO_EXTENSIONS, croppedWidth, extractFrameArgs, gifArgs, gifCapAttempts, parseProgress,
+  type GifAdjusted, type GifCapAttempt, type GifOptions, type ToolStatus, type VideoCrop, type VideoRef, type VideoSource
+} from '../shared/gif'
 import type { VideoColor } from '../shared/hdr'
+import type { OverlayFiles } from '../shared/video-overlay'
 
 /**
  * ffmpeg is NOT bundled. The user installs it; we only find and launch it as a separate process,
@@ -131,4 +136,92 @@ export class VideoStore {
   }
   get size() { return this.records.size }
   clear() { this.records.clear() }
+}
+
+export const MAX_GIF_BYTES = 200 * 1024 * 1024
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])
+export interface GifEncodeResult { bytes: Buffer; adjusted?: GifAdjusted }
+/**
+ * Encodes a GIF with optional target size fitting. The first attempt uses the user's chosen width/fps/256 colors;
+ * if `maxSizeMB` (or `limitBytes`) is exceeded, progressively steps down colors, fps and width, returning the first
+ * result within limit or the smallest valid result if all attempts exceed it.
+ */
+export async function encodeGifWithCap(
+  ffmpeg: string,
+  input: string,
+  options: GifOptions,
+  source: VideoSource,
+  params: {
+    tempDir: string
+    overlays?: OverlayFiles
+    prepareArgs?: (args: string[], attemptIndex: number) => Promise<string[]>
+    limitBytes?: number
+    onProgress?: (ratio: number) => void
+    signal?: { child?: ChildProcess; temporary?: string; cancelled?: boolean }
+  }
+): Promise<GifEncodeResult> {
+  const startWidth = Math.min(options.width, croppedWidth(options.crop, source.width))
+  const effectiveCap = options.maxSizeMB ?? (params.limitBytes !== undefined && Number.isFinite(params.limitBytes) ? 5 : undefined)
+  const attempts = gifCapAttempts(startWidth, options.fps, effectiveCap)
+  const limitBytes = params.limitBytes ?? (options.maxSizeMB ? options.maxSizeMB * 1024 * 1024 : Infinity)
+  const length = Math.max(0.1, options.end - options.start)
+  let best: { bytes: Buffer; attempt: GifCapAttempt; index: number } | null = null
+
+  for (let index = 0; index < attempts.length; index++) {
+    if (params.signal?.cancelled) throw new Error('ffmpeg 작업이 취소되었습니다.')
+    const attempt = attempts[index]
+    const temporary = join(params.tempDir, `photokkumi-${randomUUID()}.gif`)
+    if (params.signal) params.signal.temporary = temporary
+    try {
+      const rawArgs = gifArgs(input, temporary, { ...options, width: attempt.width, fps: attempt.fps }, source, params.overlays, attempt.maxColors)
+      const args = params.prepareArgs ? await params.prepareArgs(rawArgs, index) : rawArgs
+      const result = await runTool(ffmpeg, args, {
+        timeoutMs: 600_000, maxStdout: 16 << 20, signal: params.signal,
+        onStdout: chunk => {
+          const time = parseProgress(chunk.toString('utf8'))
+          if (time !== null) params.onProgress?.(Math.min(1, time / length))
+        }
+      })
+      if (params.signal?.cancelled) throw new Error('ffmpeg 작업이 취소되었습니다.')
+      if (result.code !== 0) throw new Error('GIF를 만들지 못했습니다. ' + (result.stderr.split(/\r?\n/).filter(Boolean).at(-1)?.slice(0, 160) ?? ''))
+      const bytes = await readBounded(temporary, MAX_GIF_BYTES)
+      if (bytes.subarray(0, 6).toString('latin1') !== 'GIF89a') throw new Error('GIF 파일을 확인할 수 없습니다.')
+      if (!best || bytes.length < best.bytes.length) best = { bytes, attempt, index }
+      if (bytes.length <= limitBytes) break
+    } finally {
+      await fs.unlink(temporary).catch(() => undefined)
+    }
+  }
+  if (!best) throw new Error('GIF를 만들지 못했습니다.')
+  const capped = Number.isFinite(limitBytes)
+  const withinLimit = best.bytes.length <= limitBytes
+  const adjusted: GifAdjusted | undefined = capped && (best.index > 0 || !withinLimit)
+    ? { width: best.attempt.width, fps: best.attempt.fps, maxColors: best.attempt.maxColors, bytes: best.bytes.length, withinLimit }
+    : undefined
+  return adjusted ? { bytes: best.bytes, adjusted } : { bytes: best.bytes }
+}
+
+/** Extracts a single PNG frame at `timeSec` via pipe without modifying the source video. */
+export async function extractVideoFrameBytes(
+  ffmpeg: string,
+  input: string,
+  timeSec: number,
+  source: VideoSource,
+  crop?: VideoCrop,
+  options?: { maxBytes?: number; signal?: { child?: ChildProcess; cancelled?: boolean } }
+): Promise<Buffer> {
+  const maxStdout = options?.maxBytes ?? MAX_FILE_BYTES
+  const tryAt = (at: number) => runTool(ffmpeg, extractFrameArgs(input, at, source, crop), {
+    timeoutMs: 30_000, maxStdout, signal: options?.signal
+  })
+  let result = await tryAt(timeSec)
+  // Seeking to the exact end timestamp can yield 0 frames on some streams; nudge slightly earlier when that happens.
+  if (result.code === 0 && result.stdout.length === 0 && timeSec > 0) {
+    result = await tryAt(Math.max(0, timeSec - 0.1))
+    if (result.code === 0 && result.stdout.length === 0 && timeSec > 0.5) result = await tryAt(Math.max(0, timeSec - 0.5))
+  }
+  if (result.code !== 0 || result.stdout.length < 8 || !result.stdout.subarray(0, 8).equals(PNG_SIGNATURE)) {
+    throw new Error('동영상 장면을 추출하지 못했습니다. ' + (result.stderr.split(/\r?\n/).filter(Boolean).at(-1)?.slice(0, 160) ?? ''))
+  }
+  return result.stdout
 }

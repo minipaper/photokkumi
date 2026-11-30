@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chain, gifArgs, parseProbe } from '../src/shared/gif'
+import { encodeGifWithCap, extractVideoFrameBytes } from '../src/main/ffmpeg'
 import { parseColor, toneMapFilter, type VideoColor } from '../src/shared/hdr'
 import { mp4Args, pickH264Encoder } from '../src/shared/video'
 import { graphFromFile, maskBounds, maskSize, type VideoRegion } from '../src/shared/video-overlay'
@@ -259,6 +260,83 @@ describe.skipIf(!ffmpeg)('실제 ffmpeg로 동영상 색·자르기·소리 확�
       // 0.6 s: before `from`.
       rgb = frame(0.6)
       expect(flat(rgb, 58, 140)).toBe(false); expect(isRed(rgb, 60, 50)).toBe(false)
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  }, 60_000)
+
+  it('목표 용량 자동 맞춤 GIF: 한도 이내면 1차 유지, 초과 시 단계 축소해 한도 맞춤·초과 시 최소 결과 반환', async () => {
+    const encoder = pickH264Encoder(spawnSync(ffmpeg!, ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout)
+    if (!encoder) return
+    const dir = await mkdtemp(join(tmpdir(), 'pk-gif-cap-'))
+    try {
+      const clip = join(dir, 'busy.mp4')
+      // High-motion colourful pattern so a 2s 480x360 GIF has meaningful size (~150-400 KB) and shrinks across steps.
+      run(['-f', 'lavfi', '-i', 'testsrc2=size=480x360:rate=24:duration=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '18', '-y', clip])
+      const source = { width: 480, height: 360, color: 'sdr' as const }
+      const options = { start: 0, end: 2, width: 480, fps: 15, maxSizeMB: 5 }
+
+      // 1) Generous limit: first attempt fits directly, no adjustment metadata.
+      const full = await encodeGifWithCap(ffmpeg!, clip, options, source, { tempDir: dir })
+      expect(full.bytes.subarray(0, 6).toString('latin1')).toBe('GIF89a')
+      expect(full.bytes.readUInt16LE(6)).toBe(480)
+      expect(full.adjusted).toBeUndefined()
+
+      // 2) Tight limit (half the first attempt): progressively reduces colors/fps/width to fit within limit.
+      const tightLimit = Math.floor(full.bytes.length * 0.55)
+      const capped = await encodeGifWithCap(ffmpeg!, clip, options, source, { tempDir: dir, limitBytes: tightLimit })
+      expect(capped.bytes.subarray(0, 6).toString('latin1')).toBe('GIF89a')
+      expect(capped.bytes.length).toBeLessThanOrEqual(tightLimit)
+      expect(capped.adjusted).toBeDefined()
+      expect(capped.adjusted!.withinLimit).toBe(true)
+      expect(capped.adjusted!.bytes).toBe(capped.bytes.length)
+      expect(capped.bytes.readUInt16LE(6)).toBe(capped.adjusted!.width)
+
+      // 3) Impossible limit: returns smallest valid GIF with withinLimit: false.
+      const tiny = await encodeGifWithCap(ffmpeg!, clip, options, source, { tempDir: dir, limitBytes: 128 })
+      expect(tiny.bytes.subarray(0, 6).toString('latin1')).toBe('GIF89a')
+      expect(tiny.bytes.length).toBeLessThan(full.bytes.length)
+      expect(tiny.adjusted).toBeDefined()
+      expect(tiny.adjusted!.withinLimit).toBe(false)
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  }, 60_000)
+
+  it('현재 프레임 PNG 추출: 시점 정확도, 자르기, HDR→SDR 변환, 끝 시점 보정', async () => {
+    const encoder = pickH264Encoder(spawnSync(ffmpeg!, ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout)
+    if (!encoder) return
+    const dir = await mkdtemp(join(tmpdir(), 'pk-frame-'))
+    try {
+      // First 1s red, next 1s blue (320x240) with GPS metadata to verify stripping.
+      const clip = join(dir, 'twocolor.mp4')
+      run(['-f', 'lavfi', '-i', 'color=c=red:s=320x240:r=10:d=1[a];color=c=blue:s=320x240:r=10:d=1[b];[a][b]concat=n=2:v=1:a=0',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-metadata', 'location=+37.5665+126.9780/', '-y', clip])
+      const sdr = { width: 320, height: 240, color: 'sdr' as const }
+
+      const earlyPng = await extractVideoFrameBytes(ffmpeg!, clip, 0.3, sdr)
+      const early = PNG.sync.read(earlyPng)
+      expect([early.width, early.height]).toEqual([320, 240])
+      expect(early.data[0]).toBeGreaterThan(200); expect(early.data[2]).toBeLessThan(40)
+      expect(earlyPng.toString('latin1')).not.toContain('37.5665')
+
+      // Cropped frame at 1.5s (blue)
+      const crop = { x: 40, y: 20, width: 200, height: 160 }
+      const latePng = await extractVideoFrameBytes(ffmpeg!, clip, 1.5, sdr, crop)
+      const late = PNG.sync.read(latePng)
+      expect([late.width, late.height]).toEqual([200, 160])
+      expect(late.data[2]).toBeGreaterThan(200); expect(late.data[0]).toBeLessThan(40)
+
+      // Exact end timestamp (2.0s) still extracts the last frame cleanly.
+      const endPng = await extractVideoFrameBytes(ffmpeg!, clip, 2.0, sdr)
+      const endImg = PNG.sync.read(endPng)
+      expect([endImg.width, endImg.height]).toEqual([320, 240])
+      expect(endImg.data[2]).toBeGreaterThan(200)
+
+      // HDR HLG clip: extracted PNG has tone-mapped meat red (bar 0).
+      const hdr = join(dir, 'hlg.mkv')
+      hdrClip(hdr, 'hlg')
+      const hdrPng = await extractVideoFrameBytes(ffmpeg!, hdr, 0.2, { width: WIDTH, height: HEIGHT, color: 'hlg' })
+      const decodedHdr = PNG.sync.read(hdrPng)
+      expect([decodedHdr.width, decodedHdr.height]).toEqual([WIDTH, HEIGHT])
+      const at = ((HEIGHT / 2) * WIDTH + 20) * 4
+      expect(distance([decodedHdr.data[at], decodedHdr.data[at + 1], decodedHdr.data[at + 2]], COLOURS[0])).toBeLessThanOrEqual(6)
     } finally { await rm(dir, { recursive: true, force: true }) }
   }, 60_000)
 })

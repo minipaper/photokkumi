@@ -3,10 +3,14 @@ import { parseColor, toneMapFilter, type VideoColor } from './hdr'
 import { overlayGraph, overlayInputs, type OverlayFiles } from './video-overlay'
 /** Part of the video to keep, in display pixels (rotation applied); see video.ts. */
 export interface VideoCrop { x: number; y: number; width: number; height: number }
-export interface GifOptions { start: number; end: number; width: number; fps: number; crop?: VideoCrop }
+export const GIF_MAX_SIZES = [5, 10, 20] as const
+export type GifMaxSizeMB = typeof GIF_MAX_SIZES[number]
+export interface GifOptions { start: number; end: number; width: number; fps: number; crop?: VideoCrop; maxSizeMB?: number }
+export interface GifCapAttempt { width: number; fps: number; maxColors: number }
+export interface GifAdjusted { width: number; fps: number; maxColors: number; bytes: number; withinLimit: boolean }
 export interface VideoRef { id: string; name: string }
 export interface VideoInfo extends VideoRef { duration: number; width: number; height: number; hasAudio: boolean; color: VideoColor; previewFps: number; frames: Uint8Array[] }
-export interface GifReceipt { name: string; folderLabel: string; bytes: number }
+export interface GifReceipt { name: string; folderLabel: string; bytes: number; adjusted?: GifAdjusted }
 export interface ToolStatus { found: boolean; path: string | null; version: string | null }
 export const GIF_WIDTHS = [320, 480, 640, 800] as const
 export const GIF_FPS = [8, 10, 12, 15, 20, 24] as const
@@ -14,6 +18,8 @@ export const DEFAULT_GIF = { width: 480, fps: 12 }
 export const MAX_GIF_SECONDS = 30
 export const MAX_GIF_FRAMES = 600
 export const MAX_PREVIEW_FRAMES = 300
+export const MAX_FRAME_PIXELS = 16_000_000
+export const MAX_FRAME_SIDE = 8192
 export const VIDEO_EXTENSIONS = ['.mov', '.mp4', '.m4v']
 
 export function gifFrameCount(options: Pick<GifOptions, 'start' | 'end' | 'fps'>) { return Math.max(1, Math.ceil((options.end - options.start) * options.fps - 1e-9)) }
@@ -21,12 +27,35 @@ export function validGifOptions(value: unknown, duration = Infinity): value is G
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const item = value as Record<string, unknown>
   const keys = Object.keys(item)
-  if (!(keys.length === 4 || (keys.length === 5 && 'crop' in item && validCropShape(item.crop)))
-    || ![item.start, item.end, item.width, item.fps].every(v => typeof v === 'number' && Number.isFinite(v))) return false
+  if (!keys.every(key => key === 'start' || key === 'end' || key === 'width' || key === 'fps' || key === 'crop' || key === 'maxSizeMB')) return false
+  if ('crop' in item && !validCropShape(item.crop)) return false
+  if ('maxSizeMB' in item && item.maxSizeMB !== undefined && !(typeof item.maxSizeMB === 'number' && (GIF_MAX_SIZES as readonly number[]).includes(item.maxSizeMB))) return false
+  if (![item.start, item.end, item.width, item.fps].every(v => typeof v === 'number' && Number.isFinite(v))) return false
   const options = item as unknown as GifOptions
   return options.start >= 0 && options.end <= duration + 0.05 && options.end - options.start >= 0.1 && options.end - options.start <= MAX_GIF_SECONDS
     && (GIF_WIDTHS as readonly number[]).includes(options.width) && (GIF_FPS as readonly number[]).includes(options.fps)
     && gifFrameCount(options) <= MAX_GIF_FRAMES
+}
+/** Progressive quality/size steps when fitting a GIF under a target MB limit (first is always the user's choice, up to 4 fallbacks). */
+export function gifCapAttempts(width: number, fps: number, maxSizeMB?: number): GifCapAttempt[] {
+  const initial: GifCapAttempt = { width, fps, maxColors: 256 }
+  if (maxSizeMB === undefined) return [initial]
+  const minWidth = Math.min(width, 240)
+  const minFps = Math.min(fps, 5)
+  const shrinkW = (ratio: number) => Math.min(width, Math.max(minWidth, Math.floor((width * ratio) / 2) * 2))
+  const shrinkFps = (ratio: number) => Math.min(fps, Math.max(minFps, Math.floor(fps * ratio)))
+  const candidates: GifCapAttempt[] = [
+    initial,
+    { width, fps: shrinkFps(0.8), maxColors: 128 },
+    { width: shrinkW(0.8), fps: shrinkFps(0.7), maxColors: 128 },
+    { width: shrinkW(0.65), fps: shrinkFps(0.55), maxColors: 64 },
+    { width: shrinkW(0.5), fps: shrinkFps(0.4), maxColors: 64 }
+  ]
+  const unique: GifCapAttempt[] = []
+  for (const step of candidates) {
+    if (!unique.some(item => item.width === step.width && item.fps === step.fps && item.maxColors === step.maxColors)) unique.push(step)
+  }
+  return unique
 }
 /** Crop shape only (four non-negative integers, at least 16px); main checks it against the video size. */
 export function validCropShape(value: unknown): value is VideoCrop {
@@ -83,13 +112,39 @@ export function frameGraph(source: VideoSource, crop: VideoCrop | undefined, rat
     inputs: inputs.args
   }
 }
-export function gifArgs(input: string, output: string, options: GifOptions, source: VideoSource, overlays?: OverlayFiles): string[] {
+export function gifFilterGraph(source: VideoSource, options: Pick<GifOptions, 'width' | 'fps' | 'crop'>, overlays?: OverlayFiles, maxColors = 256): { graph: string; inputs: string[] } {
+  const colors = Math.min(256, Math.max(32, Math.round(Number.isFinite(maxColors) ? maxColors : 256)))
   const width = Math.min(options.width, croppedWidth(options.crop, source.width))
   // Two-pass palette in one graph keeps colours far better than ffmpeg's default GIF palette.
   const frames = frameGraph(source, options.crop, [`fps=${options.fps}`], `scale=${width}:-1:flags=lanczos`, ['format=rgb24'], overlays)
-  const graph = `${frames.graph},split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`
+  const palette = colors < 256 ? `palettegen=max_colors=${colors}:stats_mode=diff` : 'palettegen=stats_mode=diff'
+  return {
+    graph: `${frames.graph},split[a][b];[a]${palette}[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`,
+    inputs: frames.inputs
+  }
+}
+export function gifArgs(input: string, output: string, options: GifOptions, source: VideoSource, overlays?: OverlayFiles, maxColors = 256): string[] {
+  const { graph, inputs } = gifFilterGraph(source, options, overlays, maxColors)
   return ['-hide_banner', '-nostdin', '-loglevel', 'error', '-progress', 'pipe:1', '-ss', seconds(options.start), '-t', seconds(options.end - options.start),
-    '-i', input, ...frames.inputs, '-an', '-sn', '-dn', '-filter_complex', graph, '-frames:v', String(gifFrameCount(options)), '-loop', '0', '-f', 'gif', '-y', output]
+    '-i', input, ...inputs, '-an', '-sn', '-dn', '-filter_complex', graph, '-frames:v', String(gifFrameCount(options)), '-loop', '0', '-f', 'gif', '-y', output]
+}
+/** Shrinks dimensions proportionally only if they exceed the photo editor's 16 MP or 8,192 px side limits. */
+export function fitFrameSize(width: number, height: number, maxPixels = MAX_FRAME_PIXELS, maxSide = MAX_FRAME_SIDE) {
+  const scale = Math.min(1, Math.sqrt(maxPixels / (width * height)), maxSide / width, maxSide / height)
+  if (scale === 1) return { width, height }
+  return { width: Math.max(1, Math.floor(width * scale)), height: Math.max(1, Math.floor(height * scale)) }
+}
+/** Single-frame PNG extraction at `timeSec`: applies crop, HDR→SDR tone mapping, photo pixel cap, and strips metadata. */
+export function extractFrameArgs(input: string, timeSec: number, source: VideoSource, crop?: VideoCrop): string[] {
+  const even = (value: number) => Math.floor(value / 2) * 2
+  const baseW = crop ? even(crop.width) : source.width
+  const baseH = crop ? even(crop.height) : source.height
+  const fitted = fitFrameSize(baseW, baseH)
+  const scale = fitted.width !== baseW || fitted.height !== baseH ? [`scale=${fitted.width}:${fitted.height}:flags=lanczos`] : []
+  const vf = chain(...cropFilter(crop), ...scale, toneMapFilter(source.color), 'format=rgb24')
+  return ['-hide_banner', '-nostdin', '-loglevel', 'error', '-ss', seconds(timeSec), '-i', input,
+    '-an', '-sn', '-dn', '-frames:v', '1', '-vf', vf, '-map_metadata', '-1', '-map_chapters', '-1',
+    '-f', 'image2pipe', '-vcodec', 'png', 'pipe:1']
 }
 /** Reads duration, display size (rotation applied) from `ffmpeg -i` stderr. */
 export function parseProbe(stderr: string): { duration: number; width: number; height: number; hasAudio: boolean; color: VideoColor } {

@@ -1,5 +1,5 @@
 import type { OutputSettings } from './output'
-import type { GifOptions, GifReceipt, ToolStatus, TrackFrames, VideoInfo, VideoRef } from './gif'
+import type { GifOptions, GifReceipt, ToolStatus, TrackFrames, VideoCrop, VideoInfo, VideoRef } from './gif'
 import type { Mp4Options } from './video'
 import type { VideoOverlayRequest } from './video-overlay'
 import type { LibrarySticker, StickerMetadata, LibraryImportResult } from './library'
@@ -72,6 +72,7 @@ export interface BlurRegion extends Placement { id: string; style: RegionStyle; 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string }
 export interface PhotoBatch { photos: PhotoInfo[]; rejected: string[] }
 export interface DropBatch extends PhotoBatch { videos: VideoRef[] }
+export interface ExtractedFrameResult { photo: PhotoInfo; photos: PhotoInfo[] }
 export interface SaveReceipt { name: string; folderLabel: string }
 /** `turn` is the photo's quarter turns clockwise; `crop` (turned photo pixels) is the saved part, without it the whole photo is saved. */
 export interface SaveRequest { photoId: string; png: Uint8Array; output: OutputSettings; crop?: CropRect; turn?: Turn; frame?: PhotoFrame }
@@ -112,6 +113,8 @@ export interface PhotoApi {
   trackFrames(id: string, start: number, end: number): Promise<Result<TrackFrames>>
   createGif(id: string, options: GifOptions, overlays: VideoOverlayRequest | null): Promise<Result<GifReceipt | null>>
   exportMp4(id: string, options: Mp4Options, overlays: VideoOverlayRequest | null): Promise<Result<GifReceipt | null>>
+  /** Extracts a single PNG frame at `timeSec` from an opened video and adds it to the photo list. */
+  extractVideoFrame(videoId: string, timeSec: number, crop?: VideoCrop | null): Promise<Result<ExtractedFrameResult>>
   cancelGif(): Promise<Result<null>>
   onGifProgress(callback: (ratio: number) => void): () => void
   removePhoto(id: string): Promise<Result<PhotoInfo[]>>

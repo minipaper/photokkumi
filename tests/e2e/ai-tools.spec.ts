@@ -134,15 +134,20 @@ function makeSyntheticOrmbgOnnx(): Buffer {
 
 /**
  * Tiny valid ONNX model for ESDNet E2E:
- * Takes dynamic `input` [1,3,height,width] in [0..1]; outputs `output` = input + 0.3.
+ * Takes dynamic `input` [1,3,height,width] in [0..1]; outputs `output` = input * 0.5 + 0.25
+ * (damps high-frequency stripe contrast by 50% while colorFix preserves the mean background color).
  */
 function makeSyntheticEsdnetOnnx(): Buffer {
-  const deltaInit = tensorProto('delta', [1], [0.3])
-  const addNode = nodeProto('Add', ['input', 'delta'], ['output'])
+  const halfInit = tensorProto('half', [1], [0.5])
+  const biasInit = tensorProto('bias', [1], [0.25])
+  const mulNode = nodeProto('Mul', ['input', 'half'], ['scaled'])
+  const addNode = nodeProto('Add', ['scaled', 'bias'], ['output'])
   const graph = Buffer.concat([
+    fBytes(1, mulNode),
     fBytes(1, addNode),
     fBytes(2, 'synthetic_esdnet'),
-    fBytes(5, deltaInit),
+    fBytes(5, halfInit),
+    fBytes(5, biasInit),
     fBytes(11, valueInfo('input', [1, 3, 'height', 'width'])),
     fBytes(12, valueInfo('output', [1, 3, 'height', 'width']))
   ])
@@ -239,13 +244,19 @@ test('온디맨드 AI 모델 다운로드·AI 지우개·AI 배경 제거(투명
     esdnet: { url: `http://127.0.0.1:${port}/esdnet.onnx`, bytes: esdnetBytes.length, sha256: hash(esdnetBytes) }
   }))
 
-  // Test photo: black outer background with bright white center subject (so synthetic ORMBG matte separates center=1, corner=0)
+  // Test photo: dark outer background with subtle stripes on bottom-left (for ESDNet demoire test)
+  // and bright white center subject (so synthetic ORMBG matte separates center=1, corner=0)
   const photoPath = join(directory, 'subject.png')
   const outDir = join(directory, '결과')
   await mkdir(outDir)
-  await writeFile(photoPath, makePng(300, 300, (x, y) => (
-    x >= 90 && x < 210 && y >= 90 && y < 210 ? [255, 255, 255, 255] : [10, 20, 40, 255]
-  )))
+  await writeFile(photoPath, makePng(300, 300, (x, y) => {
+    if (x >= 90 && x < 210 && y >= 90 && y < 210) return [255, 255, 255, 255]
+    if (y >= 240 && x < 80) {
+      const band = (y % 4) < 2 ? 120 : 40
+      return [band, band, band, 255]
+    }
+    return [10, 20, 40, 255]
+  }))
   const originalHash = hash(await readFile(photoPath))
 
   await launch(userData, manifestPath)
@@ -372,14 +383,15 @@ test('온디맨드 AI 모델 다운로드·AI 지우개·AI 배경 제거(투명
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s')
   await expect(page.getByRole('status')).toContainText('저장 완료 · subject_kkumi_3.png')
   const demoirePng = PNG.sync.read(await readFile(join(outDir, 'subject_kkumi_3.png')))
+  // Stripe contrast in bottom-left (original 120 vs 40 = 80 diff) is reduced by synthetic ESDNet + colorFix
+  const bandHigh = rgbaAt(demoirePng, 40, 260)[0]
+  const bandLow = rgbaAt(demoirePng, 40, 262)[0]
+  expect(Math.abs(bandHigh - bandLow)).toBeLessThan(45)
+  // Flat dark corner preserves original color [10, 20, 40] via low-frequency colorFix (no global shift)
   const demoireCorner = rgbaAt(demoirePng, 15, 15)
-  // Original corner [10, 20, 40] + 0.3*255 (~77) -> ~[87, 97, 117]
-  expect(demoireCorner[0]).toBeGreaterThan(75)
-  expect(demoireCorner[0]).toBeLessThan(100)
-  expect(demoireCorner[1]).toBeGreaterThan(85)
-  expect(demoireCorner[1]).toBeLessThan(110)
-  expect(demoireCorner[2]).toBeGreaterThan(105)
-  expect(demoireCorner[2]).toBeLessThan(130)
+  expect(Math.abs(demoireCorner[0] - 10)).toBeLessThan(8)
+  expect(Math.abs(demoireCorner[1] - 20)).toBeLessThan(8)
+  expect(Math.abs(demoireCorner[2] - 40)).toBeLessThan(8)
   expect(demoireCorner[3]).toBe(255)
 
   // Ctrl+Z로 모아레 지우기 되돌리기

@@ -5,9 +5,11 @@ import {
   BG_REMOVAL_MODE_LABELS,
   DEFAULT_BG_BLUR,
   DEFAULT_BG_COLOR,
+  DEMOIRE_MAX_SIDES,
   MAX_INPAINT_PATCHES,
   type BgRemoval,
-  type BgRemovalMode
+  type BgRemovalMode,
+  type DemoireMaxSide
 } from '../shared/ai-edit'
 
 export type AiSubTab = 'eraser' | 'bg' | 'demoire'
@@ -44,8 +46,11 @@ interface Props {
   onSwitchOutputPng(): void
   // Moire Removal
   demoireApplied: boolean
+  demoireMaxSide: DemoireMaxSide
+  onDemoireMaxSideChange(side: DemoireMaxSide): void
   demoireProgress: { done: number; total: number } | null
   onRunDemoire(): void
+  onCancelDemoire(): void
   onClearDemoire(): void
 }
 
@@ -78,8 +83,11 @@ export function AiPanel({
   onClearBgRemoval,
   onSwitchOutputPng,
   demoireApplied,
+  demoireMaxSide,
+  onDemoireMaxSideChange,
   demoireProgress,
   onRunDemoire,
+  onCancelDemoire,
   onClearDemoire
 }: Props) {
   const modelId: AiModelId = subTab === 'eraser' ? 'lama' : subTab === 'bg' ? 'ormbg' : 'esdnet'
@@ -331,6 +339,25 @@ export function AiPanel({
               </button>
             )}
           </div>
+          <div className="ai-fields">
+            <div className="field-row">
+              <span>작업 크기</span>
+              <div className="segmented" role="radiogroup" aria-label="모아레 작업 해상도">
+                {DEMOIRE_MAX_SIDES.map(side => (
+                  <button
+                    key={side}
+                    type="button"
+                    role="radio"
+                    aria-checked={demoireMaxSide === side}
+                    disabled={busy || aiWorking}
+                    onClick={() => onDemoireMaxSideChange(side)}
+                  >
+                    {side === 1024 ? '기본 (1024px)' : '세밀 (1536px)'}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
           {aiWorking && demoireProgress && demoireProgress.total > 0 && (
             <div className="ai-progress-box">
               <progress
@@ -344,12 +371,13 @@ export function AiPanel({
                     ? `타일 처리 중 (${demoireProgress.done}/${demoireProgress.total})`
                     : '모아레 분석 중…'}
                 </span>
+                <button type="button" onClick={onCancelDemoire}>취소</button>
               </div>
             </div>
           )}
           <p className="hint">
             {photoOpen
-              ? '모니터·키오스크 화면을 촬영한 사진의 물결 줄무늬(모아레)를 지웁니다. 원본은 유지되며 Ctrl+Z로 되돌릴 수 있습니다.'
+              ? '모니터·키오스크 화면의 물결 줄무늬를 지우면서 원본 해상도의 글자 선명도와 색감을 유지합니다. Ctrl+Z로 되돌릴 수 있습니다.'
               : '사진을 열면 모아레 지우기를 사용할 수 있습니다.'}
           </p>
         </div>

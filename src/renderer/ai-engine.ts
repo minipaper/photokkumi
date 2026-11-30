@@ -1,17 +1,23 @@
 import type { AiModelId } from '../shared/ai-models'
 import {
+  DEFAULT_DEMOIRE_MAX_SIDE,
   DemoireAccumulator,
+  ESDNET_SINGLE_PASS_MAX_PIXELS,
   ESDNET_TILE_OVERLAP,
   ESDNET_TILE_SIZE,
   LAMA_INPUT_SIZE,
   MAX_AI_LAYER_PIXELS,
   ORMBG_INPUT_SIZE,
+  applyDemoireColorFix,
+  applyDemoireResidual,
   buildFeatheredInpaintRgba,
   cropPaddedDemoireRgba,
   padRgbaForDemoire,
   planDemoireTiles,
+  planDemoireWorkSize,
   planInpaintPatch,
   type BrushStroke,
+  type DemoireMaxSide,
   type InpaintPatch
 } from '../shared/ai-edit'
 
@@ -249,13 +255,46 @@ export async function applyMatteToBitmap(source: ImageBitmap, matte: ImageBitmap
   return result
 }
 
+export class DemoireCancelledError extends Error {
+  constructor() {
+    super('모아레 지우기를 취소했습니다.')
+    this.name = 'DemoireCancelledError'
+  }
+}
+
+export interface RunDemoireOptions {
+  maxLongSide?: DemoireMaxSide
+  signal?: AbortSignal
+  onProgress?: (done: number, total: number) => void
+}
+
+function readCanvasRgba(
+  source: CanvasImageSource & { width: number; height: number },
+  targetWidth: number,
+  targetHeight: number
+): Uint8ClampedArray {
+  const canvas = document.createElement('canvas')
+  canvas.width = targetWidth
+  canvas.height = targetHeight
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })
+  if (!ctx) throw new Error('모아레 처리 캔버스를 만들 수 없습니다.')
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(source, 0, 0, source.width, source.height, 0, 0, targetWidth, targetHeight)
+  const data = new Uint8ClampedArray(ctx.getImageData(0, 0, targetWidth, targetHeight).data)
+  canvas.width = 0
+  canvas.height = 0
+  return data
+}
+
 /**
- * Runs local ESDNet moire removal across the full-resolution source photo using
- * overlapping 512×512 tiles with cosine blending (preserving sharp text and details).
+ * Runs local ESDNet moire removal at working resolution (default max 1024px long side),
+ * applies low-frequency color preservation, and restores full original resolution via
+ * bilinear residual upsampling (keeping original sharp text strokes untouched).
  */
 export async function runAiDemoire(
   source: CanvasImageSource & { width: number; height: number },
-  onProgress?: (done: number, total: number) => void
+  options: RunDemoireOptions = {}
 ): Promise<{ layerId: string; layer: AiLayerEntry }> {
   const { width, height } = source
   if (width <= 0 || height <= 0) throw new Error('유효하지 않은 사진 크기입니다.')
@@ -263,41 +302,71 @@ export async function runAiDemoire(
     throw new Error('사진 해상도가 너무 커서 모아레 지우기 메모리 한도를 초과합니다.')
   }
 
-  const tiles = planDemoireTiles(width, height, ESDNET_TILE_SIZE, ESDNET_TILE_OVERLAP)
+  const { maxLongSide = DEFAULT_DEMOIRE_MAX_SIDE, signal, onProgress } = options
+  if (signal?.aborted) throw new DemoireCancelledError()
+
+  const work = planDemoireWorkSize(width, height, maxLongSide)
+  const useSinglePass = work.width * work.height <= ESDNET_SINGLE_PASS_MAX_PIXELS
+  const tiles = useSinglePass
+    ? planDemoireTiles(work.width, work.height, Math.max(work.width, work.height), 0)
+    : planDemoireTiles(work.width, work.height, ESDNET_TILE_SIZE, ESDNET_TILE_OVERLAP)
   if (!tiles.length) throw new Error('모아레 처리 타일을 계산할 수 없습니다.')
 
-  const accumulator = new DemoireAccumulator(width, height, ESDNET_TILE_OVERLAP)
-  const tileCanvas = document.createElement('canvas')
-  const tileCtx = tileCanvas.getContext('2d', { willReadFrequently: true })
-  if (!tileCtx) throw new Error('모아레 처리 캔버스를 만들 수 없습니다.')
+  const onAbort = () => { stopAiWorker() }
+  signal?.addEventListener('abort', onAbort, { once: true })
 
+  const workCanvas = document.createElement('canvas')
+  workCanvas.width = work.width
+  workCanvas.height = work.height
+  const workCtx = workCanvas.getContext('2d', { willReadFrequently: true })
+  if (!workCtx) {
+    signal?.removeEventListener('abort', onAbort)
+    throw new Error('모아레 처리 캔버스를 만들 수 없습니다.')
+  }
+  workCtx.imageSmoothingEnabled = true
+  workCtx.imageSmoothingQuality = 'high'
+  workCtx.drawImage(source, 0, 0, width, height, 0, 0, work.width, work.height)
+  const inLowRgba = new Uint8ClampedArray(workCtx.getImageData(0, 0, work.width, work.height).data)
+
+  const accumulator = new DemoireAccumulator(work.width, work.height, useSinglePass ? 0 : ESDNET_TILE_OVERLAP)
   onProgress?.(0, tiles.length)
+
   try {
     for (let i = 0; i < tiles.length; i++) {
+      if (signal?.aborted) throw new DemoireCancelledError()
       const tile = tiles[i]
-      if (tileCanvas.width !== tile.width || tileCanvas.height !== tile.height) {
-        tileCanvas.width = tile.width
-        tileCanvas.height = tile.height
-      }
-      tileCtx.clearRect(0, 0, tile.width, tile.height)
-      tileCtx.drawImage(source, tile.x, tile.y, tile.width, tile.height, 0, 0, tile.width, tile.height)
-      const rawRgba = tileCtx.getImageData(0, 0, tile.width, tile.height).data
+      const rawRgba = workCtx.getImageData(tile.x, tile.y, tile.width, tile.height).data
       const padded = padRgbaForDemoire(rawRgba, tile.width, tile.height, tile)
-      const reply = await callWorker(
-        { kind: 'demoire', image: padded.buffer, width: tile.paddedWidth, height: tile.paddedHeight },
-        [padded.buffer]
-      )
+      let reply: WorkerReply
+      try {
+        reply = await callWorker(
+          { kind: 'demoire', image: padded.buffer, width: tile.paddedWidth, height: tile.paddedHeight },
+          [padded.buffer]
+        )
+      } catch (error) {
+        if (signal?.aborted) throw new DemoireCancelledError()
+        throw error
+      }
+      if (signal?.aborted) throw new DemoireCancelledError()
       if (!reply.ok || reply.kind !== 'demoire') throw new Error('모아레 지우기에 실패했습니다.')
       const cropped = cropPaddedDemoireRgba(new Uint8ClampedArray(reply.rgba), tile)
       accumulator.addTile(tile, cropped)
       onProgress?.(i + 1, tiles.length)
     }
   } finally {
-    tileCanvas.width = 0
-    tileCanvas.height = 0
+    signal?.removeEventListener('abort', onAbort)
+    workCanvas.width = 0
+    workCanvas.height = 0
   }
 
-  const outRgba = accumulator.finish()
-  const bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(outRgba), width, height))
+  if (signal?.aborted) throw new DemoireCancelledError()
+  const outLowRgba = accumulator.finish()
+  const fixLowRgba = applyDemoireColorFix(inLowRgba, outLowRgba, work.width, work.height)
+
+  const finalRgba = work.scaled
+    ? applyDemoireResidual(readCanvasRgba(source, width, height), width, height, inLowRgba, fixLowRgba, work.width, work.height)
+    : fixLowRgba
+
+  const bitmap = await createImageBitmap(new ImageData(finalRgba, width, height))
   return { layerId: crypto.randomUUID(), layer: { bitmap, width, height } }
 }

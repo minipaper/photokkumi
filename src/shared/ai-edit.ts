@@ -6,6 +6,10 @@ export const ORMBG_INPUT_SIZE = 1024
 export const ESDNET_TILE_SIZE = 512
 export const ESDNET_TILE_OVERLAP = 64
 export const ESDNET_SIZE_MULTIPLE = 32
+export const ESDNET_SINGLE_PASS_MAX_PIXELS = 1024 * 1024
+export const DEFAULT_DEMOIRE_MAX_SIDE = 1024
+export const DEMOIRE_MAX_SIDES = [1024, 1536] as const
+export type DemoireMaxSide = (typeof DEMOIRE_MAX_SIDES)[number]
 export const MAX_AI_LAYER_PIXELS = 48_000_000
 
 export interface InpaintPatch extends Placement {
@@ -409,4 +413,181 @@ export function blendDemoireTiles(
   const acc = new DemoireAccumulator(width, height, overlap)
   for (const item of tiles) acc.addTile(item.tile, item.rgba)
   return acc.finish()
+}
+
+export interface DemoireWorkSize {
+  width: number
+  height: number
+  scaled: boolean
+}
+
+/**
+ * Computes the working inference resolution for ESDNet by capping the long side
+ * (default 1024px) and rounding scaled dimensions to multiples of 32 so wide-period
+ * screen moire fits inside ESDNet's receptive field in a single pass.
+ */
+export function planDemoireWorkSize(
+  width: number,
+  height: number,
+  maxLongSide = DEFAULT_DEMOIRE_MAX_SIDE,
+  multiple = ESDNET_SIZE_MULTIPLE
+): DemoireWorkSize {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+    return { width: 0, height: 0, scaled: false }
+  }
+  const longSide = Math.max(width, height)
+  if (longSide <= maxLongSide) return { width, height, scaled: false }
+  const scale = maxLongSide / longSide
+  const ww = Math.max(multiple, Math.round((width * scale) / multiple) * multiple)
+  const wh = Math.max(multiple, Math.round((height * scale) / multiple) * multiple)
+  return { width: Math.min(width, ww), height: Math.min(height, wh), scaled: true }
+}
+
+/** 3-pass separable box blur approximating a Gaussian blur on a single float channel. */
+function blurChannelFloat(src: Float32Array, width: number, height: number, radius: number): Float32Array {
+  const r = Math.max(1, Math.min(128, Math.round(radius)))
+  const len = width * height
+  let current = new Float32Array(src)
+  const temp = new Float32Array(len)
+  const next = new Float32Array(len)
+  const win = r * 2 + 1
+
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < height; y++) {
+      const row = y * width
+      let sum = 0
+      for (let k = -r; k <= r; k++) {
+        sum += current[row + Math.max(0, Math.min(width - 1, k))]
+      }
+      for (let x = 0; x < width; x++) {
+        temp[row + x] = sum / win
+        const outX = Math.max(0, x - r)
+        const inX = Math.min(width - 1, x + r + 1)
+        sum += current[row + inX] - current[row + outX]
+      }
+    }
+    for (let x = 0; x < width; x++) {
+      let sum = 0
+      for (let k = -r; k <= r; k++) {
+        sum += temp[Math.max(0, Math.min(height - 1, k)) * width + x]
+      }
+      for (let y = 0; y < height; y++) {
+        next[y * width + x] = sum / win
+        const outY = Math.max(0, y - r)
+        const inY = Math.min(height - 1, y + r + 1)
+        sum += temp[inY * width + x] - temp[outY * width + x]
+      }
+    }
+    current = new Float32Array(next)
+  }
+  return current
+}
+
+/**
+ * Low-frequency color preservation for ESDNet output:
+ *   fix = out * (gauss(in, r) + eps) / (gauss(out, r) + eps)
+ * Eliminates blue->purple tint drift while leaving moire removal intact.
+ */
+export function applyDemoireColorFix(
+  inputRgba: Uint8ClampedArray,
+  outputRgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  radius = Math.max(4, Math.round(Math.max(width, height) * 0.023)),
+  eps = 1e-3
+): Uint8ClampedArray<ArrayBuffer> {
+  const pixels = width * height
+  if (pixels <= 0) return new Uint8ClampedArray(0)
+  // 3-pass box blur sigma is sqrt(3 * (2r+1)^2 / 12) ≈ r -> matches GaussianBlur(radius)
+  const boxRadius = Math.max(1, Math.round(radius))
+  const out = new Uint8ClampedArray(pixels * 4)
+
+  const inCh = new Float32Array(pixels)
+  const outCh = new Float32Array(pixels)
+  for (let c = 0; c < 3; c++) {
+    for (let i = 0; i < pixels; i++) {
+      inCh[i] = inputRgba[i * 4 + c] / 255
+      outCh[i] = outputRgba[i * 4 + c] / 255
+    }
+    const blurIn = blurChannelFloat(inCh, width, height, boxRadius)
+    const blurOut = blurChannelFloat(outCh, width, height, boxRadius)
+    for (let i = 0; i < pixels; i++) {
+      const fixed = outCh[i] * ((blurIn[i] + eps) / (blurOut[i] + eps))
+      out[i * 4 + c] = Math.max(0, Math.min(255, Math.round(fixed * 255)))
+    }
+  }
+  for (let i = 0; i < pixels; i++) out[i * 4 + 3] = 255
+  return out
+}
+
+/**
+ * Restores full-resolution output by bilinearly upsampling the signed low-res residual
+ * (fixLow - inLow) and adding it onto the full-res original photo.
+ * Preserves sharp original text strokes while applying the demoired moire removal.
+ */
+export function applyDemoireResidual(
+  origRgba: Uint8ClampedArray,
+  origWidth: number,
+  origHeight: number,
+  inLowRgba: Uint8ClampedArray,
+  fixLowRgba: Uint8ClampedArray,
+  lowWidth: number,
+  lowHeight: number
+): Uint8ClampedArray<ArrayBuffer> {
+  if (origWidth === lowWidth && origHeight === lowHeight) {
+    return new Uint8ClampedArray(fixLowRgba)
+  }
+  const lowPixels = lowWidth * lowHeight
+  const resR = new Float32Array(lowPixels)
+  const resG = new Float32Array(lowPixels)
+  const resB = new Float32Array(lowPixels)
+  for (let i = 0; i < lowPixels; i++) {
+    const o = i * 4
+    resR[i] = fixLowRgba[o] - inLowRgba[o]
+    resG[i] = fixLowRgba[o + 1] - inLowRgba[o + 1]
+    resB[i] = fixLowRgba[o + 2] - inLowRgba[o + 2]
+  }
+
+  const out = new Uint8ClampedArray(origWidth * origHeight * 4)
+  const scaleX = lowWidth / origWidth
+  const scaleY = lowHeight / origHeight
+  const maxLx = lowWidth - 1
+  const maxLy = lowHeight - 1
+
+  for (let y = 0; y < origHeight; y++) {
+    const sy = Math.max(0, Math.min(maxLy, (y + 0.5) * scaleY - 0.5))
+    const y0 = Math.floor(sy)
+    const y1 = Math.min(maxLy, y0 + 1)
+    const fy = sy - y0
+    const row0 = y0 * lowWidth
+    const row1 = y1 * lowWidth
+    const dstRow = y * origWidth
+
+    for (let x = 0; x < origWidth; x++) {
+      const sx = Math.max(0, Math.min(maxLx, (x + 0.5) * scaleX - 0.5))
+      const x0 = Math.floor(sx)
+      const x1 = Math.min(maxLx, x0 + 1)
+      const fx = sx - x0
+
+      const i00 = row0 + x0
+      const i10 = row0 + x1
+      const i01 = row1 + x0
+      const i11 = row1 + x1
+      const w00 = (1 - fx) * (1 - fy)
+      const w10 = fx * (1 - fy)
+      const w01 = (1 - fx) * fy
+      const w11 = fx * fy
+
+      const dr = resR[i00] * w00 + resR[i10] * w10 + resR[i01] * w01 + resR[i11] * w11
+      const dg = resG[i00] * w00 + resG[i10] * w10 + resG[i01] * w01 + resG[i11] * w11
+      const db = resB[i00] * w00 + resB[i10] * w10 + resB[i01] * w01 + resB[i11] * w11
+
+      const o = (dstRow + x) * 4
+      out[o] = Math.max(0, Math.min(255, Math.round(origRgba[o] + dr)))
+      out[o + 1] = Math.max(0, Math.min(255, Math.round(origRgba[o + 1] + dg)))
+      out[o + 2] = Math.max(0, Math.min(255, Math.round(origRgba[o + 2] + db)))
+      out[o + 3] = 255
+    }
+  }
+  return out
 }

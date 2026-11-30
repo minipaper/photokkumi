@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  applyDemoireColorFix,
+  applyDemoireResidual,
   blendDemoireTiles,
   buildFeatheredInpaintRgba,
   cropPaddedDemoireRgba,
   featherMaskAlpha,
   padRgbaForDemoire,
   planDemoireTiles,
+  planDemoireWorkSize,
   planInpaintPatch,
   validBgRemoval,
   validDemoireEdit,
@@ -223,5 +226,83 @@ describe('Scene AI edits, undo/redo, rotation, and layer reference tracking', ()
     let session = createPhotoSession()
     session = editPhotoSession(session, redone)
     expect(sessionAiLayers(session)).toEqual(['dm-1'])
+  })
+
+  it('plans working resolution capped to long side and rounded to 32px multiples', () => {
+    expect(planDemoireWorkSize(800, 600, 1024)).toEqual({ width: 800, height: 600, scaled: false })
+    const kiosk = planDemoireWorkSize(4010, 5346, 1024)
+    expect(kiosk).toEqual({ width: 768, height: 1024, scaled: true })
+    expect(kiosk.width % 32).toBe(0)
+    expect(kiosk.height % 32).toBe(0)
+    const fine = planDemoireWorkSize(4032, 3024, 1536)
+    expect(fine).toEqual({ width: 1536, height: 1152, scaled: true })
+  })
+
+  it('corrects low-frequency color drift while keeping moire stripes removed', () => {
+    const w = 64, h = 64
+    const input = new Uint8ClampedArray(w * h * 4)
+    const output = new Uint8ClampedArray(w * h * 4)
+    for (let y = 0; y < h; y++) {
+      const wave = (y % 4 < 2) ? 20 : -20
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4
+        // Input: light blue [150, 180, 230] with +/-20 stripe wave
+        input[i] = 150 + wave
+        input[i + 1] = 180 + wave
+        input[i + 2] = 230 + wave
+        input[i + 3] = 255
+        // Output: stripes removed (smooth), but shifted purple [185, 160, 220]
+        output[i] = 185
+        output[i + 1] = 160
+        output[i + 2] = 220
+        output[i + 3] = 255
+      }
+    }
+    const fixed = applyDemoireColorFix(input, output, w, h, 8)
+    // Center pixel should match input's mean light blue [150, 180, 230] without bringing back stripes
+    const c1 = (32 * w + 32) * 4
+    const c2 = (34 * w + 32) * 4
+    expect(Math.abs(fixed[c1] - 150)).toBeLessThanOrEqual(4)
+    expect(Math.abs(fixed[c1 + 1] - 180)).toBeLessThanOrEqual(4)
+    expect(Math.abs(fixed[c1 + 2] - 230)).toBeLessThanOrEqual(4)
+    // Stripe amplitude remains near zero (<= 3 instead of original 40)
+    expect(Math.abs(fixed[c1] - fixed[c2])).toBeLessThanOrEqual(3)
+  })
+
+  it('applies residual upsampling that subtracts low-res moire while preserving sharp high-res edges', () => {
+    const origW = 64, origH = 64
+    const lowW = 32, lowH = 32
+    const orig = new Uint8ClampedArray(origW * origH * 4)
+    for (let y = 0; y < origH; y++) {
+      for (let x = 0; x < origW; x++) {
+        const i = (y * origW + x) * 4
+        // Bright 200 background with a sharp 1px-wide dark text stroke at x=32 (val=20)
+        const v = x === 32 ? 20 : 200
+        orig[i] = v
+        orig[i + 1] = v
+        orig[i + 2] = v
+        orig[i + 3] = 255
+      }
+    }
+    // Low-res input has +30 brightness bias on left half; fix removes that bias (residual = -30 on left, 0 on right)
+    const inLow = new Uint8ClampedArray(lowW * lowH * 4)
+    const fixLow = new Uint8ClampedArray(lowW * lowH * 4)
+    for (let y = 0; y < lowH; y++) {
+      for (let x = 0; x < lowW; x++) {
+        const i = (y * lowW + x) * 4
+        const bias = x < lowW / 2 ? 30 : 0
+        inLow[i] = inLow[i + 1] = inLow[i + 2] = 200
+        fixLow[i] = fixLow[i + 1] = fixLow[i + 2] = 200 - bias
+        inLow[i + 3] = fixLow[i + 3] = 255
+      }
+    }
+    const full = applyDemoireResidual(orig, origW, origH, inLow, fixLow, lowW, lowH)
+    // Left background is adjusted by -30 -> 170
+    expect(full[(32 * origW + 8) * 4]).toBe(170)
+    // Right background is untouched -> 200
+    expect(full[(32 * origW + 56) * 4]).toBe(200)
+    // Sharp 1px stroke at x=32 remains dark (~5..20), NOT blurred away!
+    expect(full[(32 * origW + 32) * 4]).toBeLessThan(25)
+    expect(full[(32 * origW + 33) * 4]).toBeGreaterThan(180)
   })
 })

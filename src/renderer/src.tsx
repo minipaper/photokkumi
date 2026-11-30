@@ -39,8 +39,8 @@ import { DEFAULT_ANNOTATION_SETTINGS, moveAnnotation, validAnnotationDefaults, t
 import { AnnotationPanel } from './AnnotationPanel'
 import { AiPanel, type AiSubTab } from './AiPanel'
 import type { AiModelId, AiModelInfo, AiModelProgress } from '../shared/ai-models'
-import { DEFAULT_BG_BLUR, DEFAULT_BG_COLOR, MAX_AI_LAYER_PIXELS, type BgRemoval, type BgRemovalMode, type BrushStroke } from '../shared/ai-edit'
-import { resetAiModelSession, runAiBackgroundMatte, runAiDemoire, runAiInpaint, stopAiWorker, type AiLayerEntry } from './ai-engine'
+import { DEFAULT_BG_BLUR, DEFAULT_BG_COLOR, DEFAULT_DEMOIRE_MAX_SIDE, MAX_AI_LAYER_PIXELS, type BgRemoval, type BgRemovalMode, type BrushStroke, type DemoireMaxSide } from '../shared/ai-edit'
+import { DemoireCancelledError, resetAiModelSession, runAiBackgroundMatte, runAiDemoire, runAiInpaint, stopAiWorker, type AiLayerEntry } from './ai-engine'
 import { renderPhotoWithPatches } from './ai-compose'
 import { createPhotoSession, editPhotoSession, savePhotoSession, discardPhotoSession, sessionAiLayers, sessionAssets, isPhotoSaved, reorderPhotos, sortPhotos, type PhotoSession, type PhotoSortMode } from '../shared/photo-session'
 import { DEFAULT_OUTPUT, validOutput, outputSize, outputKey, type OutputSettings } from '../shared/output'
@@ -178,7 +178,9 @@ function App() {
   const [aiProgress, setAiProgress] = useState<Partial<Record<AiModelId, AiModelProgress>>>({})
   const aiDownloadingRef = useRef(new Set<AiModelId>())
   const [aiWorking, setAiWorking] = useState(false)
+  const [demoireMaxSide, setDemoireMaxSide] = useState<DemoireMaxSide>(DEFAULT_DEMOIRE_MAX_SIDE)
   const [demoireProgress, setDemoireProgress] = useState<{ done: number; total: number } | null>(null)
+  const demoireAbortRef = useRef<AbortController | null>(null)
   const [eraserRadius, setEraserRadius] = useState(32)
   const [eraserStrokes, setEraserStrokes] = useState<BrushStroke[]>([])
   const [bgDefaults, setBgDefaults] = useState<{ mode: BgRemovalMode; blur: number; color: string }>({ mode: 'transparent', blur: DEFAULT_BG_BLUR, color: DEFAULT_BG_COLOR })
@@ -775,26 +777,42 @@ function App() {
     if (live) liveEdit(next)
     else editScene(next)
   }
+  const cancelDemoire = () => {
+    demoireAbortRef.current?.abort()
+  }
   const runDemoire = () => run(async () => {
     if (!photo || photo.id === THUMB || mode !== 'photo') return
     commitLive()
     const targetId = photo.id
+    const controller = new AbortController()
+    demoireAbortRef.current = controller
     setAiWorking(true)
     setDemoireProgress({ done: 0, total: 1 })
     setStatus('AI가 사진의 모아레(물결 줄무늬)를 지우는 중…')
     try {
-      const { layerId, layer } = await runAiDemoire(photo.bitmap, (done, total) => {
-        if (activeId.current !== targetId) return
-        setDemoireProgress({ done, total })
-        if (total > 1) setStatus(`AI 모아레 지우기 처리 중… (${done}/${total})`)
+      const { layerId, layer } = await runAiDemoire(photo.bitmap, {
+        maxLongSide: demoireMaxSide,
+        signal: controller.signal,
+        onProgress: (done, total) => {
+          if (activeId.current !== targetId) return
+          setDemoireProgress({ done, total })
+          if (total > 1) setStatus(`AI 모아레 지우기 처리 중… (${done}/${total})`)
+        }
       })
-      if (activeId.current !== targetId) { layer.bitmap.close(); return }
+      if (activeId.current !== targetId || controller.signal.aborted) { layer.bitmap.close(); return }
       checkAiLayerMemory(layer.width * layer.height)
       aiLayers.current.set(layerId, layer)
       setAiLayerVersion(v => v + 1)
       editScene(setDemoire(currentHistory.current.present, { layerId, rotation: 0 }))
       setStatus('모아레 지우기를 적용했습니다. 원본은 유지되며 Ctrl+Z로 되돌릴 수 있습니다.')
+    } catch (error) {
+      if (error instanceof DemoireCancelledError || controller.signal.aborted) {
+        setStatus('모아레 지우기를 취소했습니다.')
+        return
+      }
+      throw error
     } finally {
+      if (demoireAbortRef.current === controller) demoireAbortRef.current = null
       setDemoireProgress(null)
       setAiWorking(false)
     }
@@ -2144,8 +2162,11 @@ function App() {
           onClearBgRemoval={() => editScene(setBgRemoval(currentHistory.current.present, undefined))}
           onSwitchOutputPng={() => { setOutput(current => ({ ...current, format: 'png' })); setStatus('출력 형식을 PNG(투명 배경 유지)로 바꿨습니다.') }}
           demoireApplied={!!scene.demoire}
+          demoireMaxSide={demoireMaxSide}
+          onDemoireMaxSideChange={setDemoireMaxSide}
           demoireProgress={demoireProgress}
           onRunDemoire={() => void runDemoire()}
+          onCancelDemoire={cancelDemoire}
           onClearDemoire={() => editScene(setDemoire(currentHistory.current.present, undefined))}
         /> : sideTab === 'regions' ? <section className="region-panel" aria-label="블러·모자이크">
           <button className="face-auto" disabled={busy || !photo} onClick={autoBlurFaces}

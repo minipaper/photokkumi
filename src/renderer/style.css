@@ -323,14 +323,21 @@ input.color { flex: none; width: 30px; height: 26px; padding: 2px; border: 1px s
   flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px;
   background: var(--surface); border-top: 1px solid var(--line);
 }
-.photo-nav { flex: none; display: flex; align-items: center; gap: 2px; padding-right: 8px; border-right: 1px solid var(--line); }
+.photo-nav { flex: none; display: flex; flex-direction: column; gap: 4px; padding-right: 8px; border-right: 1px solid var(--line); }
+.photo-nav-row { display: flex; align-items: center; gap: 2px; }
 .photo-list h2 { flex: none; min-width: 48px; text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
-.photo-list .nav { flex: none; height: 56px; width: 24px; font-size: 18px; }
+.photo-list .nav { flex: none; height: 28px; width: 24px; font-size: 16px; }
+.photo-sort { display: flex; gap: 3px; }
+.photo-sort .sort-btn { flex: 1; height: 24px; padding: 0 5px; font-size: 11px; white-space: nowrap; }
 .photo-strip { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden; padding: 2px; scrollbar-width: thin; }
 .photo-item {
   flex: 0 0 96px; width: 96px; height: auto; display: flex; flex-direction: column; align-items: center; gap: 2px;
   padding: 4px; border-radius: 6px;
 }
+.photo-item.is-dragging { opacity: 0.45; }
+.photo-item.is-drop-target { outline: 2px dashed var(--accent); outline-offset: 1px; }
+.photo-batch { flex: none; display: flex; align-items: center; padding-left: 8px; border-left: 1px solid var(--line); }
+.photo-save-all { height: 36px; padding: 0 10px; font-size: 12px; white-space: nowrap; }
 .photo-item img { width: 100%; height: 40px; object-fit: contain; }
 /* A quarter-turned photo is fitted into a square so it stays inside the thumbnail after rotating. */
 .photo-item img[data-turn='1'], .photo-item img[data-turn='3'] { width: 40px; margin: 0 auto; }
@@ -475,7 +482,10 @@ aside .thumb-panel[aria-label=꾸미기] { flex: none; max-height: 52%; border-b
   .text-fields .segmented button { height: 21px; }
   .text-add button { height: 28px; }
   .photo-item img { height: 28px; }
-  .photo-list .nav { height: 44px; }
+  .photo-nav { gap: 2px; }
+  .photo-list .nav { height: 22px; }
+  .photo-sort .sort-btn { height: 20px; font-size: 10px; }
+  .photo-save-all { height: 30px; padding: 0 8px; font-size: 11px; }
 }
 
 /* 스티커 만들기: preview on the left, one tab panel (the only scroll region) and a fixed footer on the right. */

@@ -3,6 +3,9 @@ import { validPlacement, validRegionColor, type Placement } from './model'
 export const MAX_INPAINT_PATCHES = 30
 export const LAMA_INPUT_SIZE = 512
 export const ORMBG_INPUT_SIZE = 1024
+export const ESDNET_TILE_SIZE = 512
+export const ESDNET_TILE_OVERLAP = 64
+export const ESDNET_SIZE_MULTIPLE = 32
 export const MAX_AI_LAYER_PIXELS = 48_000_000
 
 export interface InpaintPatch extends Placement {
@@ -48,6 +51,27 @@ export interface BgRemoval {
   rotation: number
 }
 
+export interface DemoireEdit {
+  layerId: string
+  /** Quarter-turn rotation degrees (0 | 90 | 180 | 270) applied to align demoired photo with turned photo. */
+  rotation: number
+}
+
+export interface DemoireTile {
+  x: number
+  y: number
+  width: number
+  height: number
+  paddedWidth: number
+  paddedHeight: number
+  padLeft: number
+  padTop: number
+  hasTop: boolean
+  hasBottom: boolean
+  hasLeft: boolean
+  hasRight: boolean
+}
+
 export interface BrushPoint {
   x: number
   y: number
@@ -80,6 +104,13 @@ export function validBgRemoval(value: unknown): value is BgRemoval {
     && BG_REMOVAL_MODES.includes(item.mode as BgRemovalMode)
     && typeof item.blur === 'number' && Number.isInteger(item.blur) && item.blur >= 2 && item.blur <= 60
     && validRegionColor(item.color)
+    && typeof item.rotation === 'number' && Number.isInteger(item.rotation) && ((item.rotation % 90) === 0)
+}
+
+export function validDemoireEdit(value: unknown): value is DemoireEdit {
+  if (!value || typeof value !== 'object') return false
+  const item = value as Record<string, unknown>
+  return typeof item.layerId === 'string' && item.layerId.length > 0 && item.layerId.length <= 64
     && typeof item.rotation === 'number' && Number.isInteger(item.rotation) && ((item.rotation % 90) === 0)
 }
 
@@ -193,4 +224,189 @@ export function buildFeatheredInpaintRgba(
     out[o + 3] = alpha
   }
   return out
+}
+
+function tileAxisStarts(total: number, tileSize: number, overlap: number): number[] {
+  if (total <= tileSize) return [0]
+  const step = Math.max(1, tileSize - overlap)
+  const starts: number[] = []
+  for (let pos = 0; pos + tileSize < total; pos += step) {
+    starts.push(pos)
+  }
+  const last = Math.max(0, total - tileSize)
+  if (!starts.length || starts[starts.length - 1] !== last) starts.push(last)
+  return starts
+}
+
+/**
+ * Splits an image into overlapping tiles for ESDNet inference, padding each tile
+ * to a multiple of 32 (required by ESDNet's 3-level encoder + 0.25x SAM interpolation).
+ */
+export function planDemoireTiles(
+  width: number,
+  height: number,
+  tileSize = ESDNET_TILE_SIZE,
+  overlap = ESDNET_TILE_OVERLAP,
+  multiple = ESDNET_SIZE_MULTIPLE
+): DemoireTile[] {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) return []
+  const safeTile = Math.max(multiple, Math.floor(tileSize / multiple) * multiple)
+  const safeOverlap = Math.max(0, Math.min(safeTile - multiple, Math.floor(overlap)))
+  const xs = tileAxisStarts(width, safeTile, safeOverlap)
+  const ys = tileAxisStarts(height, safeTile, safeOverlap)
+  const tiles: DemoireTile[] = []
+
+  for (let yi = 0; yi < ys.length; yi++) {
+    const y = ys[yi]
+    const h = Math.min(safeTile, height - y)
+    const paddedHeight = Math.ceil(h / multiple) * multiple
+    const padTop = Math.floor((paddedHeight - h) / 2)
+    for (let xi = 0; xi < xs.length; xi++) {
+      const x = xs[xi]
+      const w = Math.min(safeTile, width - x)
+      const paddedWidth = Math.ceil(w / multiple) * multiple
+      const padLeft = Math.floor((paddedWidth - w) / 2)
+      tiles.push({
+        x,
+        y,
+        width: w,
+        height: h,
+        paddedWidth,
+        paddedHeight,
+        padLeft,
+        padTop,
+        hasTop: yi > 0,
+        hasBottom: yi < ys.length - 1,
+        hasLeft: xi > 0,
+        hasRight: xi < xs.length - 1
+      })
+    }
+  }
+  return tiles
+}
+
+/** Edge-replicates a tile's RGBA buffer to match `paddedWidth × paddedHeight`. */
+export function padRgbaForDemoire(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  tile: Pick<DemoireTile, 'paddedWidth' | 'paddedHeight' | 'padLeft' | 'padTop'>
+): Uint8ClampedArray<ArrayBuffer> {
+  if (width === tile.paddedWidth && height === tile.paddedHeight && tile.padLeft === 0 && tile.padTop === 0) {
+    return new Uint8ClampedArray(rgba)
+  }
+  const out = new Uint8ClampedArray(tile.paddedWidth * tile.paddedHeight * 4)
+  for (let dy = 0; dy < tile.paddedHeight; dy++) {
+    const sy = Math.max(0, Math.min(height - 1, dy - tile.padTop))
+    const srcRow = sy * width
+    const dstRow = dy * tile.paddedWidth
+    for (let dx = 0; dx < tile.paddedWidth; dx++) {
+      const sx = Math.max(0, Math.min(width - 1, dx - tile.padLeft))
+      const si = (srcRow + sx) * 4
+      const di = (dstRow + dx) * 4
+      out[di] = rgba[si]
+      out[di + 1] = rgba[si + 1]
+      out[di + 2] = rgba[si + 2]
+      out[di + 3] = 255
+    }
+  }
+  return out
+}
+
+/** Removes symmetric padding added by `padRgbaForDemoire` after inference. */
+export function cropPaddedDemoireRgba(
+  paddedRgba: Uint8ClampedArray,
+  tile: Pick<DemoireTile, 'width' | 'height' | 'paddedWidth' | 'padLeft' | 'padTop'>
+): Uint8ClampedArray {
+  if (tile.width === tile.paddedWidth && tile.padLeft === 0 && tile.padTop === 0) {
+    return paddedRgba.subarray(0, tile.width * tile.height * 4)
+  }
+  const out = new Uint8ClampedArray(tile.width * tile.height * 4)
+  for (let y = 0; y < tile.height; y++) {
+    const srcOffset = ((y + tile.padTop) * tile.paddedWidth + tile.padLeft) * 4
+    const dstOffset = y * tile.width * 4
+    out.set(paddedRgba.subarray(srcOffset, srcOffset + tile.width * 4), dstOffset)
+  }
+  return out
+}
+
+function buildCosineWeights(length: number, overlap: number, fadeStart: boolean, fadeEnd: boolean): Float32Array {
+  const weights = new Float32Array(length)
+  weights.fill(1)
+  const rampLen = Math.min(overlap, Math.floor(length / 2))
+  if (rampLen <= 0) return weights
+  for (let i = 0; i < rampLen; i++) {
+    const t = (i + 1) / (rampLen + 1)
+    const w = 0.5 * (1 - Math.cos(Math.PI * t))
+    if (fadeStart) weights[i] = w
+    if (fadeEnd) weights[length - 1 - i] = Math.min(weights[length - 1 - i], w)
+  }
+  return weights
+}
+
+/**
+ * Streaming cosine-feathered tile accumulator so only one tile's RGBA buffer is
+ * held at a time while reconstructing a full-resolution demoired photo.
+ */
+export class DemoireAccumulator {
+  private readonly r: Float32Array
+  private readonly g: Float32Array
+  private readonly b: Float32Array
+  private readonly w: Float32Array
+
+  constructor(
+    readonly width: number,
+    readonly height: number,
+    readonly overlap = ESDNET_TILE_OVERLAP
+  ) {
+    const pixels = width * height
+    this.r = new Float32Array(pixels)
+    this.g = new Float32Array(pixels)
+    this.b = new Float32Array(pixels)
+    this.w = new Float32Array(pixels)
+  }
+
+  addTile(tile: DemoireTile, rgba: Uint8ClampedArray): void {
+    const wx = buildCosineWeights(tile.width, this.overlap, tile.hasLeft, tile.hasRight)
+    const wy = buildCosineWeights(tile.height, this.overlap, tile.hasTop, tile.hasBottom)
+    for (let ty = 0; ty < tile.height; ty++) {
+      const yWeight = wy[ty]
+      const dstRow = (tile.y + ty) * this.width + tile.x
+      const srcRow = ty * tile.width
+      for (let tx = 0; tx < tile.width; tx++) {
+        const weight = yWeight * wx[tx]
+        const si = (srcRow + tx) * 4
+        const di = dstRow + tx
+        this.r[di] += rgba[si] * weight
+        this.g[di] += rgba[si + 1] * weight
+        this.b[di] += rgba[si + 2] * weight
+        this.w[di] += weight
+      }
+    }
+  }
+
+  finish(): Uint8ClampedArray {
+    const pixels = this.width * this.height
+    const out = new Uint8ClampedArray(pixels * 4)
+    for (let i = 0; i < pixels; i++) {
+      const inv = this.w[i] > 1e-6 ? 1 / this.w[i] : 0
+      const o = i * 4
+      out[o] = Math.max(0, Math.min(255, Math.round(this.r[i] * inv)))
+      out[o + 1] = Math.max(0, Math.min(255, Math.round(this.g[i] * inv)))
+      out[o + 2] = Math.max(0, Math.min(255, Math.round(this.b[i] * inv)))
+      out[o + 3] = 255
+    }
+    return out
+  }
+}
+
+export function blendDemoireTiles(
+  width: number,
+  height: number,
+  tiles: readonly { tile: DemoireTile; rgba: Uint8ClampedArray }[],
+  overlap = ESDNET_TILE_OVERLAP
+): Uint8ClampedArray {
+  const acc = new DemoireAccumulator(width, height, overlap)
+  for (const item of tiles) acc.addTile(item.tile, item.rgba)
+  return acc.finish()
 }

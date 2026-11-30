@@ -148,29 +148,29 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   // Adjusted + AI-edited photo: reduced copy right away for live slider feedback, full resolution once input settles.
   const [adjusted, setAdjusted] = useState<{ canvas: HTMLCanvasElement; full: boolean } | null>(null)
   const adjustKey = JSON.stringify(scene.adjust)
-  const aiKey = JSON.stringify({ p: scene.inpaintPatches ?? null, b: scene.bgRemoval ?? null, v: aiLayerVersion })
+  const aiKey = JSON.stringify({ d: scene.demoire ?? null, p: scene.inpaintPatches ?? null, b: scene.bgRemoval ?? null, v: aiLayerVersion })
   const aiLayersRef = useRef(aiLayers)
   aiLayersRef.current = aiLayers
   const emptyAiMap = useMemo(() => new Map<string, AiLayerEntry>(), [])
   useEffect(() => {
     const adjust = JSON.parse(adjustKey) as Scene['adjust']
     const layers = aiLayersRef.current ?? emptyAiMap
-    const aiActive = hasAiEdits(scene.inpaintPatches, scene.bgRemoval)
+    const aiActive = hasAiEdits(scene.inpaintPatches, scene.bgRemoval, scene.demoire)
     if (isNeutral(adjust) && !aiActive) { setAdjusted(null); return }
-    const quick = renderPhotoBase(photo.bitmap, adjust, scene.inpaintPatches, scene.bgRemoval, layers, 1200)
+    const quick = renderPhotoBase(photo.bitmap, adjust, scene.inpaintPatches, scene.bgRemoval, layers, 1200, scene.demoire)
     if (!quick) { setAdjusted(null); return }
     setAdjusted({ canvas: quick, full: quick.width === photo.width })
     if (quick.width === photo.width) return
     const timer = window.setTimeout(() => {
-      const fullCanvas = renderPhotoBase(photo.bitmap, adjust, scene.inpaintPatches, scene.bgRemoval, aiLayersRef.current ?? emptyAiMap)
+      const fullCanvas = renderPhotoBase(photo.bitmap, adjust, scene.inpaintPatches, scene.bgRemoval, aiLayersRef.current ?? emptyAiMap, undefined, scene.demoire)
       if (fullCanvas) setAdjusted({ canvas: fullCanvas, full: true })
     }, 220)
     return () => window.clearTimeout(timer)
-  }, [adjustKey, aiKey, photo.bitmap, photo.width, emptyAiMap, scene.inpaintPatches, scene.bgRemoval])
+  }, [adjustKey, aiKey, photo.bitmap, photo.width, emptyAiMap, scene.demoire, scene.inpaintPatches, scene.bgRemoval])
   const shown = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => { if (shown.current && shown.current !== adjusted?.canvas) releaseCanvas(shown.current); shown.current = adjusted?.canvas ?? null }, [adjusted])
   useEffect(() => () => releaseCanvas(shown.current), [])
-  const hasBaseEffect = !isNeutral(scene.adjust) || hasAiEdits(scene.inpaintPatches, scene.bgRemoval)
+  const hasBaseEffect = !isNeutral(scene.adjust) || hasAiEdits(scene.inpaintPatches, scene.bgRemoval, scene.demoire)
   const patchSource = adjusted?.full ? adjusted.canvas : !hasBaseEffect ? photo.bitmap : null
   const patchCache = useRef({ source: null as unknown, entries: new Map<string, { key: string; patch: RegionPatch | null }>() })
   const patches = useMemo(() => {

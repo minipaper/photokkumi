@@ -34,7 +34,8 @@ export class AiModelStore {
     this.allowLoopback = !!options?.allowLoopback
     this.specs = {
       lama: { ...AI_MODEL_SPECS.lama, ...(options?.overrides?.lama ?? {}) },
-      ormbg: { ...AI_MODEL_SPECS.ormbg, ...(options?.overrides?.ormbg ?? {}) }
+      ormbg: { ...AI_MODEL_SPECS.ormbg, ...(options?.overrides?.ormbg ?? {}) },
+      esdnet: { ...AI_MODEL_SPECS.esdnet, ...(options?.overrides?.esdnet ?? {}) }
     }
   }
 

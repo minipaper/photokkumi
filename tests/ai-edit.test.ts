@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
+  blendDemoireTiles,
   buildFeatheredInpaintRgba,
+  cropPaddedDemoireRgba,
   featherMaskAlpha,
+  padRgbaForDemoire,
+  planDemoireTiles,
   planInpaintPatch,
   validBgRemoval,
+  validDemoireEdit,
   validInpaintPatch
 } from '../src/shared/ai-edit'
-import { addInpaintPatch, clearInpaintPatches, commitScene, emptyHistory, redoScene, setBgRemoval, undoScene } from '../src/shared/scene'
+import { addInpaintPatch, clearInpaintPatches, commitScene, emptyHistory, redoScene, setBgRemoval, setDemoire, undoScene } from '../src/shared/scene'
 import { createPhotoSession, editPhotoSession, savePhotoSession, sessionAiLayers } from '../src/shared/photo-session'
 import { turnScene } from '../src/shared/turn'
 
@@ -110,5 +115,113 @@ describe('Scene AI edits, undo/redo, rotation, and layer reference tracking', ()
     session = editPhotoSession(session, redone)
     session = savePhotoSession(session)
     expect(sessionAiLayers(session).sort()).toEqual(['layer-1', 'matte-1'])
+  })
+
+  it('plans demoire tiles with 32px multiple padding and blends overlapping tiles smoothly', () => {
+    // Small photo fits in 1 tile, padded up to multiple of 32
+    const single = planDemoireTiles(300, 200, 512, 64, 32)
+    expect(single).toHaveLength(1)
+    expect(single[0]).toMatchObject({
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 200,
+      paddedWidth: 320,
+      paddedHeight: 224,
+      padLeft: 10,
+      padTop: 12,
+      hasTop: false,
+      hasBottom: false,
+      hasLeft: false,
+      hasRight: false
+    })
+
+    // Large photo splits into overlapping tiles covering every pixel with no gaps
+    const tiles = planDemoireTiles(1000, 600, 512, 64, 32)
+    expect(tiles.length).toBe(6) // 3 cols x 2 rows
+    for (const t of tiles) {
+      expect(t.paddedWidth % 32).toBe(0)
+      expect(t.paddedHeight % 32).toBe(0)
+      expect(t.x + t.width).toBeLessThanOrEqual(1000)
+      expect(t.y + t.height).toBeLessThanOrEqual(600)
+    }
+
+    // Pad + crop round-trip preserves exact interior pixels and replicates edges
+    const w = 10, h = 8
+    const src = new Uint8ClampedArray(w * h * 4)
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4
+        src[i] = x * 20
+        src[i + 1] = y * 30
+        src[i + 2] = 128
+        src[i + 3] = 255
+      }
+    }
+    const [smallTile] = planDemoireTiles(w, h, 512, 64, 32)
+    const padded = padRgbaForDemoire(src, w, h, smallTile)
+    expect(padded.length).toBe(32 * 32 * 4)
+    // Top-left padded corner replicates (0, 0)
+    expect([padded[0], padded[1], padded[2], padded[3]]).toEqual([0, 0, 128, 255])
+    const cropped = cropPaddedDemoireRgba(padded, smallTile)
+    expect(Array.from(cropped)).toEqual(Array.from(src))
+
+    // Cosine overlap blending smoothly transitions between two overlapping tiles without seam jumps
+    const bw = 160, bh = 64
+    const twoTiles = planDemoireTiles(bw, bh, 96, 32, 32)
+    expect(twoTiles).toHaveLength(2)
+    const makeSolid = (tileW: number, tileH: number, val: number) => {
+      const buf = new Uint8ClampedArray(tileW * tileH * 4)
+      for (let i = 0; i < tileW * tileH; i++) {
+        buf[i * 4] = val
+        buf[i * 4 + 1] = val
+        buf[i * 4 + 2] = val
+        buf[i * 4 + 3] = 255
+      }
+      return buf
+    }
+    const blended = blendDemoireTiles(
+      bw,
+      bh,
+      [
+        { tile: twoTiles[0], rgba: makeSolid(twoTiles[0].width, twoTiles[0].height, 100) },
+        { tile: twoTiles[1], rgba: makeSolid(twoTiles[1].width, twoTiles[1].height, 200) }
+      ],
+      32
+    )
+    const row = 32 * bw
+    // Left exclusive region stays 100, right exclusive region stays 200
+    expect(blended[(row + 10) * 4]).toBe(100)
+    expect(blended[(row + 150) * 4]).toBe(200)
+    // Overlap midpoint (~x=80) blends smoothly near 150
+    const mid = blended[(row + 80) * 4]
+    expect(mid).toBeGreaterThan(135)
+    expect(mid).toBeLessThan(165)
+    // Monotonically non-decreasing across the overlap zone [64..95]
+    for (let x = 64; x < 95; x++) {
+      expect(blended[(row + x + 1) * 4]).toBeGreaterThanOrEqual(blended[(row + x) * 4])
+    }
+  })
+
+  it('tracks demoire edit in Scene undo/redo, 90° turn, and sessionAiLayers', () => {
+    expect(validDemoireEdit({ layerId: 'dm-1', rotation: 0 })).toBe(true)
+    expect(validDemoireEdit({ layerId: '', rotation: 0 })).toBe(false)
+    expect(validDemoireEdit({ layerId: 'dm-1', rotation: 45 })).toBe(false)
+
+    let history = emptyHistory()
+    history = commitScene(history, setDemoire(history.present, { layerId: 'dm-1', rotation: 0 }))
+    expect(history.present.demoire).toEqual({ layerId: 'dm-1', rotation: 0 })
+
+    const turned = turnScene(history.present, { width: 400, height: 300 }, true)
+    expect(turned.demoire?.rotation).toBe(90)
+
+    const undone = undoScene(history)
+    expect(undone.present.demoire).toBeUndefined()
+    const redone = redoScene(undone)
+    expect(redone.present.demoire?.layerId).toBe('dm-1')
+
+    let session = createPhotoSession()
+    session = editPhotoSession(session, redone)
+    expect(sessionAiLayers(session)).toEqual(['dm-1'])
   })
 })

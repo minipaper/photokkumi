@@ -7,7 +7,7 @@ import type { Turn } from './turn'
 import { isNoFrame, validPhotoFrame, type PhotoFrame } from './frame'
 import { MAX_SHAPES, SHAPE_STYLE_KEYS, validBackground, validShapeItem, type Palette, type ShapeItem, type ShapeStyle, type ThumbBackground } from './shapes'
 import { MAX_ANNOTATIONS, offsetAnnotation, validAnnotation, type AnnotationItem } from './annotations'
-import { MAX_INPAINT_PATCHES, validBgRemoval, validInpaintPatch, type BgRemoval, type InpaintPatch } from './ai-edit'
+import { MAX_INPAINT_PATCHES, validBgRemoval, validDemoireEdit, validInpaintPatch, type BgRemoval, type DemoireEdit, type InpaintPatch } from './ai-edit'
 export const MAX_INSTANCES = 200
 export const MAX_DECODED_STICKER_PIXELS = 32_000_000
 export const MAX_REGIONS = 50
@@ -35,6 +35,8 @@ export interface Scene {
   inpaintPatches?: InpaintPatch[]
   /** Non-destructive AI Background Removal (ORMBG) matte & mode. */
   bgRemoval?: BgRemoval
+  /** Non-destructive AI Moire Removal (ESDNet) full-resolution photo layer. */
+  demoire?: DemoireEdit
 }
 export interface SceneHistory { present: Scene; past: Scene[]; future: Scene[] }
 export const emptyHistory = (): SceneHistory => ({ present: { stickers: [], regions: [], shapes: [], texts: [], annotations: [], adjust: { ...NEUTRAL_ADJUSTMENTS }, selectedId: null }, past: [], future: [] })
@@ -74,6 +76,16 @@ export function setBgRemoval(scene: Scene, bgRemoval: BgRemoval | undefined): Sc
   }
   if (!validBgRemoval(bgRemoval)) throw new Error('배경 제거 설정을 확인하세요.')
   return { ...scene, bgRemoval: { ...bgRemoval, color: bgRemoval.color.toLowerCase() } }
+}
+export function setDemoire(scene: Scene, demoire: DemoireEdit | undefined): Scene {
+  if (demoire === undefined) {
+    if (!scene.demoire) return scene
+    const next: Scene = { ...scene }
+    delete next.demoire
+    return next
+  }
+  if (!validDemoireEdit(demoire)) throw new Error('모아레 지우기 설정을 확인하세요.')
+  return { ...scene, demoire: { ...demoire } }
 }
 export const validStrength = (value: number) => Number.isInteger(value) && value >= 1 && value <= 100
 const validOptionalColor = (color: unknown) => color === undefined || validRegionColor(color)
@@ -275,6 +287,7 @@ export function sceneAiLayerIds(scene: Scene): string[] {
   const ids: string[] = []
   if (scene.inpaintPatches) for (const patch of scene.inpaintPatches) ids.push(patch.layerId)
   if (scene.bgRemoval) ids.push(scene.bgRemoval.matteId)
+  if (scene.demoire) ids.push(scene.demoire.layerId)
   return ids
 }
 export function referencedAiLayers(history: SceneHistory): string[] {

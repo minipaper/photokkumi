@@ -10,7 +10,7 @@ import {
   type BgRemovalMode
 } from '../shared/ai-edit'
 
-export type AiSubTab = 'eraser' | 'bg'
+export type AiSubTab = 'eraser' | 'bg' | 'demoire'
 
 interface Props {
   subTab: AiSubTab
@@ -42,6 +42,11 @@ interface Props {
   onCommitBgRemoval(): void
   onClearBgRemoval(): void
   onSwitchOutputPng(): void
+  // Moire Removal
+  demoireApplied: boolean
+  demoireProgress: { done: number; total: number } | null
+  onRunDemoire(): void
+  onClearDemoire(): void
 }
 
 export function AiPanel({
@@ -71,9 +76,13 @@ export function AiPanel({
   onUpdateBgRemoval,
   onCommitBgRemoval,
   onClearBgRemoval,
-  onSwitchOutputPng
+  onSwitchOutputPng,
+  demoireApplied,
+  demoireProgress,
+  onRunDemoire,
+  onClearDemoire
 }: Props) {
-  const modelId: AiModelId = subTab === 'eraser' ? 'lama' : 'ormbg'
+  const modelId: AiModelId = subTab === 'eraser' ? 'lama' : subTab === 'bg' ? 'ormbg' : 'esdnet'
   const model = models.find(item => item.id === modelId)
   const prog = progress[modelId]
   const downloading = !!model?.downloading || !!prog
@@ -118,7 +127,7 @@ export function AiPanel({
 
   return (
     <section className="ai-panel" aria-label="AI 도구">
-      <div className="segmented ai-subtabs" role="radiogroup" aria-label="AI 기능 선택">
+      <div className="segmented three ai-subtabs" role="radiogroup" aria-label="AI 기능 선택">
         <button
           type="button"
           role="radio"
@@ -136,6 +145,15 @@ export function AiPanel({
           onClick={() => onSubTabChange('bg')}
         >
           배경 제거{!!bgRemoval && <span className="tab-dot" aria-label="(적용됨)" />}
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={subTab === 'demoire'}
+          disabled={aiWorking}
+          onClick={() => onSubTabChange('demoire')}
+        >
+          모아레{demoireApplied && <span className="tab-dot" aria-label="(적용됨)" />}
         </button>
       </div>
 
@@ -188,7 +206,7 @@ export function AiPanel({
               : '사진을 열면 AI 지우개를 사용할 수 있습니다.'}
           </p>
         </div>
-      ) : (
+      ) : subTab === 'bg' ? (
         <div className="ai-section" data-testid="ai-bg-controls">
           <div className="ai-btn-row">
             <button
@@ -290,6 +308,49 @@ export function AiPanel({
             {photoOpen
               ? '한 번 분석하면 투명·배경 흐리게·단색 배경을 즉시 바꿀 수 있습니다. 사진은 PC 밖으로 나가지 않습니다.'
               : '사진을 열면 AI 배경 제거를 사용할 수 있습니다.'}
+          </p>
+        </div>
+      ) : (
+        <div className="ai-section" data-testid="ai-demoire-controls">
+          <div className="ai-btn-row">
+            <button
+              type="button"
+              className="primary ai-action-btn"
+              disabled={busy || aiWorking || !photoOpen}
+              onClick={onRunDemoire}
+            >
+              {aiWorking
+                ? demoireProgress && demoireProgress.total > 1
+                  ? `모아레 지우는 중… (${demoireProgress.done}/${demoireProgress.total})`
+                  : '모아레 지우는 중…'
+                : demoireApplied ? '모아레 다시 지우기' : '모아레 지우기'}
+            </button>
+            {demoireApplied && (
+              <button type="button" disabled={busy || aiWorking} onClick={onClearDemoire}>
+                모아레 복원
+              </button>
+            )}
+          </div>
+          {aiWorking && demoireProgress && demoireProgress.total > 0 && (
+            <div className="ai-progress-box">
+              <progress
+                value={demoireProgress.done}
+                max={demoireProgress.total}
+                aria-label="모아레 지우기 진행률"
+              />
+              <div className="ai-progress-row">
+                <span>
+                  {demoireProgress.total > 1
+                    ? `타일 처리 중 (${demoireProgress.done}/${demoireProgress.total})`
+                    : '모아레 분석 중…'}
+                </span>
+              </div>
+            </div>
+          )}
+          <p className="hint">
+            {photoOpen
+              ? '모니터·키오스크 화면을 촬영한 사진의 물결 줄무늬(모아레)를 지웁니다. 원본은 유지되며 Ctrl+Z로 되돌릴 수 있습니다.'
+              : '사진을 열면 모아레 지우기를 사용할 수 있습니다.'}
           </p>
         </div>
       )}

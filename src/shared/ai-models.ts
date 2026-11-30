@@ -2,9 +2,9 @@
  * On-demand local AI models (downloaded once into userData/models/ with SHA-256 verification,
  * then executed 100% offline in an Electron renderer Web Worker via onnxruntime-web).
  */
-export type AiModelId = 'lama' | 'ormbg'
+export type AiModelId = 'lama' | 'ormbg' | 'esdnet'
 
-export const AI_MODEL_IDS: readonly AiModelId[] = ['lama', 'ormbg']
+export const AI_MODEL_IDS: readonly AiModelId[] = ['lama', 'ormbg', 'esdnet']
 
 export interface AiModelSpec {
   id: AiModelId
@@ -40,6 +40,18 @@ export const AI_MODEL_SPECS: Readonly<Record<AiModelId, AiModelSpec>> = {
     bytes: 88_117_930,
     sha256: '06e4236d2c2fae771f56b6e4723b6ed870a554b661ea4da4a74f650bbd53cf57',
     filename: 'ormbg.onnx'
+  },
+  esdnet: {
+    id: 'esdnet',
+    name: 'ESDNet (모아레 지우기)',
+    featureLabel: '모아레 지우기',
+    license: 'Apache-2.0 (코드)',
+    sourceLabel: 'CVMI-Lab/UHDM (ESDNet mix)',
+    // TODO: 호스팅 위치 확정 후 공식 HTTPS 다운로드 URL(예: Hugging Face)로 교체
+    url: '',
+    bytes: 23_885_009,
+    sha256: 'ef08a92a02bd081deddf8b065a8ebc02c1e177a5feeadbe7400c11284742e075',
+    filename: 'esdnet.onnx'
   }
 }
 
@@ -65,7 +77,7 @@ export interface AiModelProgress {
 }
 
 export function validAiModelId(value: unknown): value is AiModelId {
-  return value === 'lama' || value === 'ormbg'
+  return value === 'lama' || value === 'ormbg' || value === 'esdnet'
 }
 
 export function validAiModelProgress(value: unknown): value is AiModelProgress {

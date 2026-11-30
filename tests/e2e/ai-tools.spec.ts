@@ -47,12 +47,12 @@ const fFloat = (field: number, val: number) => {
   b.writeFloatLE(val, 0)
   return Buffer.concat([tag(field, 5), b])
 }
-function tensorType(dims: number[], elemType = 1): Buffer {
-  const shape = Buffer.concat(dims.map(d => fBytes(1, fVarint(1, d))))
+function tensorType(dims: (number | string)[], elemType = 1): Buffer {
+  const shape = Buffer.concat(dims.map(d => fBytes(1, typeof d === 'string' ? fBytes(2, d) : fVarint(1, d))))
   const tensor = Buffer.concat([fVarint(1, elemType), fBytes(2, shape)])
   return fBytes(1, tensor)
 }
-function valueInfo(name: string, dims: number[], elemType = 1): Buffer {
+function valueInfo(name: string, dims: (number | string)[], elemType = 1): Buffer {
   return Buffer.concat([fBytes(1, name), fBytes(2, tensorType(dims, elemType))])
 }
 function tensorProto(name: string, dims: number[], floats?: number[], int64s?: number[]): Buffer {
@@ -132,6 +132,23 @@ function makeSyntheticOrmbgOnnx(): Buffer {
   return wrapOnnxModel(graph)
 }
 
+/**
+ * Tiny valid ONNX model for ESDNet E2E:
+ * Takes dynamic `input` [1,3,height,width] in [0..1]; outputs `output` = input + 0.3.
+ */
+function makeSyntheticEsdnetOnnx(): Buffer {
+  const deltaInit = tensorProto('delta', [1], [0.3])
+  const addNode = nodeProto('Add', ['input', 'delta'], ['output'])
+  const graph = Buffer.concat([
+    fBytes(1, addNode),
+    fBytes(2, 'synthetic_esdnet'),
+    fBytes(5, deltaInit),
+    fBytes(11, valueInfo('input', [1, 3, 'height', 'width'])),
+    fBytes(12, valueInfo('output', [1, 3, 'height', 'width']))
+  ])
+  return wrapOnnxModel(graph)
+}
+
 let app: ElectronApplication | undefined
 let page: Page
 let directory = ''
@@ -188,6 +205,7 @@ test.afterEach(async () => {
 test('온디맨드 AI 모델 다운로드·AI 지우개·AI 배경 제거(투명·단색·흐림)·그림 가져오기·모델 삭제·보안 IPC 거부', async () => {
   const lamaBytes = makeSyntheticLamaOnnx()
   const ormbgBytes = makeSyntheticOrmbgOnnx()
+  const esdnetBytes = makeSyntheticEsdnetOnnx()
   let serveCorruptLama = false
 
   server = createServer((req, res) => {
@@ -202,6 +220,11 @@ test('온디맨드 AI 모델 다운로드·AI 지우개·AI 배경 제거(투명
       res.end(ormbgBytes)
       return
     }
+    if (req.url === '/esdnet.onnx') {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(esdnetBytes.length) })
+      res.end(esdnetBytes)
+      return
+    }
     res.writeHead(404)
     res.end()
   })
@@ -212,7 +235,8 @@ test('온디맨드 AI 모델 다운로드·AI 지우개·AI 배경 제거(투명
   const manifestPath = join(directory, 'ai-manifest.json')
   await writeFile(manifestPath, JSON.stringify({
     lama: { url: `http://127.0.0.1:${port}/lama.onnx`, bytes: lamaBytes.length, sha256: hash(lamaBytes) },
-    ormbg: { url: `http://127.0.0.1:${port}/ormbg.onnx`, bytes: ormbgBytes.length, sha256: hash(ormbgBytes) }
+    ormbg: { url: `http://127.0.0.1:${port}/ormbg.onnx`, bytes: ormbgBytes.length, sha256: hash(ormbgBytes) },
+    esdnet: { url: `http://127.0.0.1:${port}/esdnet.onnx`, bytes: esdnetBytes.length, sha256: hash(esdnetBytes) }
   }))
 
   // Test photo: black outer background with bright white center subject (so synthetic ORMBG matte separates center=1, corner=0)
@@ -328,6 +352,40 @@ test('온디맨드 AI 모델 다운로드·AI 지우개·AI 배경 제거(투명
   await page.getByRole('tab', { name: /^AI/ }).click()
   await page.getByRole('button', { name: '모델 삭제', exact: true }).click()
   await expect(page.getByTestId('ai-model-card-ormbg')).toBeVisible()
+
+  // 8. 모아레 지우기 서브탭 → ESDNet 다운로드 → 모아레 지우기 실행 → 저장 픽셀(+0.3) → Ctrl+Z 되돌리기
+  await page.getByRole('radio', { name: /^모아레/ }).click()
+  await expect(page.getByTestId('ai-model-card-esdnet')).toBeVisible()
+  await page.getByTestId('ai-model-card-esdnet').getByRole('button', { name: /모델 다운로드/ }).click()
+  await expect(page.getByTestId('ai-demoire-controls')).toBeVisible()
+
+  // 이전 배경 제거를 되돌려 순수 모아레 출력 픽셀 검증
+  await page.locator('[data-testid=canvas-area]').focus()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
+
+  await page.getByRole('button', { name: '모아레 지우기', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('모아레 지우기를 적용했습니다')
+  await expect(page.getByRole('button', { name: '모아레 복원', exact: true })).toBeVisible()
+
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s')
+  await expect(page.getByRole('status')).toContainText('저장 완료 · subject_kkumi_3.png')
+  const demoirePng = PNG.sync.read(await readFile(join(outDir, 'subject_kkumi_3.png')))
+  const demoireCorner = rgbaAt(demoirePng, 15, 15)
+  // Original corner [10, 20, 40] + 0.3*255 (~77) -> ~[87, 97, 117]
+  expect(demoireCorner[0]).toBeGreaterThan(75)
+  expect(demoireCorner[0]).toBeLessThan(100)
+  expect(demoireCorner[1]).toBeGreaterThan(85)
+  expect(demoireCorner[1]).toBeLessThan(110)
+  expect(demoireCorner[2]).toBeGreaterThan(105)
+  expect(demoireCorner[2]).toBeLessThan(130)
+  expect(demoireCorner[3]).toBe(255)
+
+  // Ctrl+Z로 모아레 지우기 되돌리기
+  await page.locator('[data-testid=canvas-area]').focus()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
+  await expect(page.getByRole('button', { name: '모아레 복원', exact: true })).toHaveCount(0)
 
   // 원본 파일 SHA-256 불변 확인
   expect(hash(await readFile(photoPath))).toBe(originalHash)

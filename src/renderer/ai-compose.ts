@@ -1,43 +1,45 @@
 import { isNeutral, type Adjustments } from '../shared/filters'
-import type { BgRemoval, InpaintPatch } from '../shared/ai-edit'
+import type { BgRemoval, DemoireEdit, InpaintPatch } from '../shared/ai-edit'
 import { releaseCanvas, renderAdjusted } from './filters'
 import type { AiLayerEntry } from './ai-engine'
 
 export function hasAiEdits(
   inpaintPatches: readonly InpaintPatch[] | undefined,
-  bgRemoval: BgRemoval | undefined
+  bgRemoval: BgRemoval | undefined,
+  demoire?: DemoireEdit | undefined
 ): boolean {
-  return !!inpaintPatches?.length || !!bgRemoval
+  return !!inpaintPatches?.length || !!bgRemoval || !!demoire
 }
 
-function drawMatteMask(
+function drawAlignedBitmap(
   ctx: CanvasRenderingContext2D,
-  matte: ImageBitmap,
+  bitmap: ImageBitmap,
   width: number,
   height: number,
-  rotation: number
+  rotation: number,
+  compositeOp?: GlobalCompositeOperation
 ): void {
   const deg = ((rotation % 360) + 360) % 360
   ctx.save()
-  ctx.globalCompositeOperation = 'destination-in'
+  if (compositeOp) ctx.globalCompositeOperation = compositeOp
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
   if (deg === 0) {
-    ctx.drawImage(matte, 0, 0, width, height)
+    ctx.drawImage(bitmap, 0, 0, width, height)
   } else {
     ctx.translate(width / 2, height / 2)
     ctx.rotate((deg * Math.PI) / 180)
     const swapped = deg === 90 || deg === 270
     const drawW = swapped ? height : width
     const drawH = swapped ? width : height
-    ctx.drawImage(matte, -drawW / 2, -drawH / 2, drawW, drawH)
+    ctx.drawImage(bitmap, -drawW / 2, -drawH / 2, drawW, drawH)
   }
   ctx.restore()
 }
 
 /**
- * Renders the photo base layer with non-destructive AI Eraser patches, color adjustments,
- * and AI Background Removal (transparent / bokeh blur / solid color).
+ * Renders the photo base layer with non-destructive AI Demoire, AI Eraser patches,
+ * color adjustments, and AI Background Removal (transparent / bokeh blur / solid color).
  * Returns null when neither adjustments nor AI edits are active (zero overhead fast path).
  */
 export function renderPhotoBase(
@@ -46,13 +48,16 @@ export function renderPhotoBase(
   inpaintPatches: readonly InpaintPatch[] | undefined,
   bgRemoval: BgRemoval | undefined,
   aiLayers: ReadonlyMap<string, AiLayerEntry>,
-  maxSide?: number
+  maxSide?: number,
+  demoire?: DemoireEdit | undefined
 ): HTMLCanvasElement | null {
+  const demoireEntry = demoire ? aiLayers.get(demoire.layerId) : undefined
+  const hasDemoire = !!demoireEntry && !!demoire
   const hasPatches = !!inpaintPatches?.length
   const hasBg = !!bgRemoval && aiLayers.has(bgRemoval.matteId)
   const neutral = isNeutral(adjust)
-  if (!hasPatches && !hasBg && neutral) return null
-  if (!hasPatches && !hasBg) return renderAdjusted(photo, adjust, maxSide)
+  if (!hasDemoire && !hasPatches && !hasBg && neutral) return null
+  if (!hasDemoire && !hasPatches && !hasBg) return renderAdjusted(photo, adjust, maxSide)
 
   const scale = maxSide ? Math.min(1, maxSide / Math.max(photo.width, photo.height)) : 1
   const width = Math.max(1, Math.round(photo.width * scale))
@@ -65,7 +70,11 @@ export function renderPhotoBase(
   if (!baseCtx) return null
   baseCtx.imageSmoothingEnabled = true
   baseCtx.imageSmoothingQuality = 'high'
-  baseCtx.drawImage(photo, 0, 0, width, height)
+  if (hasDemoire && demoireEntry && demoire) {
+    drawAlignedBitmap(baseCtx, demoireEntry.bitmap, width, height, demoire.rotation)
+  } else {
+    baseCtx.drawImage(photo, 0, 0, width, height)
+  }
 
   if (hasPatches && inpaintPatches) {
     for (const patch of inpaintPatches) {
@@ -105,7 +114,7 @@ export function renderPhotoBase(
   const fgCtx = fgCanvas.getContext('2d')
   if (!fgCtx) return working
   fgCtx.drawImage(working, 0, 0)
-  drawMatteMask(fgCtx, matteEntry.bitmap, width, height, bgRemoval.rotation)
+  drawAlignedBitmap(fgCtx, matteEntry.bitmap, width, height, bgRemoval.rotation, 'destination-in')
 
   if (bgRemoval.mode === 'transparent') {
     releaseCanvas(working)
@@ -143,13 +152,15 @@ export function renderPhotoBase(
   return outCanvas
 }
 
-/** Convenience helper returning a full-res snapshot with current AI patches applied (used as input for subsequent AI passes). */
+/** Convenience helper returning a full-res snapshot with current AI demoire & patches applied (used as input for subsequent AI passes). */
 export function renderPhotoWithPatches(
   photo: ImageBitmap,
   inpaintPatches: readonly InpaintPatch[] | undefined,
-  aiLayers: ReadonlyMap<string, AiLayerEntry>
+  aiLayers: ReadonlyMap<string, AiLayerEntry>,
+  demoire?: DemoireEdit | undefined
 ): HTMLCanvasElement | null {
-  if (!inpaintPatches?.length) return null
+  const demoireEntry = demoire ? aiLayers.get(demoire.layerId) : undefined
+  if (!demoireEntry && !inpaintPatches?.length) return null
   const canvas = document.createElement('canvas')
   canvas.width = photo.width
   canvas.height = photo.height
@@ -157,15 +168,21 @@ export function renderPhotoWithPatches(
   if (!ctx) return null
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(photo, 0, 0)
-  for (const patch of inpaintPatches) {
-    const layer = aiLayers.get(patch.layerId)
-    if (!layer) continue
-    ctx.save()
-    ctx.translate(patch.x, patch.y)
-    if (patch.rotation) ctx.rotate((patch.rotation * Math.PI) / 180)
-    ctx.drawImage(layer.bitmap, -patch.width / 2, -patch.height / 2, patch.width, patch.height)
-    ctx.restore()
+  if (demoireEntry && demoire) {
+    drawAlignedBitmap(ctx, demoireEntry.bitmap, photo.width, photo.height, demoire.rotation)
+  } else {
+    ctx.drawImage(photo, 0, 0)
+  }
+  if (inpaintPatches) {
+    for (const patch of inpaintPatches) {
+      const layer = aiLayers.get(patch.layerId)
+      if (!layer) continue
+      ctx.save()
+      ctx.translate(patch.x, patch.y)
+      if (patch.rotation) ctx.rotate((patch.rotation * Math.PI) / 180)
+      ctx.drawImage(layer.bitmap, -patch.width / 2, -patch.height / 2, patch.width, patch.height)
+      ctx.restore()
+    }
   }
   return canvas
 }

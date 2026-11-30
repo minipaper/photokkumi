@@ -13,7 +13,7 @@ import { cropArea, type CropRect } from '../shared/crop'
 import { drawWatermark, ensureWatermarkFont } from './watermark'
 import { isNoFrame, type PhotoFrame } from '../shared/frame'
 import { drawFramedCanvas } from './frame-draw'
-import type { BgRemoval, InpaintPatch } from '../shared/ai-edit'
+import type { BgRemoval, DemoireEdit, InpaintPatch } from '../shared/ai-edit'
 import type { AiLayerEntry } from './ai-engine'
 import { renderPhotoBase } from './ai-compose'
 /** PNG encoding runs in a worker: main-thread canvas encoding waits for idle time and stalled saves for seconds when the window was behind. */
@@ -29,14 +29,14 @@ export function encodePng(bitmap: ImageBitmap): Promise<Uint8Array> {
 export async function composePng(...args: Parameters<typeof composeBitmap>): Promise<Uint8Array> {
   return encodePng(await composeBitmap(...args))
 }
-/** The saved picture as a bitmap (photo → AI patches → adjustments → AI bg removal → regions → shapes → stickers → annotations → texts → watermark → frame); the caller closes it. 사진 합치기 draws edited photos with it. */
-export async function composeBitmap(photo: ImageBitmap, instances: StickerInstance[], assets: ReadonlyMap<string, { bitmap: ImageBitmap }>, output: OutputSettings = DEFAULT_OUTPUT, regions: BlurRegion[] = [], adjust: Adjustments = NEUTRAL_ADJUSTMENTS, texts: TextItem[] = [], shapes: ShapeItem[] = [], crop?: CropRect, annotations: AnnotationItem[] = [], frame?: PhotoFrame, exif?: PhotoExif, ai?: { inpaintPatches?: InpaintPatch[]; bgRemoval?: BgRemoval; layers?: ReadonlyMap<string, AiLayerEntry> }): Promise<ImageBitmap> {
+/** The saved picture as a bitmap (photo → AI demoire → AI patches → adjustments → AI bg removal → regions → shapes → stickers → annotations → texts → watermark → frame); the caller closes it. 사진 합치기 draws edited photos with it. */
+export async function composeBitmap(photo: ImageBitmap, instances: StickerInstance[], assets: ReadonlyMap<string, { bitmap: ImageBitmap }>, output: OutputSettings = DEFAULT_OUTPUT, regions: BlurRegion[] = [], adjust: Adjustments = NEUTRAL_ADJUSTMENTS, texts: TextItem[] = [], shapes: ShapeItem[] = [], crop?: CropRect, annotations: AnnotationItem[] = [], frame?: PhotoFrame, exif?: PhotoExif, ai?: { demoire?: DemoireEdit; inpaintPatches?: InpaintPatch[]; bgRemoval?: BgRemoval; layers?: ReadonlyMap<string, AiLayerEntry> }): Promise<ImageBitmap> {
   // Fonts must be ready before drawing, or canvas silently falls back to another face.
   await Promise.all([ensureTextFonts(texts), ensureWatermarkFont(output.watermark)])
   const canvas = new OffscreenCanvas(1, 1)
-  // Order: AI patches → adjustments → AI bg removal → blur/mosaic → shapes → stickers → annotations → texts → watermark.
+  // Order: AI demoire → AI patches → adjustments → AI bg removal → blur/mosaic → shapes → stickers → annotations → texts → watermark.
   const adjusted = ai?.layers
-    ? renderPhotoBase(photo, adjust, ai.inpaintPatches, ai.bgRemoval, ai.layers)
+    ? renderPhotoBase(photo, adjust, ai.inpaintPatches, ai.bgRemoval, ai.layers, undefined, ai.demoire)
     : renderAdjusted(photo, adjust)
   const base = adjusted ?? photo
   const needsLoupeSource = annotations.some(item => item.kind === 'loupe')

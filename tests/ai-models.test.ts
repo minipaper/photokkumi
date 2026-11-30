@@ -35,10 +35,12 @@ describe('ai-models shared validators', () => {
   it('validates model IDs and progress payloads', () => {
     expect(validAiModelId('lama')).toBe(true)
     expect(validAiModelId('ormbg')).toBe(true)
+    expect(validAiModelId('esdnet')).toBe(true)
     expect(validAiModelId('../lama')).toBe(false)
     expect(validAiModelId('unknown')).toBe(false)
     expect(validAiModelProgress({ id: 'lama', received: 50, total: 100, ratio: 0.5, phase: 'downloading' })).toBe(true)
     expect(validAiModelProgress({ id: 'ormbg', received: 100, total: 100, ratio: 1, phase: 'verifying' })).toBe(true)
+    expect(validAiModelProgress({ id: 'esdnet', received: 25, total: 100, ratio: 0.25, phase: 'downloading' })).toBe(true)
     expect(validAiModelProgress({ id: 'lama', received: -1, total: 100, ratio: 0, phase: 'downloading' })).toBe(false)
     expect(validAiModelProgress({ id: 'lama', received: 50, total: 100, ratio: 1.5, phase: 'downloading' })).toBe(false)
   })

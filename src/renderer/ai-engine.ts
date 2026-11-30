@@ -1,8 +1,15 @@
 import type { AiModelId } from '../shared/ai-models'
 import {
+  DemoireAccumulator,
+  ESDNET_TILE_OVERLAP,
+  ESDNET_TILE_SIZE,
   LAMA_INPUT_SIZE,
+  MAX_AI_LAYER_PIXELS,
   ORMBG_INPUT_SIZE,
   buildFeatheredInpaintRgba,
+  cropPaddedDemoireRgba,
+  padRgbaForDemoire,
+  planDemoireTiles,
   planInpaintPatch,
   type BrushStroke,
   type InpaintPatch
@@ -11,6 +18,7 @@ import {
 type WorkerReply =
   | { id: number; ok: true; kind: 'inpaint'; rgba: ArrayBuffer }
   | { id: number; ok: true; kind: 'matte'; alpha: ArrayBuffer }
+  | { id: number; ok: true; kind: 'demoire'; rgba: ArrayBuffer }
   | { id: number; ok: true; kind: 'reset' }
   | { id: number; ok: false; error: string }
 
@@ -63,6 +71,7 @@ function callWorker(
   payload:
     | { kind: 'inpaint'; image: ArrayBuffer; mask: ArrayBuffer; size: number }
     | { kind: 'matte'; image: ArrayBuffer; size: number }
+    | { kind: 'demoire'; image: ArrayBuffer; width: number; height: number }
     | { kind: 'reset'; modelId?: AiModelId },
   transfer: Transferable[] = []
 ): Promise<WorkerReply> {
@@ -238,4 +247,57 @@ export async function applyMatteToBitmap(source: ImageBitmap, matte: ImageBitmap
   canvas.width = 0
   canvas.height = 0
   return result
+}
+
+/**
+ * Runs local ESDNet moire removal across the full-resolution source photo using
+ * overlapping 512×512 tiles with cosine blending (preserving sharp text and details).
+ */
+export async function runAiDemoire(
+  source: CanvasImageSource & { width: number; height: number },
+  onProgress?: (done: number, total: number) => void
+): Promise<{ layerId: string; layer: AiLayerEntry }> {
+  const { width, height } = source
+  if (width <= 0 || height <= 0) throw new Error('유효하지 않은 사진 크기입니다.')
+  if (width * height > MAX_AI_LAYER_PIXELS) {
+    throw new Error('사진 해상도가 너무 커서 모아레 지우기 메모리 한도를 초과합니다.')
+  }
+
+  const tiles = planDemoireTiles(width, height, ESDNET_TILE_SIZE, ESDNET_TILE_OVERLAP)
+  if (!tiles.length) throw new Error('모아레 처리 타일을 계산할 수 없습니다.')
+
+  const accumulator = new DemoireAccumulator(width, height, ESDNET_TILE_OVERLAP)
+  const tileCanvas = document.createElement('canvas')
+  const tileCtx = tileCanvas.getContext('2d', { willReadFrequently: true })
+  if (!tileCtx) throw new Error('모아레 처리 캔버스를 만들 수 없습니다.')
+
+  onProgress?.(0, tiles.length)
+  try {
+    for (let i = 0; i < tiles.length; i++) {
+      const tile = tiles[i]
+      if (tileCanvas.width !== tile.width || tileCanvas.height !== tile.height) {
+        tileCanvas.width = tile.width
+        tileCanvas.height = tile.height
+      }
+      tileCtx.clearRect(0, 0, tile.width, tile.height)
+      tileCtx.drawImage(source, tile.x, tile.y, tile.width, tile.height, 0, 0, tile.width, tile.height)
+      const rawRgba = tileCtx.getImageData(0, 0, tile.width, tile.height).data
+      const padded = padRgbaForDemoire(rawRgba, tile.width, tile.height, tile)
+      const reply = await callWorker(
+        { kind: 'demoire', image: padded.buffer, width: tile.paddedWidth, height: tile.paddedHeight },
+        [padded.buffer]
+      )
+      if (!reply.ok || reply.kind !== 'demoire') throw new Error('모아레 지우기에 실패했습니다.')
+      const cropped = cropPaddedDemoireRgba(new Uint8ClampedArray(reply.rgba), tile)
+      accumulator.addTile(tile, cropped)
+      onProgress?.(i + 1, tiles.length)
+    }
+  } finally {
+    tileCanvas.width = 0
+    tileCanvas.height = 0
+  }
+
+  const outRgba = accumulator.finish()
+  const bitmap = await createImageBitmap(new ImageData(new Uint8ClampedArray(outRgba), width, height))
+  return { layerId: crypto.randomUUID(), layer: { bitmap, width, height } }
 }

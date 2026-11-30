@@ -34,13 +34,13 @@ const validRegionEffect = (value: unknown): value is RegionEffect => {
   return !!v && typeof v === 'object' && REGION_STYLES.includes(v.style as RegionStyle) && typeof v.strength === 'number' && validStrength(v.strength)
     && ['ellipse', 'rect'].includes(v.shape as string) && (v.color === undefined || validRegionColor(v.color))
 }
-import { addAnnotation, addInpaintPatch, addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, setBgRemoval, setFrame, updateAnnotation, updateSelectedShape, clearAnnotations, clearInpaintPatches, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
+import { addAnnotation, addInpaintPatch, addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, setBgRemoval, setDemoire, setFrame, updateAnnotation, updateSelectedShape, clearAnnotations, clearInpaintPatches, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
 import { DEFAULT_ANNOTATION_SETTINGS, moveAnnotation, validAnnotationDefaults, type AnnotationDefaults, type AnnotationItem, type AnnotationKind } from '../shared/annotations'
 import { AnnotationPanel } from './AnnotationPanel'
 import { AiPanel, type AiSubTab } from './AiPanel'
 import type { AiModelId, AiModelInfo, AiModelProgress } from '../shared/ai-models'
 import { DEFAULT_BG_BLUR, DEFAULT_BG_COLOR, MAX_AI_LAYER_PIXELS, type BgRemoval, type BgRemovalMode, type BrushStroke } from '../shared/ai-edit'
-import { resetAiModelSession, runAiBackgroundMatte, runAiInpaint, stopAiWorker, type AiLayerEntry } from './ai-engine'
+import { resetAiModelSession, runAiBackgroundMatte, runAiDemoire, runAiInpaint, stopAiWorker, type AiLayerEntry } from './ai-engine'
 import { renderPhotoWithPatches } from './ai-compose'
 import { createPhotoSession, editPhotoSession, savePhotoSession, discardPhotoSession, sessionAiLayers, sessionAssets, isPhotoSaved, reorderPhotos, sortPhotos, type PhotoSession, type PhotoSortMode } from '../shared/photo-session'
 import { DEFAULT_OUTPUT, validOutput, outputSize, outputKey, type OutputSettings } from '../shared/output'
@@ -178,6 +178,7 @@ function App() {
   const [aiProgress, setAiProgress] = useState<Partial<Record<AiModelId, AiModelProgress>>>({})
   const aiDownloadingRef = useRef(new Set<AiModelId>())
   const [aiWorking, setAiWorking] = useState(false)
+  const [demoireProgress, setDemoireProgress] = useState<{ done: number; total: number } | null>(null)
   const [eraserRadius, setEraserRadius] = useState(32)
   const [eraserStrokes, setEraserStrokes] = useState<BrushStroke[]>([])
   const [bgDefaults, setBgDefaults] = useState<{ mode: BgRemovalMode; blur: number; color: string }>({ mode: 'transparent', blur: DEFAULT_BG_BLUR, color: DEFAULT_BG_COLOR })
@@ -723,7 +724,7 @@ function App() {
     const strokes = [...eraserStrokes]
     setAiWorking(true)
     setStatus('AI 지우개로 선택한 영역을 자연스럽게 지우는 중…')
-    const patchedCanvas = renderPhotoWithPatches(photo.bitmap, currentHistory.current.present.inpaintPatches, aiLayers.current)
+    const patchedCanvas = renderPhotoWithPatches(photo.bitmap, currentHistory.current.present.inpaintPatches, aiLayers.current, currentHistory.current.present.demoire)
     try {
       const { patch, layer } = await runAiInpaint(patchedCanvas ?? photo.bitmap, strokes)
       if (activeId.current !== targetId) { layer.bitmap.close(); return }
@@ -744,7 +745,7 @@ function App() {
     const targetId = photo.id
     setAiWorking(true)
     setStatus('AI가 피사체와 배경을 분리하는 중…')
-    const patchedCanvas = renderPhotoWithPatches(photo.bitmap, currentHistory.current.present.inpaintPatches, aiLayers.current)
+    const patchedCanvas = renderPhotoWithPatches(photo.bitmap, currentHistory.current.present.inpaintPatches, aiLayers.current, currentHistory.current.present.demoire)
     try {
       const { matteId, layer } = await runAiBackgroundMatte(patchedCanvas ?? photo.bitmap)
       if (activeId.current !== targetId) { layer.bitmap.close(); return }
@@ -774,6 +775,30 @@ function App() {
     if (live) liveEdit(next)
     else editScene(next)
   }
+  const runDemoire = () => run(async () => {
+    if (!photo || photo.id === THUMB || mode !== 'photo') return
+    commitLive()
+    const targetId = photo.id
+    setAiWorking(true)
+    setDemoireProgress({ done: 0, total: 1 })
+    setStatus('AI가 사진의 모아레(물결 줄무늬)를 지우는 중…')
+    try {
+      const { layerId, layer } = await runAiDemoire(photo.bitmap, (done, total) => {
+        if (activeId.current !== targetId) return
+        setDemoireProgress({ done, total })
+        if (total > 1) setStatus(`AI 모아레 지우기 처리 중… (${done}/${total})`)
+      })
+      if (activeId.current !== targetId) { layer.bitmap.close(); return }
+      checkAiLayerMemory(layer.width * layer.height)
+      aiLayers.current.set(layerId, layer)
+      setAiLayerVersion(v => v + 1)
+      editScene(setDemoire(currentHistory.current.present, { layerId, rotation: 0 }))
+      setStatus('모아레 지우기를 적용했습니다. 원본은 유지되며 Ctrl+Z로 되돌릴 수 있습니다.')
+    } finally {
+      setDemoireProgress(null)
+      setAiWorking(false)
+    }
+  })
   /** Selecting on the canvas brings up the tab that edits that item. */
   function selectFromCanvas(id: string | null) {
     selectInstance(id)
@@ -1183,7 +1208,7 @@ function App() {
     await ensureWatermarkSticker()
     const present = currentHistory.current.present
     const exif = photosRef.current.find(item => item.id === photo.id)?.exif
-    const png = await composePng(photo.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif, { inpaintPatches: present.inpaintPatches, bgRemoval: present.bgRemoval, layers: aiLayers.current })
+    const png = await composePng(photo.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif, { demoire: present.demoire, inpaintPatches: present.inpaintPatches, bgRemoval: present.bgRemoval, layers: aiLayers.current })
     const result = await window.photokkumi.saveImage({ photoId: photo.id, png, output, ...(present.crop ? { crop: cropArea(present.crop, photo) } : {}), ...(present.turn ? { turn: present.turn } : {}), ...(!isNoFrame(present.frame) ? { frame: present.frame } : {}) })
     if (!result.ok) throw new Error(result.error)
     if (!result.value) { setStatus('저장이 취소되었습니다. 편집 내용은 유지됩니다.'); return false }
@@ -1208,7 +1233,7 @@ function App() {
     try {
       await ensureWatermarkSticker()
       const exif = photosRef.current.find(item => item.id === currentPhoto.id)?.exif
-      const png = await composePng(currentPhoto.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif, { inpaintPatches: present.inpaintPatches, bgRemoval: present.bgRemoval, layers: aiLayers.current })
+      const png = await composePng(currentPhoto.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif, { demoire: present.demoire, inpaintPatches: present.inpaintPatches, bgRemoval: present.bgRemoval, layers: aiLayers.current })
       const result = await window.photokkumi.copyImage(png)
       if (!result.ok) throw new Error(result.error)
       setStatus('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
@@ -1287,7 +1312,7 @@ function App() {
           const resized = outputSize(area.width, area.height, output)
           frameLayout(resized.width, resized.height, present.frame)
           if (present.crop) crop = area
-          png = await composePng(base, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, item.exif, { inpaintPatches: present.inpaintPatches, bgRemoval: present.bgRemoval, layers: aiLayers.current })
+          png = await composePng(base, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, item.exif, { demoire: present.demoire, inpaintPatches: present.inpaintPatches, bgRemoval: present.bgRemoval, layers: aiLayers.current })
         } finally {
           raw.bitmap.close()
           oriented?.close()
@@ -1408,7 +1433,7 @@ function App() {
     try {
       if (present.turn || present.straighten) oriented = renderOriented(raw.bitmap, present.turn, present.straighten)
       const exif = photosRef.current.find(item => item.id === id)?.exif
-      return await composeBitmap(oriented ?? raw.bitmap, present.stickers, assets.current, DEFAULT_OUTPUT, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif, { inpaintPatches: present.inpaintPatches, bgRemoval: present.bgRemoval, layers: aiLayers.current })
+      return await composeBitmap(oriented ?? raw.bitmap, present.stickers, assets.current, DEFAULT_OUTPUT, present.regions, present.adjust, present.texts, [], present.crop, present.annotations, present.frame, exif, { demoire: present.demoire, inpaintPatches: present.inpaintPatches, bgRemoval: present.bgRemoval, layers: aiLayers.current })
     } finally { raw.bitmap.close(); oriented?.close() }
   }, [])
   const editsOf = useCallback((id: string) => sessions.current.get(id)?.history.present, [])
@@ -2083,7 +2108,7 @@ function App() {
         <div className="side-tabs" role="tablist" aria-label="편집 패널">
           <button role="tab" aria-selected={sideTab === 'stickers'} onClick={() => openTab('stickers')}>스티커</button>
           <button role="tab" aria-selected={sideTab === 'regions'} onClick={() => openTab('regions')}>가림{!!scene.regions.length && <span className="tab-count">{scene.regions.length}</span>}</button>
-          <button role="tab" aria-selected={sideTab === 'ai'} title="AI 지우개 · 배경 제거" onClick={() => openTab('ai')}>AI{(!!scene.inpaintPatches?.length || !!scene.bgRemoval) && <span className="tab-dot" aria-label="(적용됨)" />}</button>
+          <button role="tab" aria-selected={sideTab === 'ai'} title="AI 지우개 · 배경 제거 · 모아레" onClick={() => openTab('ai')}>AI{(!!scene.inpaintPatches?.length || !!scene.bgRemoval || !!scene.demoire) && <span className="tab-dot" aria-label="(적용됨)" />}</button>
           <button role="tab" aria-selected={sideTab === 'text'} onClick={() => openTab('text')}>글자{!!scene.texts.length && <span className="tab-count">{scene.texts.length}</span>}</button>
           <button role="tab" aria-selected={sideTab === 'annotations'} onClick={() => openTab('annotations')}>주석{!!(scene.annotations?.length) && <span className="tab-count">{scene.annotations.length}</span>}</button>
           <button role="tab" aria-selected={sideTab === 'adjust'} onClick={() => openTab('adjust')}>보정{!isNeutral(scene.adjust) && <span className="tab-dot" aria-label="(적용됨)" />}</button>
@@ -2118,6 +2143,10 @@ function App() {
           onCommitBgRemoval={commitLive}
           onClearBgRemoval={() => editScene(setBgRemoval(currentHistory.current.present, undefined))}
           onSwitchOutputPng={() => { setOutput(current => ({ ...current, format: 'png' })); setStatus('출력 형식을 PNG(투명 배경 유지)로 바꿨습니다.') }}
+          demoireApplied={!!scene.demoire}
+          demoireProgress={demoireProgress}
+          onRunDemoire={() => void runDemoire()}
+          onClearDemoire={() => editScene(setDemoire(currentHistory.current.present, undefined))}
         /> : sideTab === 'regions' ? <section className="region-panel" aria-label="블러·모자이크">
           <button className="face-auto" disabled={busy || !photo} onClick={autoBlurFaces}
             title="사진 속 사람 얼굴을 찾아 아래 방식·강도로 가립니다. 사진은 PC 밖으로 나가지 않습니다. 작거나 옆을 본 얼굴은 놓칠 수 있습니다.">☺ 얼굴 자동 가리기</button>

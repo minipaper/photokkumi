@@ -33,6 +33,9 @@ const validRegionEffect = (value: unknown): value is RegionEffect => {
 import { addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, updateSelectedShape, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
 import { createPhotoSession, editPhotoSession, savePhotoSession, discardPhotoSession, sessionAssets, isPhotoSaved, reorderPhotos, sortPhotos, type PhotoSession, type PhotoSortMode } from '../shared/photo-session'
 import { DEFAULT_OUTPUT, validOutput, outputSize, outputKey, type OutputSettings } from '../shared/output'
+import { BUNDLED_FONTS } from '../shared/fonts'
+import { DEFAULT_WATERMARK, WATERMARK_COLORS, WATERMARK_POSITION_LABELS, WATERMARK_POSITIONS, validWatermark, type WatermarkSettings } from '../shared/watermark'
+import { ensureWatermarkFont } from './watermark'
 import { composeBitmap, composePng } from './export'
 import { ADJUSTMENT_KEYS, isNeutral, sameAdjustments, NEUTRAL_ADJUSTMENTS, type Adjustments } from '../shared/filters'
 import { CROP_LABELS, CROP_PRESETS, aspectRatio, centeredCrop, cropArea, fullCrop, hasOrientation, isPortraitAspect, moveCrop, normalizeCrop, orient, sameCrop, type Crop, type CropAspect, type CropRect } from '../shared/crop'
@@ -84,6 +87,7 @@ function App() {
   const [outputFolder, setOutputFolder] = useState<string | null>(null)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<'format' | 'watermark'>('format')
   const settingsAnchor = useRef<HTMLDivElement>(null)
   const [update, setUpdate] = useState<UpdateState | null>(null)
   const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(null)
@@ -220,7 +224,13 @@ function App() {
   const showStatus = useCallback((text: string) => setStatus(text), [])
   const activeSession = photo ? sessions.current.get(photo.id) : undefined
   const referencedAssetsForCurrent = activeSession ? sessionAssets(activeSession) : []
-  const referencedIds = [...new Set([...sessions.current.values()].flatMap(sessionAssets))]
+  const watermark: WatermarkSettings = output.watermark ?? DEFAULT_WATERMARK
+  const watermarkStickerId = output.watermark?.enabled && output.watermark.kind === 'sticker' ? output.watermark.stickerId : null
+  const watermarkStickerRef = useRef<string | null>(null)
+  watermarkStickerRef.current = watermarkStickerId
+  const [watermarkBitmap, setWatermarkBitmap] = useState<ImageBitmap | null>(null)
+  const watermarkDecode = useRef<{ id: string; promise: Promise<ImageBitmap | null> } | null>(null)
+  const referencedIds = [...new Set([...[...sessions.current.values()].flatMap(sessionAssets), ...(watermarkStickerId ? [watermarkStickerId] : [])])]
   const [busy, setBusy] = useState(false)
   // Type right away into a new text: the placeholder is selected so the first keystroke replaces it.
   // Runs once the add operation has finished, because the textarea is disabled while busy.
@@ -234,6 +244,8 @@ function App() {
   const [status, setStatus] = useState('사진을 열어 시작하세요.')
   const [error, setError] = useState('')
   const [libraryItems, setLibraryItems] = useState<LibrarySticker[]>([])
+  const libraryItemsRef = useRef<LibrarySticker[]>([])
+  libraryItemsRef.current = libraryItems
   const [dirty, setDirty] = useState(false)
   // Edits can wait in both the thumbnail and the editor's photo (switching tabs does not ask to save).
   const cropPending = !!cropDraft && !!photo && cropDraft.photoId === photo.id && !sameCrop(normalizeCrop(cropDraft.crop, cropDraft), scene.crop)
@@ -250,7 +262,7 @@ function App() {
     } else if (!closeDialog.current?.open) closeDialog.current?.showModal()
   }, [closeRequest, busy, anyDirty])
   useEffect(() => {
-    if (!settingsOpen) return
+    if (!settingsOpen) { setSettingsTab('format'); return }
     const close = (event: PointerEvent) => { if (!settingsAnchor.current?.contains(event.target as Node)) setSettingsOpen(false) }
     document.addEventListener('pointerdown', close)
     return () => document.removeEventListener('pointerdown', close)
@@ -270,16 +282,75 @@ function App() {
   useEffect(() => () => thumbSource.current?.bitmap.close(), [])
   useEffect(() => {
     const keep = new Set([...sessions.current.values()].flatMap(sessionAssets))
+    if (watermarkStickerId) keep.add(watermarkStickerId)
     for (const [id, asset] of assets.current) if (!keep.has(id)) { asset.bitmap.close(); assets.current.delete(id) }
-  }, [history, photo, dirty, photos])
+  }, [history, photo, dirty, photos, watermarkStickerId])
   useEffect(() => {
     const cache = assets.current
     return () => { for (const asset of cache.values()) asset.bitmap.close(); cache.clear() }
   }, [])
+  const watermarkFontId = output.watermark?.enabled && output.watermark.kind === 'text' ? output.watermark.fontId : null
+  useEffect(() => {
+    if (watermarkFontId) void ensureWatermarkFont(output.watermark).catch(() => undefined)
+  }, [watermarkFontId])
+  const watermarkStickerExists = !!watermarkStickerId && libraryItems.some(item => item.id === watermarkStickerId)
+  async function ensureWatermarkSticker(id = watermarkStickerRef.current): Promise<ImageBitmap | null> {
+    if (!id || !libraryItemsRef.current.some(item => item.id === id)) {
+      if (watermarkStickerRef.current === id) setWatermarkBitmap(null)
+      return null
+    }
+    const cached = assets.current.get(id)
+    if (cached) {
+      if (watermarkStickerRef.current === id) setWatermarkBitmap(cached.bitmap)
+      return cached.bitmap
+    }
+    if (watermarkDecode.current?.id === id) return watermarkDecode.current.promise
+    const promise = (async () => {
+      try {
+        const result = await window.photokkumi.useSticker(id)
+        if (!result.ok) return null
+        const existing = assets.current.get(id)
+        if (existing) {
+          if (watermarkStickerRef.current === id) setWatermarkBitmap(existing.bitmap)
+          return existing.bitmap
+        }
+        const total = [...assets.current.values()].reduce((sum, item) => sum + item.width * item.height, 0)
+        if (total + result.value.width * result.value.height > MAX_DECODED_STICKER_PIXELS) return null
+        const decoded = await decode(result.value)
+        assets.current.set(id, decoded)
+        if (watermarkStickerRef.current === id) setWatermarkBitmap(decoded.bitmap)
+        if (activeId.current && activeId.current !== THUMB) void syncReferences().catch(() => undefined)
+        return decoded.bitmap
+      } catch {
+        return null
+      } finally {
+        if (watermarkDecode.current?.id === id) watermarkDecode.current = null
+      }
+    })()
+    watermarkDecode.current = { id, promise }
+    return promise
+  }
+  useEffect(() => {
+    if (!watermarkStickerId || !watermarkStickerExists) { setWatermarkBitmap(null); return }
+    const cached = assets.current.get(watermarkStickerId)
+    if (cached) { setWatermarkBitmap(cached.bitmap); return }
+    if (busy || !photo || photo.id === THUMB) return
+    void ensureWatermarkSticker(watermarkStickerId)
+  }, [watermarkStickerId, watermarkStickerExists, busy, photo])
+  useEffect(() => {
+    if (!busy && activeId.current && activeId.current !== THUMB) void syncReferences().catch(() => undefined)
+  }, [watermarkStickerId, watermarkBitmap])
+  function updateWatermark(patch: Partial<WatermarkSettings>) {
+    const next: WatermarkSettings = { ...watermark, ...patch }
+    if (!validWatermark(next)) return
+    setOutput(current => ({ ...current, watermark: next }))
+  }
   async function syncReferences(id = activeId.current) {
     if (!id) return
     const session = sessions.current.get(id)!
-    const result = await window.photokkumi.setStickerReferences(id, sessionAssets(session))
+    const wmId = watermarkStickerRef.current
+    const ids = [...new Set([...sessionAssets(session), ...(wmId && assets.current.has(wmId) ? [wmId] : [])])]
+    const result = await window.photokkumi.setStickerReferences(id, ids)
     if (!result.ok) throw new Error(result.error)
   }
   function applyHistory(next: SceneHistory) {
@@ -866,6 +937,7 @@ function App() {
     setStatus('저장 중…')
     const persisted = await window.photokkumi.updateOutputSettings(output)
     if (!persisted.ok) throw new Error(persisted.error)
+    await ensureWatermarkSticker()
     const present = currentHistory.current.present
     const png = await composePng(photo.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop)
     const result = await window.photokkumi.saveImage({ photoId: photo.id, png, output, ...(present.crop ? { crop: cropArea(present.crop, photo) } : {}), ...(present.turn ? { turn: present.turn } : {}) })
@@ -889,6 +961,7 @@ function App() {
     outputSize(area.width, area.height, output)
     setStatus('복사 중…')
     try {
+      await ensureWatermarkSticker()
       const png = await composePng(currentPhoto.bitmap, present.stickers, assets.current, output, present.regions, present.adjust, present.texts, [], present.crop)
       const result = await window.photokkumi.copyImage(png)
       if (!result.ok) throw new Error(result.error)
@@ -944,6 +1017,7 @@ function App() {
     }
     const persisted = await window.photokkumi.updateOutputSettings(output)
     if (!persisted.ok) throw new Error(persisted.error)
+    await ensureWatermarkSticker()
     let savedCount = 0
     try {
       for (let index = 0; index < targets.length; index++) {
@@ -1313,7 +1387,7 @@ function App() {
   const libraryProps = { items: libraryItems, disabled: busy, canUse: !!photo, activeIds: referencedIds,
     onUse: useSticker, onImport: importStickers, onBackup: backupLibrary, onRestore: restoreLibrary,
     onUpdate: updateSticker, onDelete: deleteSticker }
-  const outputSummary = `${output.format === 'jpg' ? 'JPG' : 'PNG'} · ${output.resizeEnabled ? `${output.resizeBasis === 'width' ? '가로' : '긴 축'} ${output.landscapeSize}/${output.portraitSize}px` : '원본 크기'}`
+  const outputSummary = `${output.format === 'jpg' ? 'JPG' : 'PNG'} · ${output.resizeEnabled ? `${output.resizeBasis === 'width' ? '가로' : '긴 축'} ${output.landscapeSize}/${output.portraitSize}px` : '원본 크기'}${output.watermark?.enabled ? ' · WM' : ''}`
   const currentOutputKey = outputKey(output)
   const photoState = (session: PhotoSession) => session.dirty ? (session.saved ? '저장 후 수정' : '수정됨') : session.saved ? (session.outputKey !== currentOutputKey ? '출력 설정 변경' : session.savedFolder !== outputFolder ? '출력 폴더 변경' : '저장 완료') : '미작업'
   const unsavedCount = photos.filter(item => !isPhotoSaved(sessions.current.get(item.id), currentOutputKey, outputFolder) || (item.id === photo?.id && cropPending)).length
@@ -1536,6 +1610,13 @@ function App() {
           <span className="label">저장 설정 </span><svg className="label-short" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5"><circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4"/></svg><span className="summary">{outputSummary}</span> ▾
         </button>
         <div id="output-settings" className="settings-popover" hidden={!settingsOpen} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setSettingsOpen(false) } }}>
+          <div className="settings-tabs" role="tablist" aria-label="저장 설정 탭">
+            <button type="button" role="tab" aria-selected={settingsTab === 'format'} onClick={() => setSettingsTab('format')}>크기·형식</button>
+            <button type="button" role="tab" aria-selected={settingsTab === 'watermark'} onClick={() => setSettingsTab('watermark')}>
+              워터마크{output.watermark?.enabled && <span className="tab-dot" aria-label="(켜짐)" />}
+            </button>
+          </div>
+          {settingsTab === 'format' ? <>
           <div className="settings-row folder">
             <span>출력 폴더</span>
             <span className="folder-name" data-testid="output-folder" title={outputFolder ?? undefined}>{outputFolder ?? '미지정 · 첫 저장 시 선택'}</span>
@@ -1556,6 +1637,104 @@ function App() {
             <div className="settings-result">결과 크기 <strong data-testid="output-size">{outputLabel}</strong></div>
             {outputError && <p role="alert">{outputError}</p>}
           </fieldset>
+          </> : <fieldset className="watermark-settings" disabled={busy || !outputLoaded} aria-label="워터마크 설정">
+            <label className="check">
+              <input type="checkbox" checked={watermark.enabled} onChange={e => updateWatermark({ enabled: e.target.checked })} />
+              모든 사진에 워터마크 자동 넣기
+            </label>
+            <div className="wm-row">
+              <span>종류</span>
+              <div className="segmented" role="radiogroup" aria-label="워터마크 종류">
+                <button type="button" role="radio" aria-checked={watermark.kind === 'text'} disabled={!watermark.enabled} onClick={() => updateWatermark({ kind: 'text' })}>글자</button>
+                <button type="button" role="radio" aria-checked={watermark.kind === 'sticker'} disabled={!watermark.enabled} onClick={() => updateWatermark({
+                  kind: 'sticker',
+                  stickerId: watermark.stickerId && libraryItems.some(item => item.id === watermark.stickerId)
+                    ? watermark.stickerId
+                    : (libraryItems[0]?.id ?? null)
+                })}>스티커</button>
+              </div>
+            </div>
+            {watermark.kind === 'text' ? <>
+              <label className="wm-text-field">문구
+                <input type="text" aria-label="워터마크 문구" maxLength={60} placeholder="@myblog" disabled={!watermark.enabled} value={watermark.text}
+                  onChange={e => updateWatermark({ text: [...e.target.value].map(ch => ch.charCodeAt(0) < 32 ? ' ' : ch).join('').slice(0, 60) })} />
+              </label>
+              <label className="wm-font-field">글꼴
+                <select aria-label="워터마크 글꼴" disabled={!watermark.enabled} value={watermark.fontId} onChange={e => updateWatermark({ fontId: e.target.value })}>
+                  {BUNDLED_FONTS.map(font => <option key={font.id} value={font.id}>{font.name}</option>)}
+                </select>
+              </label>
+              <div className="wm-row">
+                <span>색상</span>
+                <div className="wm-color-row">
+                  <div className="wm-swatches" role="radiogroup" aria-label="워터마크 색상">
+                    {WATERMARK_COLORS.map(preset => (
+                      <button key={preset.color} type="button" className="swatch" role="radio"
+                        aria-label={preset.name} title={preset.name}
+                        aria-checked={watermark.color.toLowerCase() === preset.color} disabled={!watermark.enabled}
+                        style={{ background: preset.color }}
+                        onClick={() => updateWatermark({ color: preset.color })} />
+                    ))}
+                  </div>
+                  <input type="color" className="wm-color-input" aria-label="워터마크 직접 색" disabled={!watermark.enabled} value={watermark.color}
+                    onChange={e => updateWatermark({ color: e.target.value.toLowerCase() })} />
+                  <label className="check wm-shadow">
+                    <input type="checkbox" disabled={!watermark.enabled} checked={watermark.shadow} onChange={e => updateWatermark({ shadow: e.target.checked })} />
+                    그림자
+                  </label>
+                </div>
+              </div>
+            </> : <div className="wm-sticker-section">
+              {!libraryItems.length ? (
+                <p className="hint">등록된 스티커가 없습니다. 스티커 관리에서 투명 PNG를 등록해 주세요.</p>
+              ) : <>
+                {watermark.stickerId && !libraryItems.some(item => item.id === watermark.stickerId) && (
+                  <p className="hint">이전 워터마크 스티커를 찾을 수 없습니다. 아래에서 다시 선택하세요.</p>
+                )}
+                <div className="wm-sticker-grid" role="radiogroup" aria-label="워터마크 스티커">
+                  {libraryItems.map(item => (
+                    <button key={item.id} type="button" className="wm-sticker-btn" role="radio"
+                      aria-label={item.name} title={item.name}
+                      aria-checked={watermark.stickerId === item.id} disabled={!watermark.enabled}
+                      onClick={() => updateWatermark({ stickerId: item.id })}>
+                      <img src={`app://bundle/stickers/${item.id}.png`} alt={item.name} width="32" height="32" loading="lazy" />
+                    </button>
+                  ))}
+                </div>
+              </>}
+            </div>}
+            <div className="wm-placement">
+              <div className="wm-pos-col">
+                <span>위치</span>
+                <div className="wm-pos-grid" role="radiogroup" aria-label="워터마크 위치">
+                  {WATERMARK_POSITIONS.map(pos => (
+                    <button key={pos} type="button" role="radio" aria-label={WATERMARK_POSITION_LABELS[pos]} title={WATERMARK_POSITION_LABELS[pos]}
+                      aria-checked={watermark.position === pos} disabled={!watermark.enabled}
+                      onClick={() => updateWatermark({ position: pos })}>
+                      <span className="wm-pos-dot" aria-hidden="true" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="wm-sliders">
+                <label><span>크기</span>
+                  <input type="range" aria-label="워터마크 크기" min="5" max="40" step="1" disabled={!watermark.enabled} value={watermark.scale}
+                    onChange={e => updateWatermark({ scale: e.target.valueAsNumber })} />
+                  <span className="wm-val">{watermark.scale}%</span>
+                </label>
+                <label><span>여백</span>
+                  <input type="range" aria-label="워터마크 여백" min="1" max="15" step="1" disabled={!watermark.enabled} value={watermark.margin}
+                    onChange={e => updateWatermark({ margin: e.target.valueAsNumber })} />
+                  <span className="wm-val">{watermark.margin}%</span>
+                </label>
+                <label><span>투명도</span>
+                  <input type="range" aria-label="워터마크 투명도" min="10" max="100" step="1" disabled={!watermark.enabled} value={watermark.opacity}
+                    onChange={e => updateWatermark({ opacity: e.target.valueAsNumber })} />
+                  <span className="wm-val">{watermark.opacity}%</span>
+                </label>
+              </div>
+            </div>
+          </fieldset>}
         </div>
       </div>
       <button className="toolbar-copy" aria-label="클립보드 복사" onClick={copyPhoto} disabled={!canSave} title="편집한 사진을 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)"><span className="label">클립보드 복사</span><span className="label-short">복사</span></button>
@@ -1586,6 +1765,7 @@ function App() {
         : photo ? <EditorCanvas key={photo.id} photo={photo} assets={assets.current} scene={scene} disabled={busy} onChange={(id, value) => change(value, id)} selectionTools={editTools}
           drawMode={drawMode} drawShape={regionDefaults.shape} onDraw={drawRegion} onSelect={selectFromCanvas}
           crop={scene.crop} cropEdit={cropMode && cropDraft?.photoId === photo.id ? { rect: cropDraft.crop, ratio: aspectRatio(cropDraft.crop.aspect, photo), onChange: changeCropRect } : undefined}
+          watermark={output.watermark} watermarkBitmap={watermarkBitmap}
           info={(() => {
             const area = cropArea(cropMode && cropDraft ? cropDraft.crop : scene.crop, photo), cut = area.width !== photo.width || area.height !== photo.height
             return <>{photo.name} · {photo.width} × {photo.height} px{cut ? ` → 자르기 ${area.width} × ${area.height}` : ''}{outputLabel && outputLabel !== `${area.width} × ${area.height} px` ? ` → ${outputLabel}` : ''} · <b className={dirty || cropPending ? 'dirty' : ''}>{dirty || cropPending ? '수정됨' : '원본 / 저장됨'}</b></>

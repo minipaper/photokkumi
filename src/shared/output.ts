@@ -1,19 +1,24 @@
+import { validWatermark, type WatermarkSettings } from './watermark'
 export interface OutputSettings {
   format: 'png' | 'jpg'; resizeEnabled: boolean; resizeBasis: 'width' | 'longEdge'
   landscapeSize: number; portraitSize: number; preventUpscale: boolean; quality: number
+  watermark?: WatermarkSettings
 }
 export const DEFAULT_OUTPUT: OutputSettings = { format: 'png', resizeEnabled: false, resizeBasis: 'width', landscapeSize: 1600, portraitSize: 900, preventUpscale: true, quality: 100 }
 const validLength = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value > 0 && value <= 8192
 export function validOutput(value: unknown): value is OutputSettings {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const item = value as Record<string, unknown>
-  return Object.keys(item).length === 7 && ['png', 'jpg'].includes(item.format as string)
+  const hasWatermark = 'watermark' in item
+  if (Object.keys(item).length !== (hasWatermark ? 8 : 7)) return false
+  if (hasWatermark && !validWatermark(item.watermark)) return false
+  return ['png', 'jpg'].includes(item.format as string)
     && typeof item.resizeEnabled === 'boolean' && ['width', 'longEdge'].includes(item.resizeBasis as string)
     && validLength(item.landscapeSize) && validLength(item.portraitSize)
     && typeof item.preventUpscale === 'boolean' && item.quality === 100
 }
 export function upgradeOutput(value: unknown, version: unknown): OutputSettings {
-  if (version === 3 && validOutput(value)) return { ...value }
+  if (version === 3 && validOutput(value)) return value.watermark ? { ...value, watermark: { ...value.watermark } } : { ...value }
   if ([1, 2].includes(version as number) && value && typeof value === 'object' && !Array.isArray(value)) {
     const old = value as Record<string, unknown>
     if (Object.keys(old).length === 4 && ['png', 'jpg'].includes(old.format as string)
@@ -36,5 +41,17 @@ export function outputSize(originalWidth: number, originalHeight: number, output
   return { width, height }
 }
 export function outputKey(output: OutputSettings): string {
-  return JSON.stringify([output.format, output.resizeEnabled ? [output.resizeBasis, output.landscapeSize, output.portraitSize, output.preventUpscale] : null])
+  const wm = output.watermark?.enabled ? output.watermark : null
+  return JSON.stringify([
+    output.format,
+    output.resizeEnabled ? [output.resizeBasis, output.landscapeSize, output.portraitSize, output.preventUpscale] : null,
+    wm ? [
+      wm.kind,
+      wm.kind === 'text' ? [wm.text, wm.fontId, wm.color.toLowerCase(), wm.shadow] : wm.stickerId,
+      wm.position,
+      wm.margin,
+      wm.scale,
+      wm.opacity
+    ] : null
+  ])
 }

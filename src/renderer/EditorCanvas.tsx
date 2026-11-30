@@ -12,6 +12,8 @@ import { drawText } from './text'
 import { drawShape as paintShape } from './thumb'
 import type { ShapeItem } from '../shared/shapes'
 import { cropArea, moveCrop, resizeCrop, roundCrop, type CropRect } from '../shared/crop'
+import type { WatermarkSettings } from '../shared/watermark'
+import { drawWatermark } from './watermark'
 // A bundled vector cursor keeps the rotation affordance crisp at high DPI.
 const rotationCursor = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><g fill="none" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M24 11a10 10 0 1 0 1 9M24 4v8h-8"/></g><g fill="none" stroke="#262b36" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M24 11a10 10 0 1 0 1 9M24 4v8h-8"/></g></svg>')}") 16 16, crosshair`
 interface Props {
@@ -32,6 +34,9 @@ interface Props {
   crop?: CropRect
   /** Crop tool: the whole photo is shown with the crop box on top; items are locked. `done` marks the end of a drag (whole pixels). */
   cropEdit?: { rect: CropRect; ratio: number | null; onChange(rect: CropRect, done: boolean): void }
+  /** Non-interactive watermark preview drawn in cropped frame coordinates, matching export output. */
+  watermark?: WatermarkSettings
+  watermarkBitmap?: ImageBitmap | null
 }
 type Point = { x: number; y: number }
 type Draft = { start: Point; end: Point; circle: boolean; client: Point; moved: boolean }
@@ -43,7 +48,7 @@ function draftPlacement(draft: Draft): Placement {
   const y = draft.start.y + Math.sign(draft.end.y - draft.start.y || 1) * height / 2
   return { x, y, width: Math.max(4, width), height: Math.max(4, height), rotation: 0 }
 }
-export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, selectionTools, crop, cropEdit }: Props) {
+export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, selectionTools, crop, cropEdit, watermark, watermarkBitmap }: Props) {
   const drawMode = drawRequested && !cropEdit
   // The visible part of the photo, in photo pixels: the crop (or all of it while cropping).
   const frame = cropArea(cropEdit ? undefined : crop, photo)
@@ -318,6 +323,10 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
                 : <Ellipse x={value.x} y={value.y} radiusX={value.width / 2} radiusY={value.height / 2} {...look} />
             })()}
           </Group>
+          {watermark?.enabled && !cropEdit && <Shape name="watermark-preview" listening={false} sceneFunc={context => {
+            const sticker = watermarkBitmap ?? (watermark.kind === 'sticker' && watermark.stickerId ? assets.get(watermark.stickerId)?.bitmap ?? null : null)
+            drawWatermark(context._context, frame.width, frame.height, watermark, sticker)
+          }} />}
         </Layer>
         <Layer ref={layer => { layer?.getNativeCanvasElement().setAttribute('data-testid', 'editor-overlay') }}>
           {cropEdit && cropOverlay(cropEdit)}

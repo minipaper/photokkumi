@@ -673,7 +673,14 @@ app.whenReady().then(() => {
       return result
     },
     'library:update': async (id, metadata) => library.update(id as string, metadata as import('../shared/library').StickerMetadata),
-    'library:delete': async id => { const items = await library.remove(id as string, [...activeStickerIds]); permittedStickerIds.delete(id as string); return items },
+    'library:delete': async id => {
+      const currentOutput = await outputStore.get().catch(() => null)
+      const watermarkId = currentOutput?.watermark?.enabled && currentOutput.watermark.kind === 'sticker' ? currentOutput.watermark.stickerId : null
+      const protectedIds = [...new Set([...activeStickerIds, ...(watermarkId ? [watermarkId] : [])])]
+      const items = await library.remove(id as string, protectedIds)
+      permittedStickerIds.delete(id as string)
+      return items
+    },
     'library:backup': async () => {
       const bytes = await library.backup()
       const selected = await dialog.showOpenDialog(win!, { title: '라이브러리 백업 폴더', properties: ['openDirectory', 'createDirectory'] })

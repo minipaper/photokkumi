@@ -117,6 +117,22 @@ test('사진 합치기: 2×2·세로 이어붙이기 저장 픽셀, 편집 반�
   await saveButton.click()
   await expect(page.getByRole('status')).toContainText('1 빨강_collage_1.png')
 
+  // Copy collage to clipboard from the top toolbar and verify full-resolution PNG dimensions & cell/gap pixels.
+  const copyButton = page.locator('.toolbar').getByRole('button', { name: '클립보드 복사', exact: true })
+  await expect(copyButton).toBeEnabled()
+  await copyButton.click()
+  await expect(page.getByRole('status')).toContainText('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
+  const clipBytes = await app.evaluate(async ({ clipboard }) => {
+    const item = (await clipboard.read()).find(entry => entry.types.includes('image/png'))
+    return item ? [...new Uint8Array(await (await item.getType('image/png')).arrayBuffer())] : null
+  })
+  expect(clipBytes).not.toBeNull()
+  const clipGrid = PNG.sync.read(Buffer.from(clipBytes!))
+  expect([clipGrid.width, clipGrid.height]).toEqual([1080, 1080])
+  near(rgb(clipGrid, 275, 275), RED); near(rgb(clipGrid, 805, 275), GREEN); near(rgb(clipGrid, 275, 805), BLUE); near(rgb(clipGrid, 805, 805), YELLOW)
+  near(rgb(clipGrid, 30, 275), MAGENTA)
+  near(rgb(clipGrid, 540, 275), [0, 0, 0], 2); near(rgb(clipGrid, 5, 5), [0, 0, 0], 2)
+
   // Swap cells 1 and 4, then a vertical stack (keeps the four photos) as JPG on white with no outer margin.
   await page.getByRole('button', { name: /^칸 1:/ }).click()
   await page.getByRole('button', { name: '⇄ 다른 칸과 바꾸기' }).click()

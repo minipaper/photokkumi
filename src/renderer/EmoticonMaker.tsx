@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MutableRefObject, type PointerEvent as ReactPointerEvent } from 'react'
 import {
   DEFAULT_EMOTICON, DEFAULT_USER_CHARACTER, EMOTICON_CHARACTERS, EMOTICON_THEMES, MAX_MY_EMOTICONS,
   USER_EMOTICON_CHARACTERS, emoticonCharacterName, emoticonName, migrateEmoticonSpec, migrateLegacyMakerCaption,
@@ -17,10 +17,13 @@ import { stickerPng } from './sticker-draw'
 import { ensureFont } from './text'
 import { ColorField } from './TextPanel'
 
+interface EmoticonOutputState { canSave: boolean; canCopy: boolean; saving: boolean; copying: boolean }
 interface Props {
   active: boolean
   outputFolder: string | null
   outputSize: number
+  actionsRef?: MutableRefObject<{ save(): void; copy(): void }>
+  onOutputChange?(state: EmoticonOutputState): void
   onSaved(folderLabel: string): void
   onStatus(text: string): void
   onError(text: string): void
@@ -91,7 +94,7 @@ function EmoticonMineCard({ spec, presets, label, disabled, onClick }: {
   </button>
 }
 
-export function EmoticonMaker({ active, outputFolder, outputSize, onSaved, onStatus, onError, onBusyChange }: Props) {
+export function EmoticonMaker({ active, outputFolder, outputSize, actionsRef, onOutputChange, onSaved, onStatus, onError, onBusyChange }: Props) {
   const api = window.photokkumi
   const [presets, setPresets] = useState<EmoticonPreset[]>([])
   const [presetsError, setPresetsError] = useState('')
@@ -262,6 +265,13 @@ export function EmoticonMaker({ active, outputFolder, outputSize, onSaved, onSta
       onStatus('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
     })
   }
+  const canOutput = !busy && !!size
+  const saving = work === 'save'
+  const copying = work === 'copy'
+  if (actionsRef) actionsRef.current = { save: saveCurrent, copy: copyCurrent }
+  useEffect(() => {
+    onOutputChange?.({ canSave: canOutput, canCopy: canOutput, saving, copying })
+  }, [canOutput, saving, copying, onOutputChange])
 
   const saveShortcut = useRef(saveCurrent)
   saveShortcut.current = saveCurrent
@@ -524,10 +534,6 @@ export function EmoticonMaker({ active, outputFolder, outputSize, onSaved, onSta
       <div className="maker-footer">
         {outputSize < 160 && <p className="hint emoticon-small-hint">작은 크기({outputSize}px)에서는 짧은 문구가 더 잘 읽혀요.</p>}
         <div className="gif-output"><span>출력 폴더</span><span className="folder-name" title={outputFolder ?? undefined}>{outputFolder ?? '미지정 · 저장 시 선택'}</span></div>
-        <div className="maker-primary-actions">
-          <button className="primary maker-save" disabled={busy || !size} onClick={saveCurrent} title="투명 PNG로 출력 폴더에 저장 (Ctrl+S)">{work === 'save' ? '저장 중…' : 'PNG로 저장'}</button>
-          <button className="maker-save" disabled={busy || !size} onClick={copyCurrent} title="투명 PNG를 클립보드에 복사 (Ctrl+V로 붙여넣기)">{work === 'copy' ? '복사 중…' : '클립보드 복사'}</button>
-        </div>
       </div>
     </aside>
     <dialog ref={importDialog} className="library-dialog" aria-label="내 캐릭터 그림 가져오기" onCancel={event => { event.preventDefault(); if (!busy) setPicture(null) }}>

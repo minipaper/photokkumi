@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type PointerEvent } from 'react'
 import type { PhotoInfo } from '../shared/model'
 import {
   COLLAGE_BACKGROUNDS, COLLAGE_LAYOUTS, COLLAGE_WIDTHS, DEFAULT_COLLAGE, cellCount, MAX_GAP, MAX_RADIUS, MAX_ZOOM, STACK_MAX, arrangeCells, layoutById, panView, placePhoto,
@@ -9,6 +9,7 @@ import { cellPath, drawCell, renderCollage, type CollageSource } from './collage
 import { loadPref, savePref } from './remember'
 import { ColorField } from './TextPanel'
 
+interface CollageOutputState { canSave: boolean; canCopy: boolean; saving: boolean; copying: boolean; loading: boolean }
 interface Props {
   active: boolean
   photos: PhotoInfo[]
@@ -19,6 +20,8 @@ interface Props {
   turnOf(id: string): number | undefined
   /** The photo as the editor would save it (edits applied, original resolution). The caller closes the bitmap. */
   renderPhoto(id: string): Promise<ImageBitmap>
+  actionsRef?: MutableRefObject<{ save(): void; copy(): void }>
+  onOutputChange?(state: CollageOutputState): void
   onSaved(folderLabel: string): void
   onStatus(text: string): void
   onError(text: string): void
@@ -38,16 +41,18 @@ function LayoutIcon({ layout }: { layout: CollageLayoutId }) {
   </svg>
 }
 
-export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, renderPhoto, onSaved, onStatus, onError, onBusyChange }: Props) {
+export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, renderPhoto, actionsRef, onOutputChange, onSaved, onStatus, onError, onBusyChange }: Props) {
   const api = window.photokkumi
   const [options, setOptions] = useState<CollageOptions>(() => loadPref(OPTIONS_KEY, DEFAULT_COLLAGE, validCollageOptions))
   const [cells, setCells] = useState<CollageCell[]>([])
   const [selected, setSelected] = useState<number | null>(null)
   const [swapFrom, setSwapFrom] = useState<number | null>(null)
   const [loading, setLoading] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [work, setWork] = useState<'save' | 'copy' | null>(null)
   const [, setVersion] = useState(0)
-  const busy = loading || saving
+  const saving = work === 'save'
+  const copying = work === 'copy'
+  const busy = loading || work !== null
   useEffect(() => { onBusyChange(busy) }, [busy, onBusyChange])
   useEffect(() => { savePref(OPTIONS_KEY, options) }, [options])
   const change = (patch: Partial<CollageOptions>) => setOptions(current => ({ ...current, ...patch }))
@@ -197,7 +202,7 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
   const canSave = !busy && !!plan && !missing && photos.length > 0
   const save = async () => {
     if (!canSave || !plan) return
-    setSaving(true); onError('')
+    setWork('save'); onError('')
     try {
       onStatus('합친 사진을 만드는 중…')
       const png = await renderCollage(plan, options.background, cells, async id => { const bitmap = await renderPhoto(id); return { bitmap, width: bitmap.width, height: bitmap.height } })
@@ -207,8 +212,24 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
       onSaved(result.value.folderLabel)
       onStatus(`합친 사진 저장 완료 · ${result.value.name}`)
     } catch (error) { onStatus(''); onError(error instanceof Error ? error.message : '합친 사진을 저장하지 못했습니다.') }
-    finally { setSaving(false) }
+    finally { setWork(null) }
   }
+  const copy = async () => {
+    if (!canSave || !plan) return
+    setWork('copy'); onError('')
+    try {
+      onStatus('복사 중…')
+      const png = await renderCollage(plan, options.background, cells, async id => { const bitmap = await renderPhoto(id); return { bitmap, width: bitmap.width, height: bitmap.height } })
+      const result = await api.copyImage(png)
+      if (!result.ok) throw new Error(result.error)
+      onStatus('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
+    } catch (error) { onStatus(''); onError(error instanceof Error ? error.message : '클립보드에 복사하지 못했습니다.') }
+    finally { setWork(null) }
+  }
+  if (actionsRef) actionsRef.current = { save: () => void save(), copy: () => void copy() }
+  useEffect(() => {
+    onOutputChange?.({ canSave, canCopy: canSave, saving, copying, loading })
+  }, [canSave, saving, copying, loading, onOutputChange])
   const saveShortcut = useRef(save)
   saveShortcut.current = save
   useEffect(() => {
@@ -236,7 +257,7 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
           : plan && <div className="collage-frame" style={{ width: plan.width * scale, height: plan.height * scale }}>
             <canvas ref={canvas} aria-label="합친 사진 미리보기" style={{ width: plan.width * scale, height: plan.height * scale }} />
             {plan.cells.map((rect, index) => <button key={index} className="collage-cell" aria-label={`칸 ${index + 1}: ${nameOf(cells[index]?.photoId ?? null)}`}
-              aria-pressed={selected === index} data-swap={swapFrom === index || undefined} disabled={saving}
+              aria-pressed={selected === index} data-swap={swapFrom === index || undefined} disabled={work !== null}
               title="누르면 선택 · 끌어서 위치 · 휠로 확대"
               style={{ left: rect.x * scale, top: rect.y * scale, width: rect.width * scale, height: rect.height * scale, borderRadius: plan.radius * scale }}
               onPointerDown={event => pointerDown(index, event)} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp}
@@ -298,7 +319,6 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
         </section>
         <div className="maker-footer">
           <div className="gif-output"><span>출력 폴더</span><span className="folder-name" title={outputFolder ?? undefined}>{outputFolder ?? '미지정 · 저장 시 선택'}</span></div>
-          <button className="primary maker-save" disabled={!canSave} onClick={() => void save()} title="출력 폴더에 <첫 사진 이름>_collage로 저장 (Ctrl+S)">{saving ? '저장 중…' : loading ? '사진 준비 중…' : '합친 사진 저장'}</button>
         </div>
       </aside>
     </div>

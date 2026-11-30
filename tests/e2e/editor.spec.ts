@@ -2507,7 +2507,7 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
   const out = join(directory, '이모티콘 결과')
   await mkdir(out)
   await select(out)
-  await host.getByRole('button', { name: 'PNG로 저장', exact: true }).click()
+  await page.getByRole('button', { name: 'PNG로 저장', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('이모티콘 저장 완료 · 고마워요.png')
   const saved = PNG.sync.read(await readFile(join(out, '고마워요.png')))
   expect([saved.width, saved.height]).toEqual([120, 120])
@@ -2515,7 +2515,7 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
   for (const [x, y] of [[0, 0], [119, 0], [0, 119], [119, 119]]) expect(at(saved, x, y)[3]).toBe(0)
 
   // Copy to clipboard & verify transparent 120×120 PNG.
-  await host.getByRole('button', { name: '클립보드 복사', exact: true }).click()
+  await page.getByRole('button', { name: '클립보드 복사', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('클립보드에 복사했습니다')
   const clipBytes = await app.evaluate(async ({ clipboard }) => {
     const item = (await clipboard.read()).find(entry => entry.types.includes('image/png'))
@@ -2531,7 +2531,7 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
   await customSize.fill('90')
   await customSize.press('Enter')
   await expect(page.getByTestId('emoticon-size')).toContainText('90 × 90 px')
-  await host.getByRole('button', { name: 'PNG로 저장', exact: true }).click()
+  await page.getByRole('button', { name: 'PNG로 저장', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('이모티콘 저장 완료 · 고마워요_1.png')
   const saved90 = PNG.sync.read(await readFile(join(out, '고마워요_1.png')))
   expect([saved90.width, saved90.height]).toEqual([90, 90])
@@ -2659,10 +2659,13 @@ test('왼쪽 모드 레일 탐색(위·아래 키)과 760×580·1024×768·1180�
           const paddingRight = parseFloat(getComputedStyle(toolbar).paddingRight) || 0
           spare = toolbar.getBoundingClientRect().right - paddingRight - last.getBoundingClientRect().right
         }
+        const visibleButtons = [...toolbar.querySelectorAll('button')].filter(item => (item as HTMLElement).offsetParent)
+        const clippedButton = visibleButtons.some(btn => btn.scrollWidth > btn.clientWidth + 1)
         return {
           wide: toolbar.scrollWidth > toolbar.clientWidth + 1,
           height: Math.round(toolbar.getBoundingClientRect().height * 10) / 10,
           tall: toolbar.getBoundingClientRect().height > 52,
+          clippedButton,
           hasTitleHeading: !!toolbar.querySelector('h1'),
           railOverflow: railNode.scrollHeight > railNode.clientHeight + 1 || railNode.scrollWidth > railNode.clientWidth + 1,
           scrollLeft: document.scrollingElement?.scrollLeft ?? 0,
@@ -2671,7 +2674,7 @@ test('왼쪽 모드 레일 탐색(위·아래 키)과 760×580·1024×768·1180�
       })
       spares[`${w}x${h}`][name] = bar.spare
       heights[`${w}x${h}`][name] = bar.height
-      expect({ wide: bar.wide, tall: bar.tall, hasTitleHeading: bar.hasTitleHeading, railOverflow: bar.railOverflow, scrollLeft: bar.scrollLeft }, `${w}x${h} ${name}`).toEqual({ wide: false, tall: false, hasTitleHeading: false, railOverflow: false, scrollLeft: 0 })
+      expect({ wide: bar.wide, tall: bar.tall, clippedButton: bar.clippedButton, hasTitleHeading: bar.hasTitleHeading, railOverflow: bar.railOverflow, scrollLeft: bar.scrollLeft }, `${w}x${h} ${name}`).toEqual({ wide: false, tall: false, clippedButton: false, hasTitleHeading: false, railOverflow: false, scrollLeft: 0 })
       // Windows' Malgun Gothic is wider than macOS fonts: keep >=80px spare room on macOS so Windows fits too.
       if (process.platform === 'darwin') expect(bar.spare, `${w}x${h} ${name}`).toBeGreaterThanOrEqual(80)
     }
@@ -2681,4 +2684,116 @@ test('왼쪽 모드 레일 탐색(위·아래 키)과 760×580·1024×768·1180�
   }
   test.info().annotations.push({ type: 'toolbar-spare', description: JSON.stringify(spares) })
   test.info().annotations.push({ type: 'toolbar-heights', description: JSON.stringify(heights) })
+})
+
+test('전 모드 상단 툴바 출력 버튼 통일(클립보드 복사 → 저장), 사진 편집 클립보드 복사 및 Ctrl+Shift+C 단축키', async () => {
+  // Verify toolbar output buttons order ([클립보드 복사] left of primary save) in all 5 image modes, and none duplicated in maker footers.
+  const expected: [string, string][] = [
+    ['사진 편집', '저장하고 다음'],
+    ['사진 합치기', '합친 사진 저장'],
+    ['썸네일 만들기', '썸네일 저장'],
+    ['스티커 만들기', 'PNG로 저장'],
+    ['이모티콘 만들기', 'PNG로 저장']
+  ]
+  const toolbar = page.locator('.toolbar')
+  for (const [modeName, saveName] of expected) {
+    await page.getByRole('tab', { name: modeName, exact: true }).click()
+    const copyBtn = toolbar.getByRole('button', { name: '클립보드 복사', exact: true })
+    const saveBtn = toolbar.getByRole('button', { name: saveName, exact: true })
+    await expect(copyBtn, `${modeName} copy`).toBeVisible()
+    await expect(saveBtn, `${modeName} save`).toBeVisible()
+    await expect(saveBtn, `${modeName} save primary`).toHaveClass(/\bprimary\b/)
+    const [copyBox, saveBox] = await Promise.all([copyBtn.boundingBox(), saveBtn.boundingBox()])
+    expect(copyBox!.x + copyBox!.width, `${modeName} copy left of save`).toBeLessThanOrEqual(saveBox!.x)
+    expect(Math.abs(copyBox!.y - saveBox!.y), `${modeName} same toolbar row`).toBeLessThanOrEqual(2)
+    // Right panel footer must not duplicate save/copy buttons.
+    await expect(page.locator('.maker-footer').getByRole('button', { name: '클립보드 복사' })).toHaveCount(0)
+    await expect(page.locator('.maker-footer').getByRole('button', { name: saveName })).toHaveCount(0)
+  }
+
+  // Photo editor: copy edited photo (sticker + resize setting) via button and via Ctrl+Shift+C, and verify input/dialog guards.
+  await page.getByRole('tab', { name: '사진 편집', exact: true }).click()
+  const photoPath = join(directory, '클립보드사진.png')
+  const stickerPath = join(directory, '초록스티커.png')
+  // 400×200 blue photo with transparent top-left corner to also check JPG white-fill handling.
+  await writeFile(photoPath, makePng(400, 200, (x, y) => x < 40 && y < 40 ? [0, 0, 0, 0] : [30, 80, 220, 255]))
+  await writeFile(stickerPath, makePng(80, 80, () => [20, 200, 70, 255]))
+  await register(stickerPath)
+  await select(photoPath)
+  await page.getByRole('button', { name: '사진 열기', exact: true }).click()
+  await expect(page.getByRole('button', { name: '클립보드 복사', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: '초록스티커 배치', exact: true }).click()
+
+  // Enable resize to 200px wide (400×200 → 200×100) and select JPG format to verify PNG clipboard bytes get white background fill.
+  await settings()
+  await page.getByRole('combobox', { name: '출력 형식' }).selectOption('jpg')
+  await page.getByRole('checkbox', { name: '블로그 크기로 리사이즈' }).check()
+  await page.getByRole('spinbutton', { name: '가로 사진 길이' }).fill('200')
+  await expect(page.getByTestId('output-size')).toHaveText('200 × 100 px')
+  await page.keyboard.press('Escape')
+
+  const readClipPng = async () => {
+    const bytes = await app.evaluate(async ({ clipboard }) => {
+      const item = (await clipboard.read()).find(entry => entry.types.includes('image/png'))
+      return item ? [...new Uint8Array(await (await item.getType('image/png')).arrayBuffer())] : null
+    })
+    return bytes ? PNG.sync.read(Buffer.from(bytes)) : null
+  }
+  const pixelAt = (image: PNG, x: number, y: number) => [...image.data.subarray((y * image.width + x) * 4, (y * image.width + x) * 4 + 4)]
+
+  await toolbar.getByRole('button', { name: '클립보드 복사', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('클립보드에 복사했습니다 · 블로그 에디터에서 Ctrl+V로 붙여넣으세요.')
+  const copied = await readClipPng()
+  expect(copied).not.toBeNull()
+  expect([copied!.width, copied!.height]).toEqual([200, 100])
+  // Center has green sticker, top-left transparent corner filled white because JPG format is selected, right area is blue photo.
+  expect(pixelAt(copied!, 100, 50)[1]).toBeGreaterThan(170)
+  expect(pixelAt(copied!, 5, 5)).toEqual([255, 255, 255, 255])
+  expect(pixelAt(copied!, 190, 50)[2]).toBeGreaterThan(180)
+
+  // Switch to PNG format, clear clipboard, and trigger copy via Ctrl/Cmd+Shift+C.
+  await settings()
+  await page.getByRole('combobox', { name: '출력 형식' }).selectOption('png')
+  await page.keyboard.press('Escape')
+  await app.evaluate(({ clipboard }) => clipboard.clear())
+  await page.getByTestId('canvas-area').focus()
+  await page.keyboard.press('ControlOrMeta+Shift+C')
+  await expect.poll(async () => (await readClipPng())?.width ?? 0).toBe(200)
+  const shortcutCopied = (await readClipPng())!
+  expect([shortcutCopied.width, shortcutCopied.height]).toEqual([200, 100])
+  expect(pixelAt(shortcutCopied, 5, 5)[3]).toBe(0) // PNG keeps corner transparent
+
+  // Uncommitted crop draft is committed when copying from the toolbar (400×200 with 1:1 crop → 200×200).
+  await page.getByRole('tab', { name: /자르기/ }).click()
+  await page.getByRole('radio', { name: /^1:1/ }).click()
+  await toolbar.getByRole('button', { name: '클립보드 복사', exact: true }).click()
+  await expect.poll(async () => (await readClipPng())?.height ?? 0).toBe(200)
+  const croppedCopied = (await readClipPng())!
+  expect([croppedCopied.width, croppedCopied.height]).toEqual([200, 200])
+  await page.getByRole('tab', { name: '스티커', exact: true }).click()
+
+  // Ctrl/Cmd+Shift+C must NOT trigger while typing in a text input or when a modal dialog is open.
+  await page.getByRole('tab', { name: '스티커 만들기', exact: true }).click()
+  await page.getByRole('tab', { name: '내용', exact: true }).click()
+  const titleInput = page.getByRole('textbox', { name: '스티커 제목' })
+  await app.evaluate(({ clipboard }) => clipboard.clear())
+  await titleInput.focus()
+  await page.keyboard.press('ControlOrMeta+Shift+C')
+  await page.waitForTimeout(200)
+  expect(await readClipPng()).toBeNull()
+
+  // Outside input in 스티커 만들기, Ctrl/Cmd+Shift+C copies the sticker.
+  await page.getByTestId('maker-preview').click()
+  await page.keyboard.press('ControlOrMeta+Shift+C')
+  await expect.poll(async () => (await readClipPng())?.width ?? 0).toBeGreaterThan(0)
+  await expect(page.getByRole('status')).toContainText('클립보드에 복사했습니다')
+
+  // Open modal dialog -> Ctrl/Cmd+Shift+C must be ignored.
+  await page.getByRole('button', { name: '여러 문구 한 번에…' }).click()
+  await expect(page.getByRole('dialog', { name: '여러 문구 한 번에 만들기' })).toBeVisible()
+  await app.evaluate(({ clipboard }) => clipboard.clear())
+  await page.keyboard.press('ControlOrMeta+Shift+C')
+  await page.waitForTimeout(200)
+  expect(await readClipPng()).toBeNull()
+  await page.getByRole('button', { name: '닫기' }).click()
 })

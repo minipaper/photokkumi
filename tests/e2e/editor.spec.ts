@@ -2797,3 +2797,99 @@ test('전 모드 상단 툴바 출력 버튼 통일(클립보드 복사 → 저�
   expect(await readClipPng()).toBeNull()
   await page.getByRole('button', { name: '닫기' }).click()
 })
+
+test('단색 덮기와 마스킹 테이프: 완전 불투명 저장·색상 변경·재실행 유지·760×580 가림 패널 스크롤 없음', async () => {
+  // High-contrast 4px black/magenta stripes so any bleed-through underneath a region is immediately obvious.
+  await writeFile(source, makePng(1200, 800, x => Math.floor(x / 4) % 2 ? [255, 0, 255, 255] : [0, 0, 0, 255]))
+  await select(source); await page.getByRole('button', { name: '사진 열기', exact: true }).click()
+  await page.getByRole('tab', { name: /가림/ }).click()
+
+  // 1. Solid color cover: strength slider replaced by swatches + color picker.
+  await page.getByRole('radio', { name: '▭ 사각형' }).click()
+  await page.getByRole('radio', { name: '단색', exact: true }).click()
+  await expect(page.getByRole('slider', { name: '가림 강도 슬라이더' })).toHaveCount(0)
+  await expect(page.getByRole('radiogroup', { name: '가림 색상' })).toBeVisible()
+  await page.getByRole('radio', { name: '노랑', exact: true }).click()
+
+  const frame = page.getByTestId('canvas-frame'), box = (await frame.boundingBox())!
+  const scale = Number(await frame.getAttribute('data-scale'))
+  const at = (x: number, y: number) => [box.x + x * scale, box.y + y * scale] as const
+
+  await page.mouse.move(...at(100, 100)); await page.mouse.down()
+  await page.mouse.move(...at(360, 260), { steps: 8 }); await page.mouse.up()
+  await expect(page.getByTestId('region-count')).toHaveText('1')
+  await expect(page.getByRole('button', { name: '가림 1: 단색', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await field('중심 X', 230); await field('중심 Y', 180); await field('영역 너비', 260); await field('영역 높이', 160)
+
+  // Custom color input updates the region and undoes in one step.
+  const picker = page.getByLabel('직접 색 고르기', { exact: true })
+  await picker.fill('#1f2937')
+  await expect(page.getByRole('radio', { name: '검정', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('button', { name: '실행 취소', exact: true }).click()
+  await expect(page.getByRole('radio', { name: '노랑', exact: true })).toHaveAttribute('aria-checked', 'true')
+
+  // 2. Masking tape: auto-selects rect, defaults to kraft, then change to pink.
+  await page.mouse.click(...at(1050, 700))
+  await expect(page.getByTestId('region-target')).toContainText('다음에 그릴')
+  await page.getByRole('radio', { name: '◯ 원형' }).click()
+  await page.getByRole('radio', { name: '테이프', exact: true }).click()
+  await expect(page.getByRole('radio', { name: '▭ 사각형' })).toHaveAttribute('aria-checked', 'true')
+  await page.getByRole('radio', { name: '연분홍', exact: true }).click()
+
+  await page.mouse.move(...at(500, 350)); await page.mouse.down()
+  await page.mouse.move(...at(900, 510), { steps: 8 }); await page.mouse.up()
+  await expect(page.getByTestId('region-count')).toHaveText('2')
+  await expect(page.getByRole('button', { name: '가림 2: 테이프', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await field('중심 X', 700); await field('중심 Y', 430); await field('영역 너비', 400); await field('영역 높이', 160)
+
+  // 3. Save and decode PNG: verify 100% opaque coverage and untouched outside pixels.
+  await save()
+  const saved = await output()
+  // Solid (#fef08a = [254, 240, 138]): identical across both black & magenta stripes.
+  for (const [x, y] of [[230, 180], [234, 180], [150, 140], [310, 220]]) {
+    expect(pixel(saved, x, y)).toEqual([254, 240, 138, 255])
+  }
+  // Tape (#fbcfe8 = [251, 207, 232]): fully opaque pink family, zero bleed-through across adjacent 4px black/magenta stripes.
+  const tapeBlackStripe = pixel(saved, 700, 430)
+  const tapeMagentaStripe = pixel(saved, 704, 430)
+  for (const p of [tapeBlackStripe, tapeMagentaStripe, pixel(saved, 640, 410), pixel(saved, 760, 450)]) {
+    expect(p[3]).toBe(255)
+    expect(Math.abs(p[0] - 251)).toBeLessThanOrEqual(30)
+    expect(Math.abs(p[1] - 207)).toBeLessThanOrEqual(30)
+    expect(Math.abs(p[2] - 232)).toBeLessThanOrEqual(30)
+  }
+  // Adjacent stripes underneath have 255 contrast, yet tape pixels over them are virtually identical (no bleed-through).
+  expect(Math.abs(tapeBlackStripe[0] - tapeMagentaStripe[0])).toBeLessThanOrEqual(5)
+  expect(Math.abs(tapeBlackStripe[2] - tapeMagentaStripe[2])).toBeLessThanOrEqual(5)
+  // Outside pixels remain exact original black/magenta stripes.
+  expect(pixel(saved, 1050, 700)).toEqual([0, 0, 0, 255])
+  expect(pixel(saved, 1054, 700)).toEqual([255, 0, 255, 255])
+
+  // 4. 760×580 minimum window: switching all 4 region styles never causes right panel scroll or clipping.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(760, 580))
+  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(580)
+  for (const styleName of ['블러', '모자이크', '단색', '테이프'] as const) {
+    await page.getByRole('radio', { name: styleName, exact: true }).click()
+    const fit = await page.evaluate(() => {
+      const aside = document.querySelector('aside')!
+      const panel = document.querySelector('.region-panel')!
+      const radios = [...document.querySelectorAll('.region-styles button')]
+      return {
+        page: document.documentElement.scrollHeight > window.innerHeight + 1 || document.documentElement.scrollWidth > window.innerWidth + 1,
+        aside: aside.scrollHeight > aside.clientHeight + 1 || aside.scrollWidth > aside.clientWidth + 1,
+        panel: panel.scrollHeight > panel.clientHeight + 1 || panel.scrollWidth > panel.clientWidth + 1,
+        clipped: radios.some(item => item.scrollWidth > item.clientWidth + 1)
+      }
+    })
+    expect(fit, `760×580 가림 탭 (${styleName})`).toEqual({ page: false, aside: false, panel: false, clipped: false })
+  }
+
+  // 5. Last chosen style & color persist across app restart (remember.ts).
+  await page.getByRole('radio', { name: '테이프', exact: true }).click()
+  await page.getByRole('radio', { name: '연분홍', exact: true }).click()
+  await restartWithLibrary()
+  await page.getByRole('tab', { name: /가림/ }).click()
+  await expect(page.getByRole('radio', { name: '테이프', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('radio', { name: '연분홍', exact: true })).toHaveAttribute('aria-checked', 'true')
+  expect(errors).toEqual([])
+})

@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
 import { blurPixels, mosaicPixels, regionBounds, sourceRect, regionPatch, blurSigma, mosaicBlock } from '../src/shared/effects'
-import { addRegion, clearRegions, updateSelectedRegion, updateSelected, duplicateSelected, removeSelected, addInstance, emptyHistory } from '../src/shared/scene'
-import type { BlurRegion } from '../src/shared/model'
+import { addRegion, clearRegions, commitScene, undoScene, redoScene, updateSelectedRegion, updateSelected, duplicateSelected, removeSelected, addInstance, emptyHistory } from '../src/shared/scene'
+import { DEFAULT_REGION_COLOR, DEFAULT_TAPE_COLOR, REGION_COLORS, regionColor, validRegionColor, type BlurRegion } from '../src/shared/model'
+import { validVideoRegion } from '../src/shared/video-overlay'
 
 const pixels = (width: number, height: number, value: (x: number, y: number) => number[]) => {
   const data = new Uint8ClampedArray(width * height * 4)
@@ -86,4 +87,55 @@ it('사각형 영역은 회전한 네 모서리로 경계를 잡고, 모양 변�
   const cleared = clearRegions(scene)
   expect(cleared.regions).toEqual([]); expect(cleared.selectedId).toBeNull(); expect(cleared.stickers).toHaveLength(1)
   expect(clearRegions({ ...scene, selectedId: 's' }).selectedId).toBe('s')
+})
+
+it('단색·테이프 영역은 유효한 #rrggbb 색상만 허용하고 생략 시 기본값을 쓰며 undo/redo가 동작한다', () => {
+  expect(REGION_COLORS).toHaveLength(7)
+  for (const preset of REGION_COLORS) expect(validRegionColor(preset.color)).toBe(true)
+  for (const bad of ['#fff', 'white', '#12345g', '#1234567', '123456', '', null, 123]) expect(validRegionColor(bad)).toBe(false)
+
+  let history = emptyHistory()
+  // Omit color -> allowed, regionColor resolves to style default.
+  const solidDefault: BlurRegion = { ...region, id: 's1', style: 'solid', shape: 'rect' }
+  history = commitScene(history, addRegion(history.present, solidDefault))
+  expect(history.present.regions[0]).toMatchObject({ id: 's1', style: 'solid', shape: 'rect' })
+  expect(regionColor(history.present.regions[0])).toBe(DEFAULT_REGION_COLOR)
+
+  // Explicit uppercase hex normalizes to lowercase.
+  const tapeColored: BlurRegion = { ...region, id: 't1', style: 'tape', shape: 'rect', color: '#FEF08A' }
+  history = commitScene(history, addRegion(history.present, tapeColored))
+  expect(history.present.regions[1]).toMatchObject({ id: 't1', style: 'tape', color: '#fef08a' })
+  expect(regionColor({ style: 'tape' })).toBe(DEFAULT_TAPE_COLOR)
+
+  // Update color & style, preserve color when omitted, duplicate preserves style & color.
+  history = commitScene(history, updateSelectedRegion(history.present, { style: 'solid', strength: 50, color: '#1F2937' }))
+  expect(history.present.regions[1]).toMatchObject({ style: 'solid', color: '#1f2937' })
+  history = commitScene(history, updateSelectedRegion(history.present, { style: 'tape', strength: 50 }))
+  expect(history.present.regions[1]).toMatchObject({ style: 'tape', color: '#1f2937' })
+  history = commitScene(history, duplicateSelected(history.present, 't2'))
+  expect(history.present.regions[2]).toMatchObject({ id: 't2', style: 'tape', color: '#1f2937' })
+
+  // Undo & redo walk back through duplicate, style update, color update, and add.
+  history = undoScene(history)
+  expect(history.present.regions).toHaveLength(2)
+  history = undoScene(history)
+  expect(history.present.regions[1]).toMatchObject({ style: 'solid', color: '#1f2937' })
+  history = undoScene(history)
+  expect(history.present.regions[1]).toMatchObject({ style: 'tape', color: '#fef08a' })
+  history = redoScene(history)
+  expect(history.present.regions[1]).toMatchObject({ style: 'solid', color: '#1f2937' })
+
+  // Invalid colors, styles, or out-of-range strengths are rejected.
+  const scene = history.present
+  for (const badColor of ['red', '#fff', '#12345g', '#1234567', '']) {
+    expect(() => addRegion(scene, { ...region, id: 'bad', style: 'solid', color: badColor })).toThrow()
+    expect(() => updateSelectedRegion(scene, { style: 'tape', strength: 50, color: badColor })).toThrow()
+  }
+  expect(() => addRegion(scene, { ...region, id: 'bad-s', style: 'solid', strength: 0, color: '#ffffff' })).toThrow()
+  expect(() => addRegion(scene, { ...region, id: 'bad-s2', style: 'tape', strength: 101, color: '#e7d3b0' })).toThrow()
+  expect(() => addRegion(scene, { ...region, id: 'bad-style', style: 'pixel' as never })).toThrow()
+
+  // Video regions remain restricted to blur/mosaic only.
+  expect(validVideoRegion({ x: 50, y: 40, width: 40, height: 20, rotation: 0, style: 'solid', strength: 50, shape: 'rect' }, { width: 200, height: 100 })).toBe(false)
+  expect(validVideoRegion({ x: 50, y: 40, width: 40, height: 20, rotation: 0, style: 'tape', strength: 50, shape: 'rect' }, { width: 200, height: 100 })).toBe(false)
 })

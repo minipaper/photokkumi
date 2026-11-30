@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent, type DragEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ImageAsset, PhotoApi, PhotoInfo, Placement, RegionShape, RegionStyle } from '../shared/model'
-import { validPlacement } from '../shared/model'
+import { isColorRegionStyle, REGION_COLORS, REGION_STYLE_LABELS, REGION_STYLES, regionColor, validPlacement, validRegionColor } from '../shared/model'
 import type { LibrarySticker, StickerMetadata } from '../shared/library'
 import { LibraryPanel } from './LibraryPanel'
 import { PictureImport, openPicture, type OpenedPicture } from './PictureImport'
@@ -17,16 +17,18 @@ import { CollageMaker } from './CollageMaker'
 import type { VideoRef } from '../shared/gif'
 import type { UpdateState } from '../shared/update'
 import { loadPref, savePref } from './remember'
-import { TextPanel } from './TextPanel'
+import { ColorField, TextPanel } from './TextPanel'
 import { BackgroundPanel, ShapePanel, TemplateGallery, validMyTemplates, MAX_MY_TEMPLATES, type MyTemplate, type ShapePreset, type TemplateFilter } from './ThumbPanel'
 import { drawLayout, layoutTemplate, renderBackground, type ThumbLayout } from './thumb'
 import { THUMB_TEMPLATES, templateById, templateColors, type ThumbTemplate } from '../shared/thumb-templates'
 import { DEFAULT_BACKGROUND, SHAPE_STYLE_KEYS, THUMB_SESSION_ID, THUMB_SIZE, palette, validBackground, type ShapeItem, type ShapeStyle, type ThumbBackground } from '../shared/shapes'
 import { ensureFont, ensureTextFonts, listSystemFonts, withMeasuredSize } from './text'
 import { DEFAULT_TEXT, DEFAULT_TEXT_STYLE, MAX_MY_PRESETS, MAX_TEXTS, samePreset, validFontSize, validMyPresets, validRelSize, validTextStyle, type MyPreset, type TextItem, type TextStyle } from '../shared/text'
-const validRegionEffect = (value: unknown): value is { style: 'blur' | 'mosaic'; strength: number; shape: 'ellipse' | 'rect' } => {
+type RegionEffect = { style: RegionStyle; strength: number; shape: RegionShape; color?: string }
+const validRegionEffect = (value: unknown): value is RegionEffect => {
   const v = value as Record<string, unknown> | null
-  return !!v && typeof v === 'object' && ['blur', 'mosaic'].includes(v.style as string) && typeof v.strength === 'number' && validStrength(v.strength) && ['ellipse', 'rect'].includes(v.shape as string)
+  return !!v && typeof v === 'object' && REGION_STYLES.includes(v.style as RegionStyle) && typeof v.strength === 'number' && validStrength(v.strength)
+    && ['ellipse', 'rect'].includes(v.shape as string) && (v.color === undefined || validRegionColor(v.color))
 }
 import { addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, updateSelectedShape, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
 import { createPhotoSession, editPhotoSession, savePhotoSession, discardPhotoSession, sessionAssets, type PhotoSession } from '../shared/photo-session'
@@ -136,7 +138,6 @@ function App() {
   const textItem = scene.texts.find(item => item.id === scene.selectedId) ?? null
   const shapeItem = scene.shapes.find(item => item.id === scene.selectedId) ?? null
   const selection: Placement | null = placement ?? region ?? textItem ?? shapeItem
-  type RegionEffect = { style: RegionStyle; strength: number; shape: RegionShape }
   const [regionDefaults, setRegionDefaults] = useState<RegionEffect>(() => loadPref('pk.regionDefaults', { style: 'blur', strength: 50, shape: 'ellipse' }, validRegionEffect))
   const liveBase = useRef<Scene | null>(null)
   type SideTab = 'stickers' | 'regions' | 'adjust' | 'text' | 'crop'
@@ -314,22 +315,29 @@ function App() {
       if (!box) continue
       if (covered(box.x, box.y)) { skipped++; continue }
       if (next.regions.length >= MAX_REGIONS) { over++; continue }
-      next = addRegion(next, { id: crypto.randomUUID(), ...box, rotation: 0, style: regionDefaults.style, strength: regionDefaults.strength, shape: 'ellipse' })
+      next = addRegion(next, {
+        id: crypto.randomUUID(), ...box, rotation: 0, style: regionDefaults.style, strength: regionDefaults.strength, shape: 'ellipse',
+        ...(isColorRegionStyle(regionDefaults.style) ? { color: regionColor(regionDefaults) } : {})
+      })
       added++
     }
     if (added) editScene({ ...next, selectedId: null })
-    const effect = regionDefaults.style === 'blur' ? '블러' : '모자이크'
+    const effect = REGION_STYLE_LABELS[regionDefaults.style]
+    const effectWith = regionDefaults.style === 'solid' ? `${effect}으로` : `${effect}로`
     setStatus(added
-      ? `얼굴 ${added}곳을 ${effect}로 가렸습니다.${skipped ? ` 이미 가린 ${skipped}곳은 건너뛰었습니다.` : ''}${over ? ` 한 사진 최대 ${MAX_REGIONS}곳이라 ${over}곳은 넣지 못했습니다.` : ''} 놓친 얼굴은 직접 그리고, 잘못 잡힌 곳은 선택해 지우세요.`
+      ? `얼굴 ${added}곳을 ${effectWith} 가렸습니다.${skipped ? ` 이미 가린 ${skipped}곳은 건너뛰었습니다.` : ''}${over ? ` 한 사진 최대 ${MAX_REGIONS}곳이라 ${over}곳은 넣지 못했습니다.` : ''} 놓친 얼굴은 직접 그리고, 잘못 잡힌 곳은 선택해 지우세요.`
       : skipped ? `찾은 얼굴 ${skipped}곳은 이미 가려져 있습니다.` : '얼굴을 찾지 못했습니다. 작거나 옆을 본 얼굴은 놓칠 수 있으니 직접 그려 가려 주세요.')
   })
   function changeRegionEffect(effect: RegionEffect, live = false) {
     if (!validStrength(effect.strength)) return
-    setRegionDefaults(effect)
-    savePref('pk.regionDefaults', effect)
+    if (effect.color !== undefined && !validRegionColor(effect.color)) return
+    const stored: RegionEffect = effect.color !== undefined ? { ...effect, color: effect.color.toLowerCase() } : effect
+    setRegionDefaults(stored)
+    savePref('pk.regionDefaults', stored)
     const current = currentHistory.current.present
     if (!current.regions.some(item => item.id === current.selectedId)) return
-    const next = updateSelectedRegion(current, effect)
+    const applied = isColorRegionStyle(stored.style) ? { ...stored, color: regionColor(stored) } : stored
+    const next = updateSelectedRegion(current, applied)
     if (live) liveEdit(next); else editScene(next)
   }
   function changeAdjust(key: keyof Adjustments, value: number, live = false) {
@@ -453,7 +461,10 @@ function App() {
   function drawRegion(value: Placement) {
     if (!photo) return
     try {
-      editScene(addRegion(currentHistory.current.present, { id: crypto.randomUUID(), ...value, ...regionDefaults }))
+      const styleProps = isColorRegionStyle(regionDefaults.style)
+        ? { style: regionDefaults.style, strength: regionDefaults.strength, shape: regionDefaults.shape, color: regionColor(regionDefaults) }
+        : { style: regionDefaults.style, strength: regionDefaults.strength, shape: regionDefaults.shape }
+      editScene(addRegion(currentHistory.current.present, { id: crypto.randomUUID(), ...value, ...styleProps }))
       setStatus('')
     } catch (value) { setError(value instanceof Error ? value.message : '영역을 만들 수 없습니다.') }
   }
@@ -1205,7 +1216,10 @@ function App() {
   }, [])
   const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer.types).includes('Files')
   const dropBlocked = busy || gifBusy || makerBusy || emoticonBusy || collageBusy || !!pendingPhoto || !!closeRequest || libraryOpen
-  const effect: RegionEffect = region ? { style: region.style, strength: region.strength, shape: region.shape ?? 'ellipse' } : regionDefaults
+  const effect: RegionEffect = region
+    ? { style: region.style, strength: region.strength, shape: region.shape ?? 'ellipse', color: isColorRegionStyle(region.style) ? regionColor(region) : (region.color ?? regionDefaults.color) }
+    : regionDefaults
+  const activeRegionColor = regionColor(effect)
   const numericFields = selection ? <div className="placement-detail">
     <button className="disclosure" aria-expanded={fieldsOpen} onClick={toggleFields}><span className="chevron" aria-hidden="true">▸</span>위치·크기 숫자로 조정</button>
     {fieldsOpen && <fieldset className="placement-fields" disabled={busy} title="원본 픽셀 기준">
@@ -1468,17 +1482,25 @@ function App() {
               {(['ellipse', 'rect'] as RegionShape[]).map(shape => <button key={shape} role="radio" aria-checked={effect.shape === shape} disabled={busy}
                 onClick={() => changeRegionEffect({ ...effect, shape })}>{shape === 'ellipse' ? '◯ 원형' : '▭ 사각형'}</button>)}
             </div></div>
-            <div className="field-row"><span>방식</span><div className="segmented" role="radiogroup" aria-label="가림 방식">
-              {(['blur', 'mosaic'] as RegionStyle[]).map(style => <button key={style} role="radio" aria-checked={effect.style === style} disabled={busy}
-                onClick={() => changeRegionEffect({ ...effect, style })}>{style === 'blur' ? '블러' : '모자이크'}</button>)}
+            <div className="field-row"><span>방식</span><div className="segmented region-styles" role="radiogroup" aria-label="가림 방식">
+              {REGION_STYLES.map(style => <button key={style} role="radio" aria-checked={effect.style === style} disabled={busy}
+                onClick={() => changeRegionEffect({ ...effect, style, shape: style === 'tape' ? 'rect' : effect.shape })}>{REGION_STYLE_LABELS[style]}</button>)}
             </div></div>
-            <label>강도
+            {isColorRegionStyle(effect.style) ? <div className="field-row"><span>색상</span><div className="region-colors">
+              <div className="region-swatches" role="radiogroup" aria-label="가림 색상">
+                {REGION_COLORS.map(preset => <button key={preset.color} type="button" className="swatch" role="radio"
+                  aria-label={preset.name} title={preset.name} aria-checked={activeRegionColor === preset.color} disabled={busy}
+                  style={{ background: preset.color }} onClick={() => changeRegionEffect({ ...effect, color: preset.color })} />)}
+              </div>
+              <ColorField label="직접 색 고르기" value={activeRegionColor} disabled={busy}
+                onLive={color => changeRegionEffect({ ...effect, color }, true)} onCommit={commitLive} />
+            </div></div> : <label>강도
               <input type="range" aria-label="가림 강도 슬라이더" min="1" max="100" step="1" disabled={busy} value={effect.strength}
                 onChange={e => changeRegionEffect({ ...effect, strength: e.target.valueAsNumber }, true)}
                 onPointerUp={commitLive} onKeyUp={commitLive} onBlur={commitLive} />
               <input type="number" aria-label="가림 강도" min="1" max="100" step="1" disabled={busy} value={effect.strength}
                 onChange={e => changeRegionEffect({ ...effect, strength: e.target.valueAsNumber })} />
-            </label>
+            </label>}
             <p className="hint" data-testid="region-target">{region ? '선택한 영역에 적용됩니다.' : '다음에 그릴 영역에 적용됩니다.'}</p>
           </div>
           <div className="pane-heading">
@@ -1486,9 +1508,15 @@ function App() {
             <button className="link" disabled={busy || !scene.regions.length} onClick={() => editScene(clearRegions(currentHistory.current.present))}>모두 지우기</button>
           </div>
           {!!scene.regions.length && <div className="instance-list" aria-label="가림 목록">
-            {scene.regions.map((item, index) => <button key={item.id} className="region-chip" disabled={busy}
-              aria-label={`가림 ${index + 1}: ${item.style === 'blur' ? '블러' : '모자이크'}`} aria-pressed={scene.selectedId === item.id}
-              onClick={() => selectInstance(item.id)}>{item.shape === 'rect' ? '▭' : '◯'} {item.style === 'blur' ? '블러' : '모자이크'} {index + 1}</button>)}
+            {scene.regions.map((item, index) => {
+              const label = REGION_STYLE_LABELS[item.style]
+              return <button key={item.id} className="region-chip" disabled={busy}
+                aria-label={`가림 ${index + 1}: ${label}`} aria-pressed={scene.selectedId === item.id}
+                onClick={() => selectInstance(item.id)}>
+                {isColorRegionStyle(item.style) && <span className="region-chip-dot" style={{ background: regionColor(item) }} aria-hidden="true" />}
+                {item.shape === 'rect' ? '▭' : '◯'} {label} {index + 1}
+              </button>
+            })}
           </div>}
           {region ? numericFields : <p className="hint">{photo ? '켜 둔 채로 여러 곳을 연속으로 가릴 수 있습니다. 빈 곳을 드래그하면 새 영역, 영역을 누르면 선택됩니다. Shift는 정원·정사각형, 사진 밖에서 드래그를 시작하면 사진 끝에 딱 맞춰집니다. Esc나 B로 도구를 끕니다.' : '사진을 열면 블러·모자이크로 가릴 수 있습니다.'}</p>}
         </section> : sideTab === 'crop' ? (() => {

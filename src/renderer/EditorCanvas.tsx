@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Stage, Layer, Image as CanvasImage, Transformer, Group, Ellipse, Rect, Shape, Line } from 'react-konva'
 import type Konva from 'konva'
-import type { BlurRegion, Placement, RegionShape } from '../shared/model'
-import { buildRegionPatch, regionPath, regionKey, type RegionPatch } from './regions'
+import { isColorRegionStyle, type BlurRegion, type Placement, type RegionShape } from '../shared/model'
+import { buildRegionPatch, drawColorRegion, regionPath, regionKey, type RegionPatch } from './regions'
 import { renderAdjusted, releaseCanvas } from './filters'
 import { isNeutral } from '../shared/filters'
 import type { Scene } from '../shared/scene'
@@ -75,6 +75,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     if (!patchSource) return patchCache.current.entries
     const next = new Map<string, { key: string; patch: RegionPatch | null }>()
     for (const region of scene.regions) {
+      if (isColorRegionStyle(region.style)) continue
       const key = regionKey(region), cached = cache.get(region.id)
       next.set(region.id, cached && cached.key === key ? cached : { key, patch: buildRegionPatch(patchSource, region) })
     }
@@ -291,8 +292,10 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
           <Group x={-frame.x} y={-frame.y} clipX={frame.x} clipY={frame.y} clipWidth={frame.width} clipHeight={frame.height}>
             <CanvasImage image={adjusted?.canvas ?? photo.bitmap} width={photo.width} height={photo.height} listening={false} />
             {scene.regions.map(region => {
+              if (moving === region.id) return null
+              if (isColorRegionStyle(region.style)) return <Shape key={region.id} listening={false} sceneFunc={context => drawColorRegion(context._context, region)} />
               const patch = patches.get(region.id)?.patch
-              return patch && moving !== region.id ? <Group key={region.id} listening={false} clipFunc={context => regionPath(context, region)}>
+              return patch ? <Group key={region.id} listening={false} clipFunc={context => regionPath(context, region)}>
                 <CanvasImage image={patch.canvas} x={patch.bounds.x} y={patch.bounds.y} />
               </Group> : null
             })}

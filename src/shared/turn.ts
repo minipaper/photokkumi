@@ -5,6 +5,7 @@
  */
 import type { Placement } from './model'
 import { hasOrientation, isPortraitAspect, orient, type Crop } from './crop'
+import { turnAnnotation } from './annotations'
 import type { Scene } from './scene'
 export type Turn = 1 | 2 | 3
 interface Size { width: number; height: number }
@@ -34,6 +35,7 @@ export function turnScene(scene: Scene, frame: Size, clockwise: boolean): Scene 
     regions: scene.regions.map(item => turnPlacement(item, frame, clockwise)),
     shapes: scene.shapes.map(item => turnPlacement(item, frame, clockwise)),
     texts: scene.texts.map(item => turnPlacement(item, frame, clockwise)),
+    ...(scene.annotations !== undefined ? { annotations: scene.annotations.map(item => turnAnnotation(item, frame, clockwise)) } : {}),
     crop: scene.crop && turnCrop(scene.crop, frame, clockwise),
     turn: turn || undefined
   }

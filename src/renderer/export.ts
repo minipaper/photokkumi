@@ -7,6 +7,8 @@ import type { TextItem } from '../shared/text'
 import { drawText, ensureTextFonts } from './text'
 import { drawShape } from './thumb'
 import type { ShapeItem } from '../shared/shapes'
+import type { AnnotationItem } from '../shared/annotations'
+import { drawAnnotations } from './annotations'
 import { cropArea, type CropRect } from '../shared/crop'
 /** PNG encoding runs in a worker: main-thread canvas encoding waits for idle time and stalled saves for seconds when the window was behind. */
 export function encodePng(bitmap: ImageBitmap): Promise<Uint8Array> {
@@ -21,14 +23,16 @@ export function encodePng(bitmap: ImageBitmap): Promise<Uint8Array> {
 export async function composePng(...args: Parameters<typeof composeBitmap>): Promise<Uint8Array> {
   return encodePng(await composeBitmap(...args))
 }
-/** The saved picture as a bitmap (photo → adjustments → regions → shapes → stickers → texts); the caller closes it. 사진 합치기 draws edited photos with it. */
-export async function composeBitmap(photo: ImageBitmap, instances: StickerInstance[], assets: ReadonlyMap<string, { bitmap: ImageBitmap }>, output: OutputSettings = DEFAULT_OUTPUT, regions: BlurRegion[] = [], adjust: Adjustments = NEUTRAL_ADJUSTMENTS, texts: TextItem[] = [], shapes: ShapeItem[] = [], crop?: CropRect): Promise<ImageBitmap> {
+/** The saved picture as a bitmap (photo → adjustments → regions → shapes → stickers → annotations → texts); the caller closes it. 사진 합치기 draws edited photos with it. */
+export async function composeBitmap(photo: ImageBitmap, instances: StickerInstance[], assets: ReadonlyMap<string, { bitmap: ImageBitmap }>, output: OutputSettings = DEFAULT_OUTPUT, regions: BlurRegion[] = [], adjust: Adjustments = NEUTRAL_ADJUSTMENTS, texts: TextItem[] = [], shapes: ShapeItem[] = [], crop?: CropRect, annotations: AnnotationItem[] = []): Promise<ImageBitmap> {
   // Fonts must be ready before drawing, or canvas silently falls back to another face.
   await ensureTextFonts(texts)
   const canvas = new OffscreenCanvas(1, 1)
-  // Order: adjustments → blur/mosaic (hides adjusted pixels) → shapes → stickers (never adjusted) → texts.
+  // Order: adjustments → blur/mosaic (hides adjusted pixels) → shapes → stickers (never adjusted) → annotations → texts.
   const adjusted = renderAdjusted(photo, adjust)
   const base = adjusted ?? photo
+  const needsLoupeSource = annotations.some(item => item.kind === 'loupe')
+  let loupeCanvas: OffscreenCanvas | null = null
   // A crop saves only that part of the photo; everything is still placed in original coordinates.
   const area = cropArea(crop, photo)
   const size = outputSize(area.width, area.height, output)
@@ -42,17 +46,33 @@ export async function composeBitmap(photo: ImageBitmap, instances: StickerInstan
     if (output.format === 'jpg') { context.fillStyle = '#ffffff'; context.fillRect(0, 0, canvas.width, canvas.height) }
     context.scale(size.width / area.width, size.height / area.height)
     context.translate(-area.x, -area.y)
-    context.drawImage(base, 0, 0)
-    // Regions hide photo pixels only; stickers are always drawn above them.
-    for (const region of regions) {
-      if (isColorRegionStyle(region.style)) { drawColorRegion(context, region); continue }
-      const patch = buildRegionPatch(base, region)
-      if (!patch) continue
-      context.save()
-      regionPath(context, region); context.clip()
-      context.drawImage(patch.canvas, patch.bounds.x, patch.bounds.y)
-      context.restore()
-      patch.canvas.width = 0; patch.canvas.height = 0
+
+    const paintRegions = (target: OffscreenCanvasRenderingContext2D) => {
+      for (const region of regions) {
+        if (isColorRegionStyle(region.style)) { drawColorRegion(target, region); continue }
+        const patch = buildRegionPatch(base, region)
+        if (!patch) continue
+        target.save()
+        regionPath(target, region); target.clip()
+        target.drawImage(patch.canvas, patch.bounds.x, patch.bounds.y)
+        target.restore()
+        patch.canvas.width = 0; patch.canvas.height = 0
+      }
+    }
+
+    let loupeSource: CanvasImageSource = base
+    if (needsLoupeSource && regions.length > 0) {
+      loupeCanvas = new OffscreenCanvas(photo.width, photo.height)
+      const loupeCtx = loupeCanvas.getContext('2d')
+      if (!loupeCtx) throw new Error('돋보기 합성용 Canvas를 만들 수 없습니다.')
+      loupeCtx.drawImage(base, 0, 0)
+      paintRegions(loupeCtx)
+      loupeSource = loupeCanvas
+      context.drawImage(loupeCanvas, 0, 0)
+    } else {
+      context.drawImage(base, 0, 0)
+      // Regions hide photo pixels only; stickers are always drawn above them.
+      paintRegions(context)
     }
     for (const shape of shapes) {
       context.save()
@@ -70,6 +90,9 @@ export async function composeBitmap(photo: ImageBitmap, instances: StickerInstan
       context.drawImage(sticker, -placement.width / 2, -placement.height / 2, placement.width, placement.height)
       context.restore()
     }
+    if (annotations.length > 0) {
+      drawAnnotations(context, annotations, loupeSource, { width: photo.width, height: photo.height })
+    }
     for (const text of texts) {
       context.save()
       context.translate(text.x, text.y)
@@ -78,5 +101,9 @@ export async function composeBitmap(photo: ImageBitmap, instances: StickerInstan
       context.restore()
     }
     return canvas.transferToImageBitmap()
-  } finally { canvas.width = 0; canvas.height = 0; releaseCanvas(adjusted) }
+  } finally {
+    canvas.width = 0; canvas.height = 0
+    if (loupeCanvas) { loupeCanvas.width = 0; loupeCanvas.height = 0 }
+    releaseCanvas(adjusted)
+  }
 }

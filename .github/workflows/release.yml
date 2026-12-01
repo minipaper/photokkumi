@@ -36,9 +36,18 @@ jobs:
             exit 1
           fi
 
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm run lint
+      # node_modules is cached by deps-cache.yml on main (tag runs can only restore caches made on the default branch).
+      # typecheck/lint are platform-independent and already run locally before tagging, so they are not repeated here.
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@v4
+        with:
+          path: node_modules
+          key: modules-${{ runner.os }}-${{ hashFiles('package-lock.json', '.nvmrc') }}
+
+      - if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci
+
       - run: npm test
 
       # Real Electron E2E on Windows (GIF test skips: ffmpeg is not installed on the runner).
@@ -51,6 +60,14 @@ jobs:
           name: e2e-results
           path: test-results/
           retention-days: 7
+
+      - name: Restore Electron / electron-builder downloads
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~\AppData\Local\electron-builder\Cache
+            ~\AppData\Local\electron\Cache
+          key: ebuilder-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Build installer
         run: npx electron-builder --win nsis --x64 --publish never

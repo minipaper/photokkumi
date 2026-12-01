@@ -1,0 +1,49 @@
+# Warms the Windows caches that the Release workflow restores.
+# GitHub lets a tag run restore only caches created on the default branch, so they are saved here, on main,
+# whenever the lockfile (or Node version) changes. Nothing is built or published.
+name: Deps cache
+
+on:
+  push:
+    branches: [main]
+    paths: ['package-lock.json', '.nvmrc', '.github/workflows/deps-cache.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: node_modules cache
+        id: modules
+        uses: actions/cache@v4
+        with:
+          path: node_modules
+          key: modules-${{ runner.os }}-${{ hashFiles('package-lock.json', '.nvmrc') }}
+
+      - if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: electron-builder downloads cache
+        id: ebuilder
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\electron-builder\Cache
+            ~\AppData\Local\electron\Cache
+          key: ebuilder-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      # A throwaway installer build fills the caches (Electron zip, NSIS); its output is discarded.
+      - if: steps.ebuilder.outputs.cache-hit != 'true'
+        run: |
+          npm run build
+          npx electron-builder --win nsis --x64 --publish never

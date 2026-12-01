@@ -343,6 +343,15 @@ await page.getByRole('tab', { name: '디자인', exact: true }).click()
 await page.mouse.move(W / 2, H - 60); await page.waitForTimeout(700)
 await shot('maker.png')
 
+// 8b. divider.png: Blog divider with center text and 50-icon palette visible!
+await page.getByRole('radio', { name: '구분선', exact: true }).click(); await page.waitForTimeout(250)
+await page.getByRole('button', { name: '구분선 프리셋: 하트 · 오늘의 레시피', exact: true }).click(); await page.waitForTimeout(250)
+await page.getByRole('radio', { name: '구분선 아이콘: 커피', exact: true }).scrollIntoViewIfNeeded()
+await page.getByRole('radio', { name: '구분선 아이콘: 체크', exact: true }).scrollIntoViewIfNeeded()
+await page.getByRole('radio', { name: '구분선 아이콘: 하트', exact: true }).scrollIntoViewIfNeeded()
+await page.mouse.move(W / 2, H - 60); await page.waitForTimeout(500)
+await shot('divider.png')
+
 // 9. emoticon.png: Bundled character emoticon with caption badge & white die-cut border!
 await page.getByRole('tab', { name: '이모티콘 만들기', exact: true }).click()
 const emo = page.locator('[aria-label="이모티콘 만들기"]')
@@ -367,7 +376,7 @@ await page.waitForTimeout(700)
 await shot('gif.png')
 
 await app.evaluate(({ app }) => app.exit(0)).catch(() => {})
-for (const name of ['edit', 'blur', 'annotations', 'frame', 'thumb', 'collage', 'card', 'card-receipt', 'maker', 'emoticon', 'gif']) {
+for (const name of ['edit', 'blur', 'annotations', 'frame', 'thumb', 'collage', 'card', 'card-receipt', 'maker', 'divider', 'emoticon', 'gif']) {
   spawnSync('sips', ['-Z', '1600', join(OUT, name + '.png'), '--out', resolve(ROOT, 'docs/images', name + '.png')])
 }
 process.stdout.write('done\n')

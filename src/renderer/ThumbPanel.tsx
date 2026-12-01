@@ -141,15 +141,18 @@ interface ShapeProps {
   onAdd(preset: ShapePreset): void
   onStyle(patch: Partial<ShapeStyle>, live?: boolean): void
   onCommit(): void
+  /** A sticker is selected: its own controls (children) replace the shape style fields. */
+  sticker?: boolean
   children?: ReactNode
 }
-export function ShapePanel({ shape, count, busy, onAdd, onStyle, onCommit, children }: ShapeProps) {
+export function ShapePanel({ shape, count, busy, onAdd, onStyle, onCommit, sticker = false, children }: ShapeProps) {
   const off = busy || !shape
   return <section className="thumb-panel" aria-label="꾸미기">
     <div className="shape-add" role="group" aria-label="도형 넣기">
       {SHAPE_PRESETS.map(([preset, label, icon]) => <button key={preset} disabled={busy || count >= MAX_SHAPES} aria-label={`도형 넣기: ${label}`} title={label} onClick={() => onAdd(preset)}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">{icon}</svg><span>{label}</span></button>)}
     </div>
+    {!sticker && <>
     <div className="region-fields text-fields" role="group" aria-label="도형 스타일">
       <label title="채우기 불투명도: 0이면 채우지 않음">채우기
         <ColorField label="채우기 색" value={shape?.fill ?? '#ffffff'} disabled={off} onLive={fill => onStyle({ fill }, true)} onCommit={onCommit} />
@@ -172,6 +175,7 @@ export function ShapePanel({ shape, count, busy, onAdd, onStyle, onCommit, child
       </label>
     </div>
     <p className="hint">{shape ? '모서리 핸들로 가로·세로 크기를 따로 바꿉니다. 사진 위 도구 막대로 앞뒤 순서를 바꿀 수 있습니다.' : '도형을 넣거나 썸네일의 상자·테두리를 누르면 색과 모양을 바꿀 수 있습니다.'}</p>
+    </>}
     {children}
   </section>
 }

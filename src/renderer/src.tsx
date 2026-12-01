@@ -25,6 +25,9 @@ import { DEFAULT_FRAME, frameLayout, isNoFrame, sameFrame, validPhotoFrame, type
 import { BackgroundPanel, ShapePanel, TemplateGallery, validMyTemplates, MAX_MY_TEMPLATES, type MyTemplate, type ShapePreset, type TemplateFilter } from './ThumbPanel'
 import { drawLayout, layoutTemplate, renderBackground, type ThumbLayout } from './thumb'
 import { THUMB_TEMPLATES, templateById, templateColors, type ThumbTemplate } from '../shared/thumb-templates'
+import { sceneEffectKeys, type StickerEffect } from '../shared/sticker-effects'
+import { pruneStickerEffects } from './sticker-effect-cache'
+import { StickerEffectPanel } from './StickerEffectPanel'
 import { DEFAULT_BACKGROUND, SHAPE_STYLE_KEYS, THUMB_SESSION_ID, THUMB_SIZE, palette, validBackground, type ShapeItem, type ShapeStyle, type ThumbBackground } from '../shared/shapes'
 import { ensureFont, ensureTextFonts, listSystemFonts, withMeasuredSize } from './text'
 import { DEFAULT_TEXT, DEFAULT_TEXT_STYLE, MAX_MY_PRESETS, MAX_TEXTS, samePreset, validFontSize, validMyPresets, validRelSize, validTextStyle, type MyPreset, type TextItem, type TextStyle } from '../shared/text'
@@ -34,7 +37,7 @@ const validRegionEffect = (value: unknown): value is RegionEffect => {
   return !!v && typeof v === 'object' && REGION_STYLES.includes(v.style as RegionStyle) && typeof v.strength === 'number' && validStrength(v.strength)
     && ['ellipse', 'rect'].includes(v.shape as string) && (v.color === undefined || validRegionColor(v.color))
 }
-import { addAnnotation, addInpaintPatch, addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, setBgRemoval, setDemoire, setFrame, updateAnnotation, updateSelectedShape, clearAnnotations, clearInpaintPatches, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
+import { addAnnotation, addInpaintPatch, addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, setBgRemoval, setDemoire, setFrame, updateAnnotation, updateSelectedShape, setStickerEffect, clearAnnotations, clearInpaintPatches, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
 import { DEFAULT_ANNOTATION_SETTINGS, moveAnnotation, validAnnotationDefaults, type AnnotationDefaults, type AnnotationItem, type AnnotationKind } from '../shared/annotations'
 import { AnnotationPanel } from './AnnotationPanel'
 import { AiPanel, type AiSubTab } from './AiPanel'
@@ -329,6 +332,8 @@ function App() {
     for (const [id, asset] of assets.current) if (!keep.has(id)) { asset.bitmap.close(); assets.current.delete(id) }
     const keepAi = new Set([...sessions.current.values()].flatMap(sessionAiLayers))
     for (const [id, layer] of aiLayers.current) if (!keepAi.has(id)) { layer.bitmap.close(); aiLayers.current.delete(id) }
+    const effectScenes = [...sessions.current.values()].flatMap(item => [item.history.present, ...item.history.past, ...item.history.future, item.checkpoint])
+    pruneStickerEffects(effectScenes.flatMap(sceneEffectKeys), sceneEffectKeys(history.present))
   }, [history, photo, dirty, photos, watermarkStickerId])
   useEffect(() => {
     const cache = assets.current
@@ -1599,6 +1604,17 @@ function App() {
     const style = { ...Object.fromEntries(SHAPE_STYLE_KEYS.map(key => [key, shape[key]])), ...patch } as ShapeStyle
     try { const next = updateSelectedShape(current, style); if (live) liveEdit(next); else editScene(next) } catch { /* out-of-range input: keep the shape */ }
   }
+  /** 스티커 효과 of the selected sticker; slider/color drags are `live` and become one undo step on commitLive. */
+  function changeStickerEffect(effect: StickerEffect | undefined, live = false) {
+    const current = currentHistory.current.present
+    try {
+      const next = setStickerEffect(current, effect)
+      if (next === current) return
+      if (live) liveEdit(next); else { commitLive(); editScene(setStickerEffect(currentHistory.current.present, effect)) }
+    } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
+  }
+  const thumbAccent = mode === 'thumb' ? (palette(scene.theme) ?? templateColors(templateById(scene.template) ?? THUMB_TEMPLATES[0], undefined)).accent : undefined
+  const effectPanel = placement ? <StickerEffectPanel effect={placement.effect} accent={thumbAccent} busy={busy} onChange={changeStickerEffect} onCommit={commitLive} /> : null
   function storeMyTemplates(next: MyTemplate[]): boolean {
     try { localStorage.setItem('pk.thumbTemplates', JSON.stringify(next)) }
     catch { setError('내 템플릿을 저장할 공간이 부족합니다. 쓰지 않는 내 템플릿을 지운 뒤 다시 저장하세요.'); return false }
@@ -2122,7 +2138,7 @@ function App() {
         : thumbTab === 'background' ? <BackgroundPanel background={scene.background ?? DEFAULT_BACKGROUND} photos={photos} busy={busy} onChange={changeBackground} onCommit={commitLive} onOpenPhoto={() => void openThumbPhoto()} onRemovePhoto={removePhoto} />
         : thumbTab === 'text' ? textPanel
         : <>
-          <ShapePanel shape={shapeItem} count={scene.shapes.length} busy={busy} onAdd={addShapeItem} onStyle={changeShapeStyle} onCommit={commitLive}>{shapeItem ? numericFields : null}</ShapePanel>
+          <ShapePanel shape={shapeItem} count={scene.shapes.length} busy={busy} onAdd={addShapeItem} onStyle={changeShapeStyle} onCommit={commitLive} sticker={!!placement}>{shapeItem ? numericFields : effectPanel}</ShapePanel>
           <div className={`library-pane${dragging === 'stickers' ? ' drop-here' : ''}`} hidden={libraryOpen}><LibraryPanel {...libraryProps} mode="pick" onManage={() => setLibraryOpen(true)} /></div>
         </>}
         </> : <>
@@ -2309,7 +2325,7 @@ function App() {
               aria-label={`배치 ${index + 1}: ${assets.current.get(item.assetId)?.name ?? '스티커'}`} aria-pressed={scene.selectedId === item.id}
               onClick={() => selectInstance(item.id)}>{index + 1}. {assets.current.get(item.assetId)?.name ?? '스티커'}</button>)}
           </div>}
-          {placement ? numericFields : <p className="hint">스티커를 클릭하면 사진 위에 복제·순서·삭제 버튼이 나타납니다. 방향키 1px, Shift+방향키 10px 이동.</p>}
+          {placement ? <>{numericFields}<StickerEffectPanel effect={placement.effect} busy={busy} onChange={changeStickerEffect} onCommit={commitLive} compact /></> : <p className="hint">스티커를 클릭하면 사진 위에 복제·순서·삭제 버튼이 나타납니다. 방향키 1px, Shift+방향키 10px 이동.</p>}
         </section>}
         </>}
         </>}

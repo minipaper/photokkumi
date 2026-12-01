@@ -16,6 +16,7 @@ import { drawFramedCanvas } from './frame-draw'
 import type { BgRemoval, DemoireEdit, InpaintPatch } from '../shared/ai-edit'
 import type { AiLayerEntry } from './ai-engine'
 import { renderPhotoBase } from './ai-compose'
+import { drawStickerEffect, effectKeyOf, ensureStickerEffects } from './sticker-effect-cache'
 /** PNG encoding runs in a worker: main-thread canvas encoding waits for idle time and stalled saves for seconds when the window was behind. */
 export function encodePng(bitmap: ImageBitmap): Promise<Uint8Array> {
   const worker = new Worker(new URL('./encode-worker.ts', import.meta.url), { type: 'module' })
@@ -46,7 +47,10 @@ export async function composeBitmap(photo: ImageBitmap, instances: StickerInstan
   const size = outputSize(area.width, area.height, output)
   canvas.width = size.width
   canvas.height = size.height
+  // Sticker outlines/shadows are the same baked layers the editor shows (sticker-effect-cache.ts).
+  let effects: Awaited<ReturnType<typeof ensureStickerEffects>> | null = null
   try {
+    effects = await ensureStickerEffects(instances, assets)
     const context = canvas.getContext('2d')
     if (!context) throw new Error('합성용 Canvas를 만들 수 없습니다.')
     context.imageSmoothingEnabled = true
@@ -93,6 +97,8 @@ export async function composeBitmap(photo: ImageBitmap, instances: StickerInstan
     for (const placement of [...instances].sort((a, b) => a.zOrder - b.zOrder)) {
       const sticker = assets.get(placement.assetId)?.bitmap
       if (!sticker) throw new Error('스티커 이미지가 없습니다.')
+      const effect = placement.effect && effects.entries.get(effectKeyOf(placement)!)
+      if (placement.effect && effect) drawStickerEffect(context, placement, placement.effect, effect)
       context.save()
       context.translate(placement.x, placement.y)
       context.rotate(placement.rotation * Math.PI / 180)
@@ -127,6 +133,7 @@ export async function composeBitmap(photo: ImageBitmap, instances: StickerInstan
     }
     return canvas.transferToImageBitmap()
   } finally {
+    effects?.release()
     canvas.width = 0; canvas.height = 0
     if (loupeCanvas) { loupeCanvas.width = 0; loupeCanvas.height = 0 }
     releaseCanvas(adjusted)

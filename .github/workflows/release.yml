@@ -36,6 +36,13 @@ jobs:
             exit 1
           fi
 
+      # Cache key from the dependency tree only: a release bumps the version inside package-lock.json,
+      # which must not invalidate the cache.
+      - name: Dependency hash
+        id: deps
+        shell: bash
+        run: echo "hash=$(node -e "const l=require('./package-lock.json');delete l.version;delete l.packages[''].version;process.stdout.write(require('crypto').createHash('sha256').update(JSON.stringify(l)+require('fs').readFileSync('.nvmrc','utf8')).digest('hex').slice(0,32))")" >> "$GITHUB_OUTPUT"
+
       # node_modules is cached by deps-cache.yml on main (tag runs can only restore caches made on the default branch).
       # typecheck/lint are platform-independent and already run locally before tagging, so they are not repeated here.
       - name: Restore node_modules
@@ -43,7 +50,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: node_modules
-          key: modules-${{ runner.os }}-${{ hashFiles('package-lock.json', '.nvmrc') }}
+          key: modules-${{ runner.os }}-${{ steps.deps.outputs.hash }}
 
       - if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci
@@ -67,7 +74,7 @@ jobs:
           path: |
             ~\AppData\Local\electron-builder\Cache
             ~\AppData\Local\electron\Cache
-          key: ebuilder-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: ebuilder-${{ runner.os }}-${{ steps.deps.outputs.hash }}
 
       - name: Build installer
         run: npx electron-builder --win nsis --x64 --publish never

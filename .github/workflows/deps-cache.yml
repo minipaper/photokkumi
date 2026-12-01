@@ -23,12 +23,19 @@ jobs:
         with:
           node-version-file: .nvmrc
 
+      # Cache key from the dependency tree only: a release bumps the version inside package-lock.json,
+      # which must not invalidate the cache.
+      - name: Dependency hash
+        id: deps
+        shell: bash
+        run: echo "hash=$(node -e "const l=require('./package-lock.json');delete l.version;delete l.packages[''].version;process.stdout.write(require('crypto').createHash('sha256').update(JSON.stringify(l)+require('fs').readFileSync('.nvmrc','utf8')).digest('hex').slice(0,32))")" >> "$GITHUB_OUTPUT"
+
       - name: node_modules cache
         id: modules
         uses: actions/cache@v4
         with:
           path: node_modules
-          key: modules-${{ runner.os }}-${{ hashFiles('package-lock.json', '.nvmrc') }}
+          key: modules-${{ runner.os }}-${{ steps.deps.outputs.hash }}
 
       - if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci
@@ -40,7 +47,7 @@ jobs:
           path: |
             ~\AppData\Local\electron-builder\Cache
             ~\AppData\Local\electron\Cache
-          key: ebuilder-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: ebuilder-${{ runner.os }}-${{ steps.deps.outputs.hash }}
 
       # A throwaway installer build fills the caches (Electron zip, NSIS); its output is discarded.
       - if: steps.ebuilder.outputs.cache-hit != 'true'

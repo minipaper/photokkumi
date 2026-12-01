@@ -24,7 +24,8 @@ import { validCropRect } from '../shared/crop'
 import { turnedSize } from '../shared/turn'
 import { frameLayout } from '../shared/frame'
 import { PhotoStore, validDroppedPaths } from './photos'
-import { THUMB_SESSION_ID, THUMB_SIZE, validThumbSaveRequest, type ThumbSaveRequest } from '../shared/shapes'
+import { THUMB_SESSION_ID, validThumbSaveRequest, type ThumbSaveRequest } from '../shared/shapes'
+import { THUMB_SIZES_LABEL, validThumbOutputSize } from '../shared/thumb-ratio'
 import { MAX_GIF_BYTES, ToolStore, VideoStore, encodeGifWithCap, extractVideoFrameBytes, runTool } from './ffmpeg'
 import { VIDEO_EXTENSIONS, cropFits, validCropShape, validGifOptions, previewArgs, previewFps, parseProbe, splitJpegs, parseProgress, trackArgs, validTrackRange, type GifOptions, type GifReceipt, type TrackFrames, type VideoCrop, type VideoInfo, type VideoRef } from '../shared/gif'
 import { ffmpegMajor, graphFromFile, hasMotion, maskSize, pngSize, validOverlayRequest, type OverlayFiles, type VideoOverlayRequest } from '../shared/video-overlay'
@@ -420,16 +421,17 @@ async function save(request: SaveRequest): Promise<SaveReceipt | null> {
   }
 }
 
-/** A finished 1080×1080 thumbnail: named after its background photo (or 썸네일), saved next to the other results, never overwriting. */
+/** A finished thumbnail (one of the thumb-ratio.ts sizes): named after its background photo (or 썸네일), saved next to the other results, never overwriting. */
 async function saveThumbnail(request: ThumbSaveRequest): Promise<SaveReceipt | null> {
   if (!validThumbSaveRequest(request)) throw new Error('유효하지 않은 저장 요청입니다.')
   const source = request.photoId ? photos.get(request.photoId).info.name : '썸네일.png'
   if (request.png.byteLength > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
   const info = inspectImage(request.png, 'photo', true)
-  if (info.width !== THUMB_SIZE || info.height !== THUMB_SIZE) throw new Error('썸네일 크기가 1080×1080이 아닙니다.')
+  // Only the canvas sizes of thumb-ratio.ts (1080×1080 · 1440×1080 · 1920×1080 · 1080×1350).
+  if (!validThumbOutputSize(info.width, info.height)) throw new Error(`썸네일 크기는 ${THUMB_SIZES_LABEL} 중 하나여야 합니다.`)
   const decoded = nativeImage.createFromBuffer(Buffer.from(request.png))
   const size = decoded.getSize()
-  if (decoded.isEmpty() || size.width !== THUMB_SIZE || size.height !== THUMB_SIZE) throw new Error('저장 이미지가 손상되었습니다.')
+  if (decoded.isEmpty() || size.width !== info.width || size.height !== info.height) throw new Error('저장 이미지가 손상되었습니다.')
   // Re-encode decoded pixels; nothing from the incoming file is copied.
   const encoded = request.format === 'jpg' ? decoded.toJPEG(100) : decoded.toPNG()
   if (!encoded.length || encoded.length > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')

@@ -1,13 +1,17 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { MAX_SHAPES, PALETTES, palette, validBackground, validShapeItem, type ShapeItem, type ShapeStyle, type ThumbBackground } from '../shared/shapes'
 import { THUMB_TEMPLATES, type ThumbTemplate } from '../shared/thumb-templates'
+import { THUMB_RATIOS, validThumbRatio, type ThumbRatio } from '../shared/thumb-ratio'
 import type { PhotoInfo } from '../shared/model'
 import { MAX_TEXTS, validTextItem } from '../shared/text'
 import { ColorField } from './TextPanel'
 import { drawLayout, layoutTemplate, placeholderPhoto, type ThumbLayout } from './thumb'
 
-/** A template the user saved: the whole layout (texts with their content) without the photo, plus a small picture. */
-export interface MyTemplate { id: string; name: string; layout: ThumbLayout; theme?: string; preview: string }
+/**
+ * A template the user saved: the whole layout (texts with their content) without the photo, plus a small picture.
+ * `ratio` is the canvas ratio it was made in; entries saved before ratios existed have none and are 1:1.
+ */
+export interface MyTemplate { id: string; name: string; layout: ThumbLayout; theme?: string; ratio?: ThumbRatio; preview: string }
 export const MAX_MY_TEMPLATES = 30
 export function validMyTemplates(value: unknown): value is MyTemplate[] {
   return Array.isArray(value) && value.length <= MAX_MY_TEMPLATES && value.every(item => {
@@ -15,7 +19,7 @@ export function validMyTemplates(value: unknown): value is MyTemplate[] {
     const layout = item.layout as Record<string, unknown> | null
     return typeof item.id === 'string' && item.id.length <= 64 && typeof item.name === 'string' && item.name.length <= 40
       && typeof item.preview === 'string' && item.preview.startsWith('data:image/jpeg;base64,') && item.preview.length < 300_000
-      && (item.theme === undefined || !!palette(item.theme)) && !!layout && typeof layout === 'object'
+      && (item.theme === undefined || !!palette(item.theme)) && (item.ratio === undefined || validThumbRatio(item.ratio)) && !!layout && typeof layout === 'object'
       && validBackground(layout.background) && layout.background.photoId === null && (layout.template === undefined || typeof layout.template === 'string')
       && Array.isArray(layout.shapes) && layout.shapes.length <= MAX_SHAPES && layout.shapes.every(validShapeItem)
       && Array.isArray(layout.texts) && layout.texts.length <= MAX_TEXTS && layout.texts.every(validTextItem)
@@ -49,6 +53,8 @@ interface GalleryProps {
   onFilter(filter: TemplateFilter): void
   theme?: string
   current?: string
+  /** Canvas ratio; built-in templates are laid out for 1:1 only (내 템플릿 work in any ratio). */
+  ratio: ThumbRatio
   photo: ImageBitmap | null
   busy: boolean
   mine: MyTemplate[]
@@ -59,8 +65,9 @@ interface GalleryProps {
   onApplyMine(template: MyTemplate): void
   onDeleteMine(id: string): void
 }
-export function TemplateGallery({ filter, onFilter, theme, current, photo, busy, mine, maxMine, onApply, onTheme, onSaveMine, onApplyMine, onDeleteMine }: GalleryProps) {
+export function TemplateGallery({ filter, onFilter, theme, current, ratio, photo, busy, mine, maxMine, onApply, onTheme, onSaveMine, onApplyMine, onDeleteMine }: GalleryProps) {
   const shown = THUMB_TEMPLATES.filter(item => filter === 'all' || item.kind === filter)
+  const square = ratio === '1:1'
   return <section className="thumb-panel" aria-label="템플릿">
     <div className="segmented four" role="radiogroup" aria-label="템플릿 종류">
       {FILTERS.map(([value, label]) => <button key={value} role="radio" aria-checked={filter === value} onClick={() => onFilter(value)}>
@@ -78,15 +85,20 @@ export function TemplateGallery({ filter, onFilter, theme, current, photo, busy,
         <button className="template-card" disabled={busy} aria-label={`템플릿: ${item.name}`} title={`${item.name} 적용`} onClick={() => onApplyMine(item)}><img src={item.preview} alt="" /></button>
         <button className="remove" disabled={busy} aria-label={`${item.name} 삭제`} title="내 템플릿 삭제" onClick={() => onDeleteMine(item.id)}>×</button>
       </div>)}
-    </div> : <div className="template-grid" aria-label="템플릿 목록">
-      {shown.map(item => <TemplateCard key={item.id} template={item} theme={theme} photo={photo} current={current === item.id} disabled={busy} onApply={() => onApply(item)} />)}
-    </div>}
-    <p className="hint">{filter === 'mine' ? '내 템플릿은 글자 내용까지 그대로 불러오고, 지금 넣은 사진은 유지합니다.' : '템플릿을 바꿔도 같은 자리의 글자(제목·머리말·부제…)와 사진은 그대로 옮겨 갑니다.'}</p>
+    </div> : <>
+      {!square && <p className="ratio-note" role="note">템플릿은 1:1에서 쓸 수 있어요. 지금은 {ratio} 빈 캔버스예요.</p>}
+      <div className={`template-grid${square ? '' : ' off'}`} aria-label="템플릿 목록">
+        {shown.map(item => <TemplateCard key={item.id} template={item} theme={theme} photo={photo} current={square && current === item.id} disabled={busy || !square} onApply={() => onApply(item)} />)}
+      </div>
+    </>}
+    <p className="hint">{filter === 'mine' ? '내 템플릿은 글자 내용과 캔버스 비율까지 그대로 불러오고, 지금 넣은 사진은 유지합니다.' : square ? '템플릿을 바꿔도 같은 자리의 글자(제목·머리말·부제…)와 사진은 그대로 옮겨 갑니다.' : '배경 탭에서 캔버스를 1:1로 바꾸면 고를 수 있습니다. 내 템플릿은 어느 비율에서나 됩니다.'}</p>
   </section>
 }
 
 interface BackgroundProps {
   background: ThumbBackground
+  ratio: ThumbRatio
+  onRatio(ratio: ThumbRatio): void
   photos: PhotoInfo[]
   busy: boolean
   onChange(patch: Partial<ThumbBackground>, live?: boolean): void
@@ -95,7 +107,7 @@ interface BackgroundProps {
   /** Takes the photo out of the photo list (the original file stays). */
   onRemovePhoto(id: string): void
 }
-export function BackgroundPanel({ background, photos, busy, onChange, onCommit, onOpenPhoto, onRemovePhoto }: BackgroundProps) {
+export function BackgroundPanel({ background, ratio, onRatio, photos, busy, onChange, onCommit, onOpenPhoto, onRemovePhoto }: BackgroundProps) {
   const hasPhoto = !!background.photoId, shown = hasPhoto && !background.hidePhoto
   const slider = (key: 'zoom' | 'focusX' | 'focusY' | 'dim', label: string, min: number, max: number, unit: string) => <label key={key}>{label}
     <input type="range" aria-label={label} min={min} max={max} step="1" disabled={busy || !shown} value={background[key]}
@@ -104,6 +116,13 @@ export function BackgroundPanel({ background, photos, busy, onChange, onCommit, 
     <span className="slider-value" aria-hidden="true">{background[key]}{unit}</span>
   </label>
   return <section className="thumb-panel" aria-label="배경">
+    <div className="ratio-row">
+      <h2>캔버스</h2>
+      <div className="segmented four" role="radiogroup" aria-label="캔버스 비율">
+        {THUMB_RATIOS.map(item => <button key={item.id} role="radio" aria-checked={ratio === item.id} disabled={busy} title={`${item.id} · ${item.width}×${item.height}px${item.id === '1:1' ? ' (템플릿)' : ' · 빈 캔버스'}`}
+          onClick={() => onRatio(item.id)}>{item.id}</button>)}
+      </div>
+    </div>
     <div className="pane-heading"><h2>사진</h2><button className="link" disabled={busy || !hasPhoto} onClick={() => onChange({ photoId: null })}>사진 빼기</button></div>
     <div className="thumb-photos" role="group" aria-label="배경 사진 고르기">
       <button className="add-photo" disabled={busy} onClick={onOpenPhoto} title="사진 파일을 골라 배경에 넣습니다">＋ 사진 열기</button>

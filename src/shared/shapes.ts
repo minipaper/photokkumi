@@ -74,6 +74,7 @@ export interface ThumbBackground {
   /** Card-news templates keep the chosen photo for later template swaps but do not show it. */
   hidePhoto?: true
 }
+/** Short side of every thumbnail canvas (1:1 is 1080×1080; other ratios in thumb-ratio.ts). Templates are laid out in this square. */
 export const THUMB_SIZE = 1080
 /** Session/reference id of the thumbnail being made (photo ids are UUIDs, so it never collides). */
 export const THUMB_SESSION_ID = 'thumbnail'
@@ -93,9 +94,9 @@ export function validBackground(value: unknown): value is ThumbBackground {
     && (v.colorSlot === undefined || THEME_SLOTS.includes(v.colorSlot as ThemeSlot))
     && (v.hidePhoto === undefined || v.hidePhoto === true)
 }
-/** Where a cover-cropped photo lands in the square: scale and top-left offset (logical pixels). */
-export function coverPlacement(photoWidth: number, photoHeight: number, background: Pick<ThumbBackground, 'zoom' | 'focusX' | 'focusY'>, size = THUMB_SIZE) {
-  const scale = Math.max(size / photoWidth, size / photoHeight) * background.zoom / 100
+/** Where a cover-cropped photo lands in the canvas (square by default): scale and top-left offset (logical pixels). */
+export function coverPlacement(photoWidth: number, photoHeight: number, background: Pick<ThumbBackground, 'zoom' | 'focusX' | 'focusY'>, size = THUMB_SIZE, canvasHeight = size) {
+  const scale = Math.max(size / photoWidth, canvasHeight / photoHeight) * background.zoom / 100
   const width = photoWidth * scale, height = photoHeight * scale
-  return { scale, x: (size - width) * background.focusX / 100, y: (size - height) * background.focusY / 100, width, height }
+  return { scale, x: (size - width) * background.focusX / 100, y: (canvasHeight - height) * background.focusY / 100, width, height }
 }

@@ -13,6 +13,7 @@ import {
   MAX_INPUT_SIDE,
   orientBitmap
 } from '../src/main/images'
+import { extractJpegThumbnail, resolveEmbeddedThumbnailOrientation } from '../src/main/exif'
 import { withIccProfile } from '../src/main/heic'
 import { PhotoStore } from '../src/main/photos'
 
@@ -198,7 +199,8 @@ describe('PhotoStore 큰 JPG·PNG 작업용 사본', () => {
       const list = await store.add([jpgPath, pngPath, hugePath], rejected)
       expect(rejected).toEqual(['huge-56mp.jpg'])
       expect(list).toHaveLength(2)
-      expect(downscaleCalls).toBe(2)
+      // Deferred conversion: add() skips heavy downscale until read() or prefetch().
+      expect(downscaleCalls).toBe(0)
 
       // Big JPG: oriented dimensions, EXIF takenAt preserved from original, downscaled flag set
       expect(list[0]).toMatchObject({
@@ -219,9 +221,16 @@ describe('PhotoStore 큰 JPG·PNG 작업용 사본', () => {
         downscaled: true
       })
 
-      expect(await readdir(cache)).toHaveLength(2)
       expect((await store.read(list[0].id)).bytes).toEqual(shrunkJpg)
+      expect(downscaleCalls).toBe(1)
+      expect(await readdir(cache)).toHaveLength(1)
+      // Second read hits cache without re-running downscale.
+      expect((await store.read(list[0].id)).bytes).toEqual(shrunkJpg)
+      expect(downscaleCalls).toBe(1)
+
       expect((await store.read(list[1].id)).bytes).toEqual(shrunkPng)
+      expect(downscaleCalls).toBe(2)
+      expect(await readdir(cache)).toHaveLength(2)
 
       // Original file untouched
       expect(createHash('sha256').update(await readFile(jpgPath)).digest('hex')).toBe(beforeHash)
@@ -242,5 +251,104 @@ describe('PhotoStore 큰 JPG·PNG 작업용 사본', () => {
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  it('prefetch는 백그라운드에서 미리 변환하고 진행 중 read()와 중복 변환하지 않으며 제거된 사진 캐시는 정리한다', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'photokkumi-prefetch-'))
+    try {
+      const cache = join(dir, 'converted')
+      const aPath = join(dir, 'a.jpg')
+      const bPath = join(dir, 'b.jpg')
+      await writeFile(aPath, syntheticJpeg(5000, 4000))
+      await writeFile(bPath, syntheticJpeg(5000, 4000))
+      const shrunk = syntheticJpeg(4472, 3577)
+
+      let calls = 0
+      const resolvers: Array<() => void> = []
+      const store = new PhotoStore(() => 'thumb', {
+        directory: cache,
+        convert: async () => Buffer.alloc(0),
+        downscale: () => new Promise<Buffer>(resolve => {
+          calls++
+          resolvers.push(() => resolve(shrunk))
+        })
+      })
+
+      const [a, b] = await store.add([aPath, bPath])
+      expect(calls).toBe(0)
+
+      // Start background prefetch for a & b; read(a) joins the in-flight conversion instead of starting a second one.
+      store.prefetch([a.id, b.id])
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(calls).toBe(1)
+
+      const readA = store.read(a.id)
+      await new Promise(resolve => setTimeout(resolve, 10))
+      expect(calls).toBe(1)
+
+      resolvers.shift()!()
+      expect((await readA).bytes).toEqual(shrunk)
+
+      // Wait for prefetch to start b, then remove b before conversion finishes -> cache file must not leak.
+      await new Promise(resolve => setTimeout(resolve, 20))
+      expect(calls).toBe(2)
+      store.remove(b.id)
+      resolvers.shift()!()
+      await new Promise(resolve => setTimeout(resolve, 30))
+      expect(await readdir(cache)).toHaveLength(1)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('JPEG EXIF IFD1 내장 썸네일을 추출하고 회전·비율 불일치 케이스를 안전하게 판별한다', () => {
+    // Build a JPEG with APP1 Exif containing IFD0 (orientation=6) + IFD1 (embedded JPEG thumbnail)
+    const embeddedThumb = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(140, 0xaa), Buffer.from([0xff, 0xd9])])
+    const ifd0Size = 2 + 1 * 12 + 4
+    const ifd1Offset = 8 + ifd0Size
+    const ifd1Size = 2 + 3 * 12 + 4
+    const thumbOffset = ifd1Offset + ifd1Size
+    const tiff = Buffer.alloc(thumbOffset + embeddedThumb.length)
+    tiff.write('II', 0, 'ascii')
+    tiff.writeUInt16LE(42, 2)
+    tiff.writeUInt32LE(8, 4)
+    // IFD0: 1 entry (Orientation=6), next IFD -> ifd1Offset
+    tiff.writeUInt16LE(1, 8)
+    tiff.writeUInt16LE(0x0112, 10); tiff.writeUInt16LE(3, 12); tiff.writeUInt32LE(1, 14); tiff.writeUInt16LE(6, 18)
+    tiff.writeUInt32LE(ifd1Offset, 22)
+    // IFD1: Compression=6, JPEGInterchangeFormat=thumbOffset, JPEGInterchangeFormatLength=embeddedThumb.length
+    tiff.writeUInt16LE(3, ifd1Offset)
+    const writeIfd1 = (idx: number, tag: number, type: number, val: number) => {
+      const at = ifd1Offset + 2 + idx * 12
+      tiff.writeUInt16LE(tag, at); tiff.writeUInt16LE(type, at + 2); tiff.writeUInt32LE(1, at + 4)
+      if (type === 3) tiff.writeUInt16LE(val, at + 8)
+      else tiff.writeUInt32LE(val, at + 8)
+    }
+    writeIfd1(0, 0x0103, 3, 6)
+    writeIfd1(1, 0x0201, 4, thumbOffset)
+    writeIfd1(2, 0x0202, 4, embeddedThumb.length)
+    embeddedThumb.copy(tiff, thumbOffset)
+
+    const exifPayload = Buffer.concat([Buffer.from('Exif\0\0', 'ascii'), tiff])
+    const app1 = Buffer.alloc(4 + exifPayload.length)
+    app1.writeUInt16BE(0xffe1, 0); app1.writeUInt16BE(exifPayload.length + 2, 2)
+    exifPayload.copy(app1, 4)
+    const jpegWithThumb = Buffer.concat([Buffer.from([0xff, 0xd8]), app1, Buffer.from([0xff, 0xd9])])
+
+    const found = extractJpegThumbnail(jpegWithThumb)
+    expect(found).toBeDefined()
+    expect(found!.bytes).toEqual(embeddedThumb)
+    expect(found!.orientation).toBe(6)
+    expect(found!.hasOwnOrientation).toBe(false)
+    expect(extractJpegThumbnail(syntheticJpeg(1000, 800))).toBeUndefined()
+
+    // Orientation 6 (raw landscape 4000x3000 -> portrait 3000x4000):
+    // Unrotated landscape thumb (320x240) needs orientation 6; pre-rotated portrait thumb (240x320) needs orientation 1.
+    expect(resolveEmbeddedThumbnailOrientation({ orientation: 6, hasOwnOrientation: false }, 4000, 3000, 6, 320, 240)).toBe(6)
+    expect(resolveEmbeddedThumbnailOrientation({ orientation: 6, hasOwnOrientation: false }, 4000, 3000, 6, 240, 320)).toBe(1)
+    // Letterboxed 4:3 thumbnail for a 16:9 photo is rejected so the main image is used instead.
+    expect(resolveEmbeddedThumbnailOrientation({ orientation: 1, hasOwnOrientation: false }, 4000, 2250, 1, 160, 120)).toBeNull()
+    // Ambiguous orientation=3 without IFD1 orientation falls back to main image.
+    expect(resolveEmbeddedThumbnailOrientation({ orientation: 3, hasOwnOrientation: false }, 4000, 3000, 3, 320, 240)).toBeNull()
   })
 })

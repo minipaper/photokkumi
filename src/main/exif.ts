@@ -26,6 +26,163 @@ interface IfdEntry {
   byteLen: number
 }
 
+export interface EmbeddedJpegThumbnail {
+  bytes: Buffer
+  orientation: number
+  hasOwnOrientation: boolean
+}
+
+/**
+ * Decides which EXIF orientation (1–8) to apply to an embedded JPEG thumbnail, or returns null
+ * if the thumbnail's aspect ratio / orientation is ambiguous and the caller should fall back to the main image.
+ */
+export function resolveEmbeddedThumbnailOrientation(
+  embedded: Pick<EmbeddedJpegThumbnail, 'orientation' | 'hasOwnOrientation'>,
+  rawWidth: number,
+  rawHeight: number,
+  rawOrientation: number,
+  thumbWidth: number,
+  thumbHeight: number
+): number | null {
+  if (rawWidth < 1 || rawHeight < 1 || thumbWidth < 16 || thumbHeight < 16) return null
+  const expectedW = rawOrientation >= 5 ? rawHeight : rawWidth
+  const expectedH = rawOrientation >= 5 ? rawWidth : rawHeight
+
+  let applyOrientation: number
+  if (embedded.hasOwnOrientation) {
+    applyOrientation = embedded.orientation
+  } else if (rawOrientation === 1) {
+    applyOrientation = 1
+  } else if ((rawOrientation === 6 || rawOrientation === 8) && rawWidth !== rawHeight && thumbWidth !== thumbHeight) {
+    const alreadyRotated = (thumbWidth > thumbHeight) === (expectedW > expectedH)
+    applyOrientation = alreadyRotated ? 1 : rawOrientation
+  } else {
+    return null
+  }
+
+  const finalW = applyOrientation >= 5 ? thumbHeight : thumbWidth
+  const finalH = applyOrientation >= 5 ? thumbWidth : thumbHeight
+  const expectedRatio = expectedW / expectedH
+  const thumbRatio = finalW / finalH
+  const ratioDiff = Math.abs(thumbRatio - expectedRatio) / Math.max(expectedRatio, thumbRatio)
+  if (ratioDiff > 0.15) return null
+  return applyOrientation
+}
+
+const MIN_EMBEDDED_THUMB_BYTES = 128
+const MAX_EMBEDDED_THUMB_BYTES = 512 * 1024
+
+/**
+ * Extracts an embedded JPEG thumbnail from a JPEG file's EXIF APP1 IFD1, when present.
+ * Allows building filmstrip thumbnails for 24–50MP phone JPEGs without full-resolution decoding.
+ */
+export function extractJpegThumbnail(bytes: Uint8Array): EmbeddedJpegThumbnail | undefined {
+  try {
+    if (bytes.length < 24 || bytes[0] !== 0xff || bytes[1] !== 0xd8) return undefined
+    let offset = 2
+    let segments = 0
+    while (offset + 1 < bytes.length && segments < MAX_JPEG_SEGMENTS) {
+      if (bytes[offset] !== 0xff) break
+      while (offset < bytes.length && bytes[offset] === 0xff) offset++
+      if (offset >= bytes.length) break
+      const marker = bytes[offset++]
+      if (marker === 0xd9 || marker === 0xda) break
+      if (marker === 0x00 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd8)) continue
+      if (offset + 2 > bytes.length) break
+      const length = (bytes[offset] << 8) | bytes[offset + 1]
+      if (length < 2 || offset + length > bytes.length) break
+      segments++
+      if (marker === 0xe1 && length >= 16) {
+        const payloadStart = offset + 2
+        if (matchesBytes(bytes, payloadStart, EXIF_HEADER)) {
+          const thumb = parseTiffThumbnail(bytes.subarray(payloadStart + EXIF_HEADER.length, offset + length))
+          if (thumb) return thumb
+        }
+      }
+      offset += length
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
+function parseTiffThumbnail(tiff: Uint8Array): EmbeddedJpegThumbnail | undefined {
+  if (tiff.length < 16) return undefined
+  let littleEndian: boolean
+  if (tiff[0] === 0x49 && tiff[1] === 0x49) littleEndian = true
+  else if (tiff[0] === 0x4d && tiff[1] === 0x4d) littleEndian = false
+  else return undefined
+
+  const u16 = (at: number): number => littleEndian
+    ? tiff[at] | (tiff[at + 1] << 8)
+    : (tiff[at] << 8) | tiff[at + 1]
+  const u32 = (at: number): number => (littleEndian
+    ? tiff[at] | (tiff[at + 1] << 8) | (tiff[at + 2] << 16) | (tiff[at + 3] << 24)
+    : (tiff[at] << 24) | (tiff[at + 1] << 16) | (tiff[at + 2] << 8) | tiff[at + 3]) >>> 0
+
+  if (u16(2) !== 0x002a) return undefined
+  const ifd0Offset = u32(4)
+  if (ifd0Offset < 8 || ifd0Offset + 2 > tiff.length) return undefined
+
+  const readUintEntry = (entryOffset: number): number | undefined => {
+    const type = u16(entryOffset + 2)
+    const count = u32(entryOffset + 4)
+    if (count < 1) return undefined
+    if (type === 3) return u16(entryOffset + 8)
+    if (type === 4) return u32(entryOffset + 8)
+    return undefined
+  }
+
+  const ifd0Count = u16(ifd0Offset)
+  if (ifd0Count > MAX_IFD_ENTRIES) return undefined
+  const ifd0NextPtr = ifd0Offset + 2 + ifd0Count * 12
+  if (ifd0NextPtr + 4 > tiff.length) return undefined
+
+  let ifd0Orientation = 1
+  for (let i = 0; i < ifd0Count; i++) {
+    const at = ifd0Offset + 2 + i * 12
+    if (u16(at) === 0x0112) {
+      const value = readUintEntry(at)
+      if (value !== undefined && value >= 1 && value <= 8) ifd0Orientation = value
+      break
+    }
+  }
+
+  const ifd1Offset = u32(ifd0NextPtr)
+  if (ifd1Offset < 8 || ifd1Offset === ifd0Offset || ifd1Offset + 2 > tiff.length) return undefined
+  const ifd1Count = Math.min(u16(ifd1Offset), MAX_IFD_ENTRIES)
+
+  let compression: number | undefined
+  let thumbOffset: number | undefined
+  let thumbLength: number | undefined
+  let ifd1Orientation: number | undefined
+  for (let i = 0; i < ifd1Count; i++) {
+    const at = ifd1Offset + 2 + i * 12
+    if (at + 12 > tiff.length) break
+    const tag = u16(at)
+    if (tag === 0x0103) compression = readUintEntry(at)
+    else if (tag === 0x0201) thumbOffset = readUintEntry(at)
+    else if (tag === 0x0202) thumbLength = readUintEntry(at)
+    else if (tag === 0x0112) {
+      const value = readUintEntry(at)
+      if (value !== undefined && value >= 1 && value <= 8) ifd1Orientation = value
+    }
+  }
+
+  if (compression !== undefined && compression !== 6) return undefined
+  if (thumbOffset === undefined || thumbLength === undefined) return undefined
+  if (thumbLength < MIN_EMBEDDED_THUMB_BYTES || thumbLength > MAX_EMBEDDED_THUMB_BYTES) return undefined
+  if (thumbOffset < 8 || thumbOffset + thumbLength > tiff.length) return undefined
+  if (tiff[thumbOffset] !== 0xff || tiff[thumbOffset + 1] !== 0xd8) return undefined
+
+  return {
+    bytes: Buffer.from(tiff.subarray(thumbOffset, thumbOffset + thumbLength)),
+    orientation: ifd1Orientation ?? ifd0Orientation,
+    hasOwnOrientation: ifd1Orientation !== undefined
+  }
+}
+
 /**
  * Reads EXIF camera/capture metadata from a JPEG or HEIC buffer without external dependencies.
  * Never throws: malformed, truncated, or unsupported input returns `undefined`.

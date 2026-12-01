@@ -215,7 +215,7 @@ test('안전한 창 설정·IPC 거부·잘못된 이미지 거부', async () =>
     return { sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration }
   })
   expect(prefs).toEqual({ sandbox: true, contextIsolation: true, nodeIntegration: false })
-  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addEmoticons', 'addMakerStickers', 'aiModelStatus', 'backupLibrary', 'cancelAiModelDownload', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'choosePicture', 'copyImage', 'createGif', 'deleteAiModel', 'deleteEmoticon', 'deleteSticker', 'downloadAiModel', 'downloadUpdate', 'exportMp4', 'extractVideoFrame', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listEmoticons', 'listStickers', 'loadVideo', 'locateGifTool', 'onAiModelProgress', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'readEmoticon', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveInfoCard', 'saveMakerStickers', 'savePhotoGif', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateEmoticon', 'updateOutputSettings', 'updateSticker', 'useSticker'])
+  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addEmoticons', 'addMakerStickers', 'aiModelStatus', 'backupLibrary', 'cancelAiModelDownload', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'choosePicture', 'copyImage', 'createGif', 'deleteAiModel', 'deleteEmoticon', 'deleteSticker', 'downloadAiModel', 'downloadUpdate', 'exportMp4', 'extractVideoFrame', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listEmoticons', 'listStickers', 'loadVideo', 'locateGifTool', 'onAiModelProgress', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'prefetchPhotos', 'readEmoticon', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveInfoCard', 'saveMakerStickers', 'savePhotoGif', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateEmoticon', 'updateOutputSettings', 'updateSticker', 'useSticker'])
   expect(await page.evaluate(() => typeof (window as unknown as { require?: unknown }).require)).toBe('undefined')
   const invalid = await page.evaluate(() => window.photokkumi.saveImage({ photoId: '../../anything', png: new Uint8Array(), output: { format: 'png', resizeEnabled: false, resizeBasis: 'width', landscapeSize: 1600, portraitSize: 900, preventUpscale: true, quality: 100 } }))
   expect(invalid.ok).toBe(false)
@@ -373,6 +373,44 @@ test('HEIC: 아이폰 사진을 열어 원본 그대로 두고 저장하며, Dis
   await expect.poll(async () => readdir(cache).then(() => 'exists', () => 'gone')).toBe('gone')
 })
 
+test('HEIC 내장 썸네일: 워커 풀로 빠르게 목록을 열고 열 때 변환하며 잘못된 prefetch IPC를 거부한다', async () => {
+  const bytes = await readFile(resolve('tests/fixtures', 'quad-thumb.heic'))
+  const files = await Promise.all([1, 2, 3, 4].map(async n => {
+    const file = join(directory, `아이폰_${n}.heic`)
+    await writeFile(file, bytes)
+    return file
+  }))
+  await select(files)
+  await page.getByRole('button', { name: '사진 열기', exact: true }).click()
+  await expect(page.getByRole('button', { name: '사진 1: 아이폰_1.heic', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: /^사진 \d+:/ })).toHaveCount(4)
+
+  // Embedded thumbnail of orientation=6 HEIC must already be portrait (height > width).
+  const thumbDims = await page.locator('.photo-item img').last().evaluate(img => [(img as HTMLImageElement).naturalWidth, (img as HTMLImageElement).naturalHeight])
+  expect(thumbDims[1]).toBeGreaterThan(thumbDims[0])
+
+  // Open photo 4 (not prefetched yet when photo 1 is active) -> converts on demand and saves oriented 480x640 pixels.
+  await page.getByRole('button', { name: '사진 4: 아이폰_4.heic', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('아이폰_4.heic · 편집 중')
+  await save()
+  const saved = await output('아이폰_4_kkumi.png')
+  expect([saved.width, saved.height]).toEqual([480, 640])
+  expect(pixel(saved, 20, 20)[2]).toBeGreaterThan(190)   // TL blue
+  expect(pixel(saved, 460, 20)[0]).toBeGreaterThan(190)  // TR red
+  expect(pixel(saved, 460, 620)[1]).toBeGreaterThan(160) // BR green
+
+  // Invalid prefetch IPC arguments must be rejected by main.
+  const badId = await page.evaluate(() => window.photokkumi.prefetchPhotos(['../evil']))
+  expect(badId.ok).toBe(false)
+  const tooMany = await page.evaluate(() => window.photokkumi.prefetchPhotos([
+    '00000000-0000-4000-8000-000000000001',
+    '00000000-0000-4000-8000-000000000002',
+    '00000000-0000-4000-8000-000000000003',
+    '00000000-0000-4000-8000-000000000004'
+  ]))
+  expect(tooMany.ok).toBe(false)
+})
+
 test('큰 사진(JPG·PNG): 16MP 초과는 작업용 사본으로 축소·방향 1회 적용·알파 보존하고 50MP 초과는 거부한다', async () => {
   const bigJpg = join(directory, '폰사진.jpg')
   const bigPng = join(directory, '투명큰사진.png')
@@ -423,7 +461,8 @@ test('큰 사진(JPG·PNG): 16MP 초과는 작업용 사본으로 축소·방향
   await expect(page.getByRole('status')).toContainText('큰 사진 2장 1,600만 화소로 축소')
 
   const cache = join(directory, 'profile', 'converted')
-  expect(await readdir(cache)).toHaveLength(2)
+  // First photo opens automatically (materialized); second is prefetched in the background or converted on open.
+  await expect.poll(async () => (await readdir(cache)).length).toBeGreaterThanOrEqual(1)
 
   // Thumbnail of orientation=6 photo must be portrait (height > width).
   const thumbDims = await page.locator('.photo-item img').first().evaluate(img => [(img as HTMLImageElement).naturalWidth, (img as HTMLImageElement).naturalHeight])
@@ -441,6 +480,7 @@ test('큰 사진(JPG·PNG): 16MP 초과는 작업용 사본으로 축소·방향
   // Save 24.5MP alpha PNG: 5712x4284 -> 4618x3464, left blue opaque / right transparent.
   await page.getByRole('button', { name: '사진 2: 투명큰사진.png', exact: true }).click()
   await expect(page.getByRole('status')).toContainText('투명큰사진.png · 편집 중')
+  expect(await readdir(cache)).toHaveLength(2)
   await save()
   const savedPng = await output('투명큰사진_kkumi.png')
   expect([savedPng.width, savedPng.height]).toEqual([4618, 3464])

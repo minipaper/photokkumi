@@ -28,6 +28,7 @@ const api: PhotoApi = {
   choosePicture: () => ipcRenderer.invoke('library:picture'),
   choosePhotos: () => ipcRenderer.invoke('photo:choose'),
   readPhoto: id => ipcRenderer.invoke('photo:read', id),
+  prefetchPhotos: ids => ipcRenderer.invoke('photo:prefetch', ids),
   choosePhotoFolder: () => ipcRenderer.invoke('photo:folder'),
   // Only OS-backed File objects from a real drop resolve to a path; the renderer never sees or sends raw paths.
   importDroppedFiles: files => {

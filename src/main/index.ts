@@ -7,7 +7,8 @@ import type { ExtractedFrameResult, ImageAsset, PictureFile, Result, SaveRequest
 import { imageSize } from 'image-size'
 import { orientThumbnail } from '../shared/thumbnail'
 import { extractIccProfile, inspectImage, inspectPhotoInput, MAX_FILE_BYTES, MAX_OUTPUT_BYTES, MAX_PIXELS, MAX_SIDE, orientBitmap } from './images'
-import { decodeHeicInWorker, fitPixels, withIccProfile } from './heic'
+import { extractJpegThumbnail, resolveEmbeddedThumbnailOrientation } from './exif'
+import { fitPixels, HeicWorkerPool, withIccProfile } from './heic'
 import heicWorker from './heic-worker?modulePath'
 import { publishUnique, saveUnique, SaveCleanupError } from './files'
 import { SCRIPT_CSP, allowedPermission, bundleFileType, trustedSender, validCopyImageRequest, validSaveRequest } from './security'
@@ -61,15 +62,64 @@ app.enableSandbox()
 let win: BrowserWindow | null = null
 /** Working copies (HEIC and downscaled >16MP JPG/PNG) live here only while the app runs (cleared at start and quit; single-instance lock). */
 const convertedDirectory = join(app.getPath('userData'), 'converted')
+const heicPool = new HeicWorkerPool(heicWorker)
+
+/** Downscales a decoded nativeImage to ≤120px and applies EXIF orientation when needed (fast 'good' filter for thumbnails). */
+function thumbnailFromImage(image: Electron.NativeImage, orientation: number): string {
+  const size = image.getSize()
+  if (!size.width || !size.height) throw new Error('이미지를 디코딩할 수 없습니다.')
+  const scale = Math.min(1, 120 / size.width, 120 / size.height)
+  const small = scale < 1
+    ? image.resize({ width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)), quality: 'good' })
+    : image
+  if (orientation === 1) return small.toDataURL()
+  const dimensions = small.getSize()
+  const oriented = orientThumbnail(small.toBitmap(), dimensions.width, dimensions.height, orientation)
+  return nativeImage.createFromBitmap(Buffer.from(oriented.bytes), { width: oriented.width, height: oriented.height }).toDataURL()
+}
+
+/** Builds a ≤120px filmstrip thumbnail; uses the EXIF embedded JPEG thumbnail first so 24–50MP phone JPEGs skip full decoding. */
+function thumbnailFromBytes(bytes: Buffer): string {
+  const meta = imageSize(bytes)
+  const rawOrientation = meta.orientation && Number.isInteger(meta.orientation) && meta.orientation >= 1 && meta.orientation <= 8 ? meta.orientation : 1
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && meta.width && meta.height) {
+    const embedded = extractJpegThumbnail(bytes)
+    if (embedded) {
+      const thumbImg = nativeImage.createFromBuffer(embedded.bytes)
+      if (!thumbImg.isEmpty()) {
+        const { width: tw, height: th } = thumbImg.getSize()
+        const applyOrientation = resolveEmbeddedThumbnailOrientation(embedded, meta.width, meta.height, rawOrientation, tw, th)
+        if (applyOrientation !== null) return thumbnailFromImage(thumbImg, applyOrientation)
+      }
+    }
+  }
+  const image = nativeImage.createFromBuffer(bytes)
+  if (image.isEmpty()) throw new Error('이미지를 디코딩할 수 없습니다.')
+  return thumbnailFromImage(image, rawOrientation)
+}
+
+/** Fast HEIC header + embedded thumbnail inspection via the reusable worker pool (avoids full 24–48MP HEVC decode on import). */
+async function inspectHeicPhoto(bytes: Uint8Array) {
+  const inspected = await heicPool.inspect(bytes)
+  let thumbnail: string | undefined
+  if (inspected.thumbnail) {
+    const t = inspected.thumbnail
+    const thumbImg = nativeImage.createFromBitmap(Buffer.from(t.pixels.buffer, t.pixels.byteOffset, t.pixels.byteLength), { width: t.width, height: t.height })
+    if (!thumbImg.isEmpty()) thumbnail = thumbnailFromImage(thumbImg, 1)
+  }
+  return { width: inspected.width, height: inspected.height, alpha: inspected.alpha, ...(thumbnail ? { thumbnail } : {}) }
+}
+
 /** HEIC → JPEG (quality 95, ICC kept) shrunk to the photo pixel limit; PNG when the HEIC has transparency. */
-async function convertHeic(bytes: Uint8Array): Promise<{ bytes: Buffer; downscaled: boolean }> {
-  const decoded = await decodeHeicInWorker(heicWorker, bytes)
+async function convertHeic(bytes: Uint8Array): Promise<{ bytes: Buffer; downscaled: boolean; thumbnail: string }> {
+  const decoded = await heicPool.decode(bytes)
   let image = nativeImage.createFromBitmap(Buffer.from(decoded.pixels.buffer, decoded.pixels.byteOffset, decoded.pixels.byteLength), { width: decoded.width, height: decoded.height })
   const size = fitPixels(decoded.width, decoded.height, MAX_PIXELS, MAX_SIDE)
   const downscaled = size.width !== decoded.width || size.height !== decoded.height
   if (downscaled) image = image.resize({ ...size, quality: 'best' })
   if (image.isEmpty()) throw new Error('HEIC 사진을 읽지 못했습니다.')
-  return { bytes: decoded.alpha ? image.toPNG() : withIccProfile(image.toJPEG(95), decoded.icc), downscaled }
+  const thumbnail = thumbnailFromImage(image, 1)
+  return { bytes: decoded.alpha ? image.toPNG() : withIccProfile(image.toJPEG(95), decoded.icc), downscaled, thumbnail }
 }
 /** Oversized (>16MP or >8192px) JPG/PNG → ≤16MP working copy with EXIF orientation baked in once, ICC kept, alpha PNG preserved. */
 function downscalePhoto(bytes: Uint8Array): Buffer {
@@ -97,15 +147,12 @@ function downscalePhoto(bytes: Uint8Array): Buffer {
   if (alpha) return image.toPNG()
   return withIccProfile(image.toJPEG(95), extractIccProfile(bytes))
 }
-const photos = new PhotoStore(bytes => {
-  const image = nativeImage.createFromBuffer(bytes)
-  if (image.isEmpty()) throw new Error('이미지를 디코딩할 수 없습니다.')
-  const size = image.getSize(), scale = Math.min(1, 120 / size.width, 120 / size.height)
-  const small = image.resize({ width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) })
-  const dimensions = small.getSize()
-  const oriented = orientThumbnail(small.toBitmap(), dimensions.width, dimensions.height, imageSize(bytes).orientation ?? 1)
-  return nativeImage.createFromBitmap(Buffer.from(oriented.bytes), { width: oriented.width, height: oriented.height }).toDataURL()
-}, { directory: convertedDirectory, convert: convertHeic, downscale: downscalePhoto })
+const photos = new PhotoStore(thumbnailFromBytes, {
+  directory: convertedDirectory,
+  inspect: inspectHeicPhoto,
+  convert: convertHeic,
+  downscale: downscalePhoto
+})
 photos.onProgress = (done, total) => win?.webContents.send('photo:progress', { done, total })
 const outputStore = new OutputStore(app.getPath('userData'))
 // Output folder, last photo folder and window placement survive restarts (userData/prefs.json).
@@ -765,6 +812,18 @@ app.whenReady().then(() => {
       finally { busy = false }
     })
   }
+  // Background prefetch runs without acquiring the foreground busy lock so editing/saving stays responsive.
+  ipcMain.handle('photo:prefetch', (event, ...args: unknown[]): Result<null> => {
+    if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) {
+      return { ok: false, error: '허용되지 않은 요청입니다.' }
+    }
+    const ids = args[0]
+    if (args.length !== 1 || !Array.isArray(ids) || ids.length > 3 || !ids.every(validAssetId)) {
+      return { ok: false, error: '유효하지 않은 미리 불러오기 요청입니다.' }
+    }
+    photos.prefetch(ids as string[])
+    return { ok: true, value: null }
+  })
   // GIF work has its own lock so photo editing IPC is not blocked by a long encode.
   let gifBusy = false
   const gifActions: Record<string, { count: number; valid?(args: unknown[]): boolean; run(...args: unknown[]): Promise<unknown> | unknown; lock?: boolean }> = {
@@ -1040,6 +1099,9 @@ app.on('before-quit', event => {
 })
 
 function clearConverted() { try { rmSync(convertedDirectory, { recursive: true, force: true }) } catch { /* retried next start */ } }
-app.on('will-quit', () => { if (primaryInstance) clearConverted() })
+app.on('will-quit', () => {
+  void heicPool.close()
+  if (primaryInstance) clearConverted()
+})
 
 app.on('second-instance', () => { win?.restore(); win?.focus() })

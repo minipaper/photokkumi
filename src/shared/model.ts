@@ -100,6 +100,8 @@ export interface PhotoApi {
   choosePicture(): Promise<Result<PictureFile | null>>
   choosePhotos(): Promise<Result<PhotoInfo[] | null>>
   readPhoto(id: string): Promise<Result<ImageAsset>>
+  /** Best-effort background conversion of the next 1–2 photos while the user edits the current one. */
+  prefetchPhotos(ids: string[]): Promise<Result<null>>
   choosePhotoFolder(): Promise<Result<PhotoBatch | null>>
   importDroppedFiles(files: File[]): Promise<Result<DropBatch>>
   /** Files finished so far while a batch is being opened (HEIC conversion takes about a second per photo). */

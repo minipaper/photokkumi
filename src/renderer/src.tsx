@@ -155,6 +155,15 @@ function App() {
   // The shown photo also in a ref: a save right after switching back from the thumbnail must not see the old render's value.
   const livePhoto = useRef<DecodedAsset | null>(null)
   const setPhoto = (next: DecodedAsset | null) => { livePhoto.current = next; setPhotoState(next) }
+  // Pre-convert the next 1–2 photos in the background while editing so "저장하고 다음" switches immediately.
+  useEffect(() => {
+    const id = rawPhoto?.id
+    if (!id || photos.length < 2) return
+    const index = photos.findIndex(item => item.id === id)
+    if (index < 0) return
+    const upcoming = photos.slice(index + 1, index + 3).map(item => item.id)
+    if (upcoming.length) void window.photokkumi.prefetchPhotos(upcoming)
+  }, [rawPhoto?.id, photos])
   const [history, setHistory] = useState<SceneHistory>(emptyHistory)
   const currentHistory = useRef(history)
   const assets = useRef(new Map<string, DecodedAsset>())

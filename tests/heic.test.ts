@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PNG } from 'pngjs'
 import { fitPixels, isHeic, withIccProfile } from '../src/main/heic'
-import { decodeHeic } from '../src/main/heic-decode'
+import { decodeHeic, inspectHeic } from '../src/main/heic-decode'
 import { PhotoStore } from '../src/main/photos'
 
 const fixture = (name: string) => readFile(join(__dirname, 'fixtures', name))
@@ -100,4 +100,65 @@ it('HEIC 사진은 변환본을 캐시 폴더에 두고 읽기·제거·변환 �
     expect(await readdir(cache)).toEqual([])
     await expect(new PhotoStore(() => 'thumb').add([path])).rejects.toThrow('HEIC')
   } finally { await rm(dir, { recursive: true, force: true }) }
+})
+
+it('inspectHeic는 헤더 크기와 내장 HEIF 썸네일(회전 포함)을 본 이미지 풀 디코드 없이 꺼낸다', async () => {
+  const withThumb = await inspectHeic(await fixture('quad-thumb.heic'))
+  expect([withThumb.width, withThumb.height, withThumb.alpha]).toEqual([480, 640, false])
+  expect(withThumb.thumbnail).toBeDefined()
+  expect([withThumb.thumbnail!.width, withThumb.thumbnail!.height]).toEqual([240, 320])
+  const pixel = (x: number, y: number) => {
+    const t = withThumb.thumbnail!
+    return [...t.pixels.subarray((y * t.width + x) * 4, (y * t.width + x) * 4 + 4)]
+  }
+  // Orientation 6 rotated BGRA: TL blue (B>200, R<60), TR red (R>200, B<60), BR green (G>180)
+  expect(pixel(10, 10)[0]).toBeGreaterThan(200)
+  expect(pixel(10, 10)[2]).toBeLessThan(60)
+  expect(pixel(230, 10)[2]).toBeGreaterThan(200)
+  expect(pixel(230, 10)[0]).toBeLessThan(60)
+  expect(pixel(230, 310)[1]).toBeGreaterThan(180)
+
+  const noThumb = await inspectHeic(await fixture('quad-24mp.heic'))
+  expect([noThumb.width, noThumb.height, noThumb.thumbnail]).toEqual([5712, 4284, undefined])
+  await expect(inspectHeic(ftyp('heic', 'mif1'))).rejects.toThrow('HEIC')
+})
+
+it('내장 썸네일이 있는 HEIC는 불러올 때 풀 변환을 미루고 read·prefetch 시점에 변환한다', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'photokkumi-heic-lazy-'))
+  try {
+    const cache = join(dir, 'converted')
+    const p1 = join(dir, '1.heic'), p2 = join(dir, '2.heic')
+    const bytes = await fixture('quad-thumb.heic')
+    await writeFile(p1, bytes); await writeFile(p2, bytes)
+    const converted = PNG.sync.write(new PNG({ width: 480, height: 640 }))
+    let inspectCalls = 0, convertCalls = 0
+    const store = new PhotoStore(() => 'fallback-thumb', {
+      directory: cache,
+      inspect: async () => {
+        inspectCalls++
+        return { width: 480, height: 640, alpha: false, thumbnail: 'data:image/png;base64,fast' }
+      },
+      convert: async () => {
+        convertCalls++
+        return { bytes: converted, downscaled: false, thumbnail: 'data:image/png;base64,full' }
+      }
+    })
+
+    const list = await store.add([p1, p2])
+    expect(inspectCalls).toBe(2)
+    expect(convertCalls).toBe(0)
+    expect(list.map(item => item.thumbnail)).toEqual(['data:image/png;base64,fast', 'data:image/png;base64,fast'])
+
+    expect((await store.read(list[0].id)).bytes).toEqual(converted)
+    expect(convertCalls).toBe(1)
+
+    store.prefetch([list[1].id])
+    await new Promise(resolve => setTimeout(resolve, 40))
+    expect(convertCalls).toBe(2)
+    // Subsequent read hits cache without converting again.
+    expect((await store.read(list[1].id)).bytes).toEqual(converted)
+    expect(convertCalls).toBe(2)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

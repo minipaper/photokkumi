@@ -25,8 +25,10 @@ export function validMyTemplates(value: unknown): value is MyTemplate[] {
       && Array.isArray(layout.texts) && layout.texts.length <= MAX_TEXTS && layout.texts.every(validTextItem)
   })
 }
-export type TemplateFilter = 'all' | 'photo' | 'card' | 'mine'
-const FILTERS: [TemplateFilter, string][] = [['all', '전체'], ['photo', '사진형'], ['card', '카드뉴스'], ['mine', '내 템플릿']]
+export type TemplateFilter = 'all' | 'photo' | 'card' | 'cutout' | 'mine'
+const FILTERS: [TemplateFilter, string][] = [['all', '전체'], ['photo', '사진형'], ['card', '카드뉴스'], ['cutout', '누끼형'], ['mine', '내 템플릿']]
+/** 누끼형 (templates with 누끼 자리) are listed on their own, not under 사진형/카드뉴스. */
+export const filterTemplates = (filter: TemplateFilter) => THUMB_TEMPLATES.filter(item => filter === 'all' || (filter === 'cutout' ? !!item.slots?.length : !item.slots?.length && item.kind === filter))
 const PREVIEW = 104
 let previewIds = 0
 const previewId = () => `preview-${++previewIds}`
@@ -40,7 +42,7 @@ function TemplateCard({ template, theme, photo, current, disabled, onApply }: { 
       const node = canvas.current, context = node?.getContext('2d')
       if (!alive || !node || !context) return
       node.width = node.height = Math.round(PREVIEW * scale)
-      drawLayout(context, layout, template.kind === 'photo' ? photo ?? placeholderPhoto() : null, node.width)
+      drawLayout(context, layout, template.kind === 'photo' ? photo ?? placeholderPhoto() : null, node.width, undefined, template.slots)
     }).catch(() => undefined)
     return () => { alive = false }
   }, [template, theme, photo])
@@ -66,10 +68,10 @@ interface GalleryProps {
   onDeleteMine(id: string): void
 }
 export function TemplateGallery({ filter, onFilter, theme, current, ratio, photo, busy, mine, maxMine, onApply, onTheme, onSaveMine, onApplyMine, onDeleteMine }: GalleryProps) {
-  const shown = THUMB_TEMPLATES.filter(item => filter === 'all' || item.kind === filter)
+  const shown = filterTemplates(filter)
   const square = ratio === '1:1'
   return <section className="thumb-panel" aria-label="템플릿">
-    <div className="segmented four" role="radiogroup" aria-label="템플릿 종류">
+    <div className="segmented five" role="radiogroup" aria-label="템플릿 종류">
       {FILTERS.map(([value, label]) => <button key={value} role="radio" aria-checked={filter === value} onClick={() => onFilter(value)}>
         {label}{value === 'mine' && mine.length ? ` ${mine.length}` : ''}</button>)}
     </div>
@@ -91,7 +93,7 @@ export function TemplateGallery({ filter, onFilter, theme, current, ratio, photo
         {shown.map(item => <TemplateCard key={item.id} template={item} theme={theme} photo={photo} current={square && current === item.id} disabled={busy || !square} onApply={() => onApply(item)} />)}
       </div>
     </>}
-    <p className="hint">{filter === 'mine' ? '내 템플릿은 글자 내용과 캔버스 비율까지 그대로 불러오고, 지금 넣은 사진은 유지합니다.' : square ? '템플릿을 바꿔도 같은 자리의 글자(제목·머리말·부제…)와 사진은 그대로 옮겨 갑니다.' : '배경 탭에서 캔버스를 1:1로 바꾸면 고를 수 있습니다. 내 템플릿은 어느 비율에서나 됩니다.'}</p>
+    <p className="hint">{filter === 'mine' ? '내 템플릿은 글자 내용과 캔버스 비율까지 그대로 불러오고, 지금 넣은 사진은 유지합니다.' : filter === 'cutout' && square ? '점선 누끼 자리는 저장되지 않아요. 사진 누끼 넣기로 넣은 누끼가 자리에 맞춰 들어가고, 템플릿을 바꾸면 따라 옮겨 갑니다.' : square ? '템플릿을 바꿔도 같은 자리의 글자(제목·머리말·부제…)와 사진은 그대로 옮겨 갑니다.' : '배경 탭에서 캔버스를 1:1로 바꾸면 고를 수 있습니다. 내 템플릿은 어느 비율에서나 됩니다.'}</p>
   </section>
 }
 

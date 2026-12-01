@@ -1,6 +1,7 @@
 import { coverPlacement, cornerRadius, THUMB_SIZE, type ShapeItem, type ThumbBackground } from '../shared/shapes'
 import { arrangeTexts, attachShapes, carryContents, templateBase, templateColors, templateTexts, type ThumbTemplate } from '../shared/thumb-templates'
 import type { TextItem } from '../shared/text'
+import { fitInSlot, type TemplateSlot } from '../shared/thumb-slots'
 import { drawText, ensureTextFonts, withMeasuredSize } from './text'
 
 type Context2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
@@ -69,22 +70,47 @@ export async function layoutTemplate(template: ThumbTemplate, theme: string | un
   const base = templateBase(template, colors, keep, newId)
   const specs = templateTexts(template, colors, carryContents(currentTexts, template), newId)
   await ensureTextFonts(specs.map(spec => ({ style: spec.item.style }) as TextItem))
-  // Text wider than its area (a long carried-over title) shrinks to fit.
+  // Text wider than its area (a long carried-over title) or taller than its `maxH` (more lines, next to 누끼 자리) shrinks to fit.
   const measured = specs.map(({ item, anchor }) => {
     const first = withMeasuredSize(item)
-    if (first.width <= anchor.max) return first
-    return withMeasuredSize({ ...item, fontSize: Math.max(16, Math.floor(item.fontSize * anchor.max / first.width)) })
+    const ratio = Math.min(1, anchor.max / first.width, anchor.maxH ? anchor.maxH / first.height : 1)
+    if (ratio >= 1) return first
+    return withMeasuredSize({ ...item, fontSize: Math.max(16, Math.floor(item.fontSize * ratio)) })
   })
   const centers = arrangeTexts(specs.map(({ anchor }, index) => ({ anchor, width: measured[index].width, height: measured[index].height })))
   const texts = measured.map((item, index) => ({ ...item, ...centers[index] }) as TextItem)
   const shapes = attachShapes(template, base.shapes, new Map(texts.map(item => [item.slot!, item])))
   return { background: base.background, shapes, texts, template: template.id }
 }
+const SAMPLE_LOOKS = [{ ratio: [3, 4], body: '#f2b84b', lid: '#8a5a2b' }, { ratio: [1, 1], body: '#6cc3a0', lid: '#2f6f5a' }, { ratio: [4, 5], body: '#e98a8a', lid: '#8c3b47' }]
+/**
+ * Simple drawn jars standing in for cutouts in 누끼 자리 (template list previews only): fitted like a real cutout,
+ * with a rough version of the slot's default effect so the list shows what the template is for.
+ */
+export function drawSlotSamples(context: Context2D, slots: readonly TemplateSlot[]) {
+  slots.forEach((slot, index) => {
+    const look = SAMPLE_LOOKS[index % SAMPLE_LOOKS.length]
+    const place = fitInSlot({ width: look.ratio[0], height: look.ratio[1] }, slot)
+    const w = place.width * 0.8, h = place.height * 0.9, long = Math.max(w, h)
+    context.save()
+    context.translate(place.x, place.y); context.rotate(place.rotation * Math.PI / 180)
+    const top = place.height / 2 - h
+    if (slot.effect === 'ground') { context.fillStyle = 'rgba(0, 0, 0, 0.28)'; context.beginPath(); context.ellipse(0, place.height / 2, w * 0.48, w * 0.09, 0, 0, Math.PI * 2); context.fill() }
+    const jar = () => { context.beginPath(); context.roundRect(-w / 2, top + h * 0.16, w, h * 0.84, w * 0.18); context.roundRect(-w * 0.34, top, w * 0.68, h * 0.2, w * 0.06) }
+    if (slot.effect === 'shadow' || slot.effect === 'outline-shadow') { context.shadowColor = 'rgba(0, 0, 0, 0.35)'; context.shadowBlur = long * 0.04; context.shadowOffsetX = long * 0.015; context.shadowOffsetY = long * 0.03 }
+    if (slot.effect === 'outline' || slot.effect === 'outline-shadow') { jar(); context.strokeStyle = '#ffffff'; context.lineWidth = long * 0.08; context.lineJoin = 'round'; context.stroke(); context.shadowColor = 'transparent' }
+    jar(); context.fillStyle = look.body; context.fill()
+    context.shadowColor = 'transparent'
+    context.beginPath(); context.roundRect(-w * 0.34, top, w * 0.68, h * 0.2, w * 0.06); context.fillStyle = look.lid; context.fill()
+    context.beginPath(); context.roundRect(-w * 0.3, top + h * 0.42, w * 0.6, h * 0.24, w * 0.05); context.fillStyle = 'rgba(255, 255, 255, 0.85)'; context.fill()
+    context.restore()
+  })
+}
 /**
  * Draws a laid-out thumbnail into a `size` px square (template list previews and "내 템플릿" pictures).
  * A non-square canvas (`canvas`, default 1080 square) is fitted and centered on a neutral letterbox.
  */
-export function drawLayout(context: Context2D, layout: ThumbLayout, photo: ImageBitmap | null, size: number, canvas: { width: number; height: number } = { width: THUMB_SIZE, height: THUMB_SIZE }) {
+export function drawLayout(context: Context2D, layout: ThumbLayout, photo: ImageBitmap | null, size: number, canvas: { width: number; height: number } = { width: THUMB_SIZE, height: THUMB_SIZE }, samples?: readonly TemplateSlot[]) {
   const scale = size / Math.max(canvas.width, canvas.height)
   context.save()
   if (canvas.width !== canvas.height) { context.fillStyle = '#d5d9e0'; context.fillRect(0, 0, size, size) }
@@ -92,11 +118,15 @@ export function drawLayout(context: Context2D, layout: ThumbLayout, photo: Image
   context.scale(scale, scale)
   context.beginPath(); context.rect(0, 0, canvas.width, canvas.height); context.clip()
   drawBackground(context, layout.background, photo, canvas.width, canvas.height)
-  for (const item of [...layout.shapes, ...layout.texts]) {
+  const draw = (item: ShapeItem | TextItem) => {
     context.save()
     context.translate(item.x, item.y); context.rotate(item.rotation * Math.PI / 180)
     if ('kind' in item) drawShape(context, item); else drawText(context, item)
     context.restore()
   }
+  // Same order as the editor: shapes → (cutouts) → texts.
+  layout.shapes.forEach(draw)
+  if (samples) drawSlotSamples(context, samples)
+  layout.texts.forEach(draw)
   context.restore()
 }

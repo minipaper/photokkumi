@@ -13,9 +13,9 @@ const shape = (extra: Partial<ShapeItem> = {}): ShapeItem => ({ id: 's1', kind: 
 const text = (extra: Partial<TextItem> = {}): TextItem => ({ id: 't1', text: '안녕', fontSize: 100, style: { ...DEFAULT_TEXT_STYLE }, x: 500, y: 400, width: 200, height: 130, rotation: 0, ...extra })
 
 describe('썸네일 템플릿 목록', () => {
-  it('34개, ID가 겹치지 않고 사진형 약 70%·카드뉴스 약 30%이며 모든 값이 유효하다', () => {
-    expect(THUMB_TEMPLATES).toHaveLength(34)
-    expect(new Set(THUMB_TEMPLATES.map(item => item.id)).size).toBe(34)
+  it('42개, ID가 겹치지 않고 사진형 약 70%·카드뉴스 약 30%이며 모든 값이 유효하다', () => {
+    expect(THUMB_TEMPLATES).toHaveLength(42)
+    expect(new Set(THUMB_TEMPLATES.map(item => item.id)).size).toBe(42)
     const photo = THUMB_TEMPLATES.filter(item => item.kind === 'photo').length
     expect(photo / THUMB_TEMPLATES.length).toBeGreaterThanOrEqual(0.65)
     expect(photo / THUMB_TEMPLATES.length).toBeLessThanOrEqual(0.75)

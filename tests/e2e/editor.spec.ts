@@ -1717,7 +1717,7 @@ test('썸네일: 템플릿·편집 중 사진 배경·제목 유지 템플릿 �
   const saveThumb = page.getByRole('button', { name: '썸네일 저장' })
   await expect(saveThumb).toBeEnabled()
   await expect(page.getByRole('button', { name: '템플릿: NEW POST 왼쪽' })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByRole('button', { name: /^템플릿: / })).toHaveCount(34)
+  await expect(page.getByRole('button', { name: /^템플릿: / })).toHaveCount(42)
   await page.getByRole('radio', { name: '카드뉴스' }).click()
   await expect(page.getByRole('button', { name: /^템플릿: / })).toHaveCount(10)
   await page.getByRole('radio', { name: '전체' }).click()

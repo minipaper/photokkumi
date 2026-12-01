@@ -1,6 +1,7 @@
 import type { FontRef } from './fonts'
 import { THEME_SLOTS, palette, type Palette, type ShapeItem, type ThemeSlot, type ThumbBackground } from './shapes'
 import { DEFAULT_TEXT_STYLE, type TextAlign, type TextItem, type TextStyle } from './text'
+import type { TemplateSlot } from './thumb-slots'
 
 /** A color: '#rrggbb', or a theme slot that follows the color theme. */
 type Paint = string
@@ -15,11 +16,12 @@ interface TShape { ellipse?: true; x: number; y: number; w: number; h: number; f
 /**
  * Text in template space. `x` is the left edge, center or right edge depending on `align`.
  * A column of stacked texts starts at `top`; `v` makes that y the column's center or bottom instead, so it grows both ways or upward.
- * `after` puts the left edge `x` px after another slot (tags in a row). Text wider than `max` shrinks to fit.
+ * `after` puts the left edge `x` px after another slot (tags in a row). Text wider than `max` (or taller than `maxH`) shrinks to fit.
  */
 interface TText { slot: string; text: string; font: FontRef; size: number; bold?: boolean; color: Paint; align?: TextAlign; x: number; top: Top; v?: 'center' | 'bottom'
-  after?: string; max?: number; stroke?: [Paint, number]; box?: [Paint, number, boolean?]; shadow?: true; rot?: number }
-export interface ThumbTemplate { id: string; name: string; kind: 'photo' | 'card'; palette: string; bg: Paint; dim?: number; shapes: TShape[]; texts: TText[] }
+  after?: string; max?: number; maxH?: number; stroke?: [Paint, number]; box?: [Paint, number, boolean?]; shadow?: true; rot?: number }
+/** `slots`: 누끼 자리 (thumb-slots.ts) — boxes 사진 누끼 넣기 fills in order; such templates are listed under 누끼형. */
+export interface ThumbTemplate { id: string; name: string; kind: 'photo' | 'card'; palette: string; bg: Paint; dim?: number; shapes: TShape[]; texts: TText[]; slots?: TemplateSlot[] }
 
 const C = 540, L = 90
 const BG = '#2b2f38', INK = '#222222', GRAY = '#777777'
@@ -214,7 +216,70 @@ export const THUMB_TEMPLATES: readonly ThumbTemplate[] = [
     { x: 60, y: 60, w: 960, h: 960, op: 0, line: 'onAccent', lw: 6 }], texts: [
     T('kicker', KICK, P, 48, 'onAccent', C, 560, { v: 'center', bold: true, max: 840 }),
     T('title', '블로그\n썸네일', BH, 160, 'onAccent', C, g(16), { max: 860 }),
-    T('sub', SUB, P, 34, 'onAccent', C, g(30), { max: 840 })] }
+    T('sub', SUB, P, 34, 'onAccent', C, g(30), { max: 840 })] },
+
+  // 누끼형: places reserved for cutouts (사진 누끼 넣기 fills them in order). Texts keep clear of the slots (maxH caps tall carried titles).
+  { id: 's-hero', name: '제품 하나 크게', kind: 'card', palette: 'yellow', bg: 'soft', shapes: [
+    { ellipse: true, x: 210, y: 60, w: 660, h: 660, fill: 'accent', op: 90 },
+    { x: 330, y: 0, w: 420, h: 6, fill: 'accent', r: 50, attach: { slots: ['title'], edge: 'bottom', gap: 14 } }],
+  slots: [{ x: 200, y: 80, w: 680, h: 640, effect: 'ground', align: 'bottom' }], texts: [
+    T('kicker', '내돈내산 추천템', P, 40, 'accent', C, 760, { bold: true, max: 860 }),
+    T('title', '이거 하나면 끝', BH, 110, INK, C, g(6), { max: 900, maxH: 150 }),
+    T('sub', '직접 써 보고 고른 이유', P, 32, GRAY, C, g(30), { max: 860, maxH: 44 })] },
+  { id: 's-vs', name: '둘 나란히 비교', kind: 'card', palette: 'sky', bg: 'soft', shapes: [
+    { ellipse: true, x: 475, y: 470, w: 130, h: 130, fill: 'accent', line: '#ffffff', lw: 8, shadow: true }],
+  slots: [{ x: 50, y: 270, w: 410, h: 540, effect: 'outline-shadow' }, { x: 620, y: 270, w: 410, h: 540, effect: 'outline-shadow' }], texts: [
+    T('kicker', '고민될 땐 비교', P, 40, 'accent', C, 50, { bold: true, max: 900 }),
+    T('title', '뭐가 더 좋을까?', BH, 100, INK, C, g(4), { max: 960, maxH: 130 }),
+    T('vs', 'VS', BH, 60, 'onAccent', C, 535, { v: 'center', max: 110 }),
+    T('tag', 'A 제품', P, 32, 'onAccent', 255, 850, { align: 'center', bold: true, box: ['accent', 100], max: 400 }),
+    T('tag2', 'B 제품', P, 32, '#ffffff', 825, 850, { align: 'center', bold: true, box: [INK, 100], max: 400 }),
+    T('sub', '직접 써 보고 비교했어요', P, 30, GRAY, C, 1020, { v: 'bottom', max: 900 })] },
+  { id: 's-trio', name: '셋 겹쳐 놓기', kind: 'card', palette: 'pink', bg: 'accent', shapes: [
+    { ellipse: true, x: 190, y: 330, w: 700, h: 700, fill: '#ffffff', op: 22 }],
+  slots: [{ x: 330, y: 300, w: 420, h: 580, align: 'bottom', effect: 'outline-shadow', z: 2 },
+    { x: 70, y: 400, w: 330, h: 460, rot: -8, align: 'bottom', effect: 'outline-shadow', z: 0 },
+    { x: 680, y: 400, w: 330, h: 460, rot: 8, align: 'bottom', effect: 'outline-shadow', z: 1 }], texts: [
+    T('kicker', '요즘 빠져 있는', P, 40, 'onAccent', C, 60, { bold: true, max: 900 }),
+    T('title', '나의 최애템 3', BH, 110, 'onAccent', C, g(6), { max: 960, maxH: 140 }),
+    T('sub', '하나씩 자세히 소개할게요', P, 32, 'onAccent', C, 1030, { v: 'bottom', bold: true, max: 900, maxH: 44 })] },
+  { id: 's-food', name: '음식 + 큰 글자', kind: 'photo', palette: 'orange', bg: BG, dim: 45, shapes: [],
+    slots: [{ x: 140, y: 420, w: 800, h: 620, effect: 'ground', align: 'bottom' }], texts: [
+    T('kicker', '오늘 뭐 먹지?', 'jua', 56, 'accent', C, 50, { max: 900 }),
+    T('title', '인생 맛집', BH, 160, '#ffffff', C, g(0), { shadow: true, max: 980, maxH: 200 }),
+    T('sub', '서울 · 성수동', P, 34, '#ffffff', C, g(12), { bold: true, shadow: true, max: 900, maxH: 46 })] },
+  { id: 's-talk', name: '인물 + 말풍선', kind: 'photo', palette: 'green', bg: BG, dim: 15, shapes: [
+    { x: 50, y: 80, w: 560, h: 360, fill: '#ffffff', r: 14, shadow: true },
+    { ellipse: true, x: 450, y: 456, w: 56, h: 56, fill: '#ffffff', shadow: true },
+    { ellipse: true, x: 516, y: 522, w: 30, h: 30, fill: '#ffffff', shadow: true }],
+  slots: [{ x: 570, y: 280, w: 490, h: 800, effect: 'outline', align: 'bottom' }], texts: [
+    T('kicker', '이건 꼭 말해야 해', 'gaegu', 46, 'accent', 330, 260, { align: 'center', v: 'center', bold: true, max: 480 }),
+    T('title', '솔직하게\n말해 볼게요', 'jua', 86, INK, 330, g(6), { align: 'center', max: 480, maxH: 220 }),
+    T('sub', '@my_blog', P, 30, '#ffffff', 60, 1010, { v: 'bottom', bold: true, shadow: true, max: 480 })] },
+  { id: 's-side', name: '왼쪽 글 + 오른쪽 누끼', kind: 'photo', palette: 'purple', bg: BG, dim: 0, shapes: [
+    { x: 0, y: 0, w: 500, h: 1080, fill: 'accent', op: 94 }],
+  slots: [{ x: 530, y: 140, w: 520, h: 800, effect: 'outline-shadow' }], texts: [
+    T('kicker', '이번 주', P, 48, 'onAccent', 60, 540, { v: 'center', bold: true, max: 400 }),
+    T('title', '추천\n아이템', BH, 120, 'onAccent', 60, g(10), { max: 400, maxH: 600 }),
+    T('sub', '써 보고 고른 것만', P, 32, 'onAccent', 60, g(30), { max: 400 })] },
+  { id: 's-row3', name: '아래 줄지어 3개', kind: 'card', palette: 'mint', bg: '#f3f1ec', shapes: [
+    { x: 0, y: 640, w: 1080, h: 440, fill: 'soft' },
+    { x: 40, y: 940, w: 1000, h: 8, fill: 'accent', r: 50 }],
+  slots: [{ x: 40, y: 470, w: 320, h: 470, effect: 'ground', align: 'bottom' }, { x: 380, y: 470, w: 320, h: 470, effect: 'ground', align: 'bottom' },
+    { x: 720, y: 470, w: 320, h: 470, effect: 'ground', align: 'bottom' }], texts: [
+    T('kicker', 'BEST 3', P, 40, 'accent', C, 70, { bold: true, max: 900 }),
+    T('title', '이번 달 추천템', BH, 104, INK, C, g(6), { max: 960, maxH: 140 }),
+    T('sub', '자주 손이 가는 것만 모았어요', P, 32, GRAY, C, g(16), { max: 900, maxH: 44 }),
+    T('tag', '하나', P, 30, INK, 200, 1000, { align: 'center', bold: true, max: 300 }),
+    T('tag2', '둘', P, 30, INK, 540, 1000, { align: 'center', bold: true, max: 300 }),
+    T('tag3', '셋', P, 30, INK, 880, 1000, { align: 'center', bold: true, max: 300 })] },
+  { id: 's-badge', name: '원형 배지 + 누끼', kind: 'photo', palette: 'red', bg: BG, dim: 30, shapes: [
+    { ellipse: true, x: 190, y: 250, w: 700, h: 700, fill: '#ffffff', op: 92 },
+    { ellipse: true, x: 790, y: 210, w: 230, h: 230, fill: 'accent', shadow: true }],
+  slots: [{ x: 270, y: 320, w: 520, h: 560, effect: 'shadow' }], texts: [
+    T('title', '품절 대란 아이템', BH, 100, '#ffffff', C, 60, { shadow: true, max: 960, maxH: 140 }),
+    T('badge', 'BEST', BH, 60, 'onAccent', 905, 325, { align: 'center', v: 'center', rot: -10, max: 180 }),
+    T('sub', '직접 써 본 솔직 후기', P, 34, '#ffffff', C, 1030, { v: 'bottom', bold: true, shadow: true, max: 900 })] }
 ]
 export const templateById = (id: string | undefined) => THUMB_TEMPLATES.find(item => item.id === id)
 
@@ -248,10 +313,10 @@ export function templateTexts(template: ThumbTemplate, colors: Palette, contents
     const item = { id: newId(), slot: spec.slot, text: contents[spec.slot] ?? spec.text, fontSize: spec.size, style, rotation: spec.rot ?? 0, ...(Object.keys(themed).length ? { themed } : {}) }
     const align = spec.align ?? 'left'
     const max = spec.max ?? (align === 'left' ? 1010 - spec.x : align === 'right' ? spec.x - 70 : 960)
-    return { item, anchor: <TextAnchor>{ slot: spec.slot, x: spec.x, top: spec.top, v: spec.v, align, after: spec.after, max } }
+    return { item, anchor: <TextAnchor>{ slot: spec.slot, x: spec.x, top: spec.top, v: spec.v, align, after: spec.after, max, ...(spec.maxH ? { maxH: spec.maxH } : {}) } }
   })
 }
-export interface TextAnchor { slot: string; x: number; top: Top; v?: 'center' | 'bottom'; align: TextAlign; after?: string; max: number }
+export interface TextAnchor { slot: string; x: number; top: Top; v?: 'center' | 'bottom'; align: TextAlign; after?: string; max: number; maxH?: number }
 type Anchor = TextAnchor
 export interface TextBox { x: number; y: number; width: number; height: number }
 /**

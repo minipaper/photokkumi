@@ -9,6 +9,7 @@ import { MAX_SHAPES, SHAPE_STYLE_KEYS, validBackground, validShapeItem, type Pal
 import { thumbCanvasSize, validThumbRatio, type ThumbRatio } from './thumb-ratio'
 import { MAX_ANNOTATIONS, moveAnnotation, offsetAnnotation, validAnnotation, type AnnotationItem } from './annotations'
 import { MAX_EFFECT_LOOKS, normalizeEffect, stickerEffectKey, validStickerEffect, type StickerEffect } from './sticker-effects'
+import { fitStickersToSlots, orderSlotted, validSlotIndex, type TemplateSlot } from './thumb-slots'
 import { MAX_INPAINT_PATCHES, validBgRemoval, validDemoireEdit, validInpaintPatch, type BgRemoval, type DemoireEdit, type InpaintPatch } from './ai-edit'
 export const MAX_INSTANCES = 200
 export const MAX_DECODED_STICKER_PIXELS = 32_000_000
@@ -118,7 +119,8 @@ export function updateSelectedRegion(scene: Scene, effect: Pick<BlurRegion, 'sty
 const ordered = (stickers: StickerInstance[]) => stickers.map((item, index) => ({ ...item, zOrder: index }))
 export function addInstance(scene: Scene, item: StickerInstance): Scene {
   if (scene.stickers.length >= MAX_INSTANCES) throw new Error('사진 한 장에는 스티커를 최대 200개 배치할 수 있습니다.')
-  if (!validPlacement(item) || (item.effect !== undefined && !validStickerEffect(item.effect)) || allItems(scene).some(old => old.id === item.id)) throw new Error('잘못된 스티커 배치입니다.')
+  if (!validPlacement(item) || (item.effect !== undefined && !validStickerEffect(item.effect)) || !validSlotIndex(item.slot)
+    || (item.slot !== undefined && scene.stickers.some(old => old.slot === item.slot)) || allItems(scene).some(old => old.id === item.id)) throw new Error('잘못된 스티커 배치입니다.')
   const added: StickerInstance = item.effect ? { ...item, effect: normalizeEffect(item.effect) } : item
   const stickers = ordered([...scene.stickers, added])
   checkEffectLooks(stickers)
@@ -235,6 +237,20 @@ export function applyLayout(scene: Scene, layout: { background: ThumbBackground;
   return { ...scene, background: { ...layout.background }, shapes: layout.shapes, texts: layout.texts, template: layout.template, selectedId: null }
 }
 /**
+ * 누끼 자리 after a template switch (thumb-slots.ts `fitStickersToSlots`): slotted stickers move into the new template's
+ * slot of the same index or lose `slot`; empty slots take loose cutouts in z order. Combine with `applyLayout` for one undo step.
+ */
+export function fitSceneToSlots(scene: Scene, before: readonly TemplateSlot[] | undefined, after: readonly TemplateSlot[] | undefined): Scene {
+  if (!scene.stickers.some(item => item.slot !== undefined) && !after?.length) return scene
+  const stickers = ordered(fitStickersToSlots(scene.stickers, before, after))
+  checkEffectLooks(stickers)
+  return { ...scene, stickers }
+}
+/** Slotted stickers stacked back to front by their slot's `z` (after new cutouts were added to slots). */
+export function orderSceneSlots(scene: Scene, slots: readonly TemplateSlot[] | undefined): Scene {
+  return slots?.length ? { ...scene, stickers: ordered(orderSlotted(scene.stickers, slots)) } : scene
+}
+/**
  * Changes the thumbnail canvas ratio as one scene change. Every item keeps its size and its position relative to the
  * canvas center (shifted by half the size difference), so nothing jumps; items may end up partly outside (clipped).
  */
@@ -278,7 +294,11 @@ export function duplicateSelected(scene: Scene, id: string): Scene {
   const region = scene.regions.find(item => item.id === scene.selectedId)
   if (region) return addRegion(scene, { ...region, id, x: Math.min(65536, region.x + 20), y: Math.min(65536, region.y + 20) })
   const item = scene.stickers.find(item => item.id === scene.selectedId)
-  return item ? addInstance(scene, { ...item, id, x: Math.min(65536, item.x + 20), y: Math.min(65536, item.y + 20) }) : scene
+  if (!item) return scene
+  // A copy is a free sticker: one 누끼 자리 holds one sticker.
+  const copy: StickerInstance = { ...item, id, x: Math.min(65536, item.x + 20), y: Math.min(65536, item.y + 20) }
+  delete copy.slot
+  return addInstance(scene, copy)
 }
 export function removeSelected(scene: Scene): Scene {
   if (scene.texts.some(item => item.id === scene.selectedId)) {

@@ -49,8 +49,9 @@ export interface Placement {
 /**
  * `motion` is used only on a video (따라가기·움직이기): the item then moves by its keys (shared/motion.ts).
  * `effect` (outline / shadow, shared/sticker-effects.ts) is drawn under the sticker; width/height stay the sticker's own size.
+ * `slot` (thumbnail only): index of the current template's 누끼 자리 this sticker fills (shared/thumb-slots.ts); kept when moved by hand.
  */
-export interface StickerInstance extends Placement { id: string; assetId: string; zOrder: number; motion?: Motion; effect?: StickerEffect }
+export interface StickerInstance extends Placement { id: string; assetId: string; zOrder: number; motion?: Motion; effect?: StickerEffect; slot?: number }
 export type RegionStyle = 'blur' | 'mosaic' | 'solid' | 'tape'
 /** Elliptical or rectangular hidden area in logical photo pixels; (x, y) is the center, rotation in degrees. */
 export type RegionShape = 'ellipse' | 'rect'

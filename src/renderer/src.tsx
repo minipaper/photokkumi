@@ -8,7 +8,8 @@ import { PictureImport, openPicture, type OpenedPicture } from './PictureImport'
 import { CutoutImport, type CutoutItem } from './CutoutImport'
 import { bitmapPng, rgbaBitmap } from './cutout'
 import { CUTOUT_ASSET_PREFIX, CUTOUT_SESSION_PIXELS, cutoutName, cutoutPlacements, fitsCutoutBudget, isCutoutAssetId } from '../shared/cutout'
-import { EditorCanvas } from './EditorCanvas'
+import { EditorCanvas, type SlotHint } from './EditorCanvas'
+import { cutoutSlotPlaces, emptySlots } from '../shared/thumb-slots'
 import { GifMaker } from './GifMaker'
 import { StickerMaker } from './StickerMaker'
 import { EmoticonMaker } from './EmoticonMaker'
@@ -40,7 +41,7 @@ const validRegionEffect = (value: unknown): value is RegionEffect => {
   return !!v && typeof v === 'object' && REGION_STYLES.includes(v.style as RegionStyle) && typeof v.strength === 'number' && validStrength(v.strength)
     && ['ellipse', 'rect'].includes(v.shape as string) && (v.color === undefined || validRegionColor(v.color))
 }
-import { addAnnotation, addInpaintPatch, addInstance, addRegion, addShape, addText, applyLayout, applySavedLayout, applyTheme, setBackground, setThumbRatio, setBgRemoval, setDemoire, setFrame, updateAnnotation, updateSelectedShape, setStickerEffect, clearAnnotations, clearInpaintPatches, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
+import { addAnnotation, addInpaintPatch, addInstance, addRegion, addShape, addText, applyLayout, applySavedLayout, fitSceneToSlots, orderSceneSlots, applyTheme, setBackground, setThumbRatio, setBgRemoval, setDemoire, setFrame, updateAnnotation, updateSelectedShape, setStickerEffect, clearAnnotations, clearInpaintPatches, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
 import { DEFAULT_ANNOTATION_SETTINGS, moveAnnotation, validAnnotationDefaults, type AnnotationDefaults, type AnnotationItem, type AnnotationKind } from '../shared/annotations'
 import { AnnotationPanel } from './AnnotationPanel'
 import { AiPanel, type AiSubTab } from './AiPanel'
@@ -1619,9 +1620,18 @@ function App() {
     const ids = items.map(() => `${CUTOUT_ASSET_PREFIX}${crypto.randomUUID()}`)
     // Laid out in the 1080 square around the canvas center, whatever the ratio.
     const canvas = thumbCanvasSize(current.ratio), dx = (canvas.width - THUMB_SIZE) / 2, dy = (canvas.height - THUMB_SIZE) / 2
-    const places = cutoutPlacements(items.map(item => item.image), THUMB_SIZE, current.stickers.length).map(place => ({ ...place, x: place.x + dx, y: place.y + dy }))
-    let next = current
-    ids.forEach((assetId, index) => { next = addInstance(next, { id: crypto.randomUUID(), assetId, ...places[index], zOrder: 0 }) })
+    // A template with 누끼 자리 (1:1 only): the first cutouts fill its empty slots in order, the rest are staggered as usual.
+    const slots = (current.ratio ?? '1:1') === '1:1' ? templateById(current.template)?.slots : undefined
+    const slotted = cutoutSlotPlaces(items.map(item => item.image), current.stickers, slots)
+    const loose = items.filter((_, index) => !slotted[index])
+    const staggered = cutoutPlacements(loose.map(item => item.image), THUMB_SIZE, current.stickers.length).map(place => ({ ...place, x: place.x + dx, y: place.y + dy }))
+    let next = current, looseIndex = 0
+    ids.forEach((assetId, index) => {
+      const spot = slotted[index]
+      next = addInstance(next, spot ? { id: crypto.randomUUID(), assetId, ...spot.placement, zOrder: 0, slot: spot.slot, ...(spot.effect ? { effect: spot.effect } : {}) }
+        : { id: crypto.randomUUID(), assetId, ...staggered[looseIndex++], zOrder: 0 })
+    })
+    next = orderSceneSlots(next, slots)
     const created: DecodedAsset[] = []
     try {
       for (const [index, item] of items.entries()) created.push({ id: ids[index], name: cutoutName(item.photoName), width: item.image.width, height: item.image.height, mime: 'image/png', bitmap: await rgbaBitmap(item.image) })
@@ -1631,7 +1641,8 @@ function App() {
     editScene(next)
     setCutoutOpen(false)
     setThumbTab('deco')
-    setStatus(`누끼 ${created.length}개를 넣었습니다.${empty ? ` 피사체를 찾지 못한 사진 ${empty}장은 뺐습니다.` : ''} 스티커처럼 옮기고 크기·회전을 바꿀 수 있습니다.`)
+    const filled = slotted.filter(spot => spot).length
+    setStatus(`누끼 ${created.length}개를 넣었습니다.${filled ? ` ${filled}개는 누끼 자리에 맞췄습니다.` : ''}${empty ? ` 피사체를 찾지 못한 사진 ${empty}장은 뺐습니다.` : ''} 스티커처럼 옮기고 크기·회전을 바꿀 수 있습니다.`)
   }
   /** 라이브러리에 저장: the selected cutout goes through the same registration as 그림 가져오기 (category 누끼). */
   const saveCutoutToLibrary = () => run(async () => {
@@ -1651,8 +1662,12 @@ function App() {
     // Built-in templates are laid out for 1:1 only; the gallery is disabled in other ratios.
     if ((current.ratio ?? '1:1') !== '1:1') throw new Error('템플릿은 1:1에서 쓸 수 있습니다. 배경 탭에서 캔버스를 1:1로 바꾸세요.')
     const layout = await layoutTemplate(template, current.theme, current.background ?? DEFAULT_BACKGROUND, current.texts)
-    editScene(applyLayout(currentHistory.current.present, layout))
-    setStatus(`'${template.name}' 템플릿을 적용했습니다. 글자를 눌러 내용을 바꾸세요. 실행 취소(Ctrl+Z)로 되돌릴 수 있습니다.`)
+    const present = currentHistory.current.present
+    // Layout and 누끼 자리 in one undo step: slotted cutouts follow to the slot of the same index, loose cutouts fill empty slots.
+    const next = fitSceneToSlots(applyLayout(present, layout), templateById(present.template)?.slots, template.slots)
+    editScene(next)
+    const fitted = next.stickers.filter(item => item.slot !== undefined).length, free = (template.slots?.length ?? 0) - fitted
+    setStatus(`'${template.name}' 템플릿을 적용했습니다.${fitted ? ` 누끼 ${fitted}개를 자리에 맞췄습니다.` : ''}${free > 0 ? ` 빈 누끼 자리 ${free}곳은 저장되지 않으며, 사진 누끼 넣기로 채울 수 있습니다.` : ' 글자를 눌러 내용을 바꾸세요.'} 실행 취소(Ctrl+Z)로 되돌릴 수 있습니다.`)
   })
   /** 캔버스 비율: one undoable scene change; items keep their size and their place relative to the canvas center. */
   function changeRatio(ratio: ThumbRatio) {
@@ -1698,6 +1713,9 @@ function App() {
       if (live) liveEdit(next); else { commitLive(); editScene(setStickerEffect(currentHistory.current.present, effect)) }
     } catch (error) { setError(error instanceof Error ? error.message : String(error)) }
   }
+  // Empty 누끼 자리 of the current template, drawn only in the editor (1:1 canvas only, like templates).
+  const slotTemplate = mode === 'thumb' && thumbRatio === '1:1' ? templateById(scene.template) : undefined
+  const slotHints: SlotHint[] | undefined = slotTemplate?.slots && emptySlots(scene.stickers, slotTemplate.slots).map(index => ({ index, ...slotTemplate.slots![index] }))
   const thumbAccent = mode === 'thumb' ? (palette(scene.theme) ?? templateColors(templateById(scene.template) ?? THUMB_TEMPLATES[0], undefined)).accent : undefined
   const effectPanel = placement ? <StickerEffectPanel effect={placement.effect} accent={thumbAccent} busy={busy} onChange={changeStickerEffect} onCommit={commitLive} /> : null
   function storeMyTemplates(next: MyTemplate[]): boolean {
@@ -1729,7 +1747,9 @@ function App() {
     const fresh = <T extends { id: string }>(item: T): T => ({ ...item, id: crypto.randomUUID() })
     const layout = { ...template.layout, background: { ...template.layout.background, photoId: keep.photoId, zoom: keep.zoom, focusX: keep.focusX, focusY: keep.focusY },
       shapes: template.layout.shapes.map(fresh), texts: template.layout.texts.map(fresh) }
-    editScene(applySavedLayout(currentHistory.current.present, layout, template.ratio, template.theme))
+    const present = currentHistory.current.present, applied = applySavedLayout(present, layout, template.ratio, template.theme)
+    // A saved slot template (1:1) brings its 누끼 자리 back like the built-in one.
+    editScene((applied.ratio ?? '1:1') === '1:1' ? fitSceneToSlots(applied, templateById(present.template)?.slots, templateById(applied.template)?.slots) : applied)
     setStatus(`${template.name}을(를) 적용했습니다.`)
   })
   async function saveThumbCurrent(): Promise<boolean> {
@@ -2198,6 +2218,7 @@ function App() {
     <section className="workspace" hidden={mode === 'gif' || mode === 'maker' || mode === 'emoticon' || mode === 'collage' || mode === 'card'}>
       <div className="canvas-column">
         {mode === 'thumb' ? (photo ? <EditorCanvas key={photo.id} photo={photo} assets={assets.current} scene={scene} disabled={busy} onChange={(id, value) => change(value, id)} selectionTools={editTools}
+          slotHints={slotHints} onSlotClick={() => { if (!busy && scene.background) { commitLive(); setCutoutOpen(true) } }}
           onSelect={selectFromCanvas} info={<>썸네일 · {thumbSize.width} × {thumbSize.height} px · {thumbFormat === 'jpg' ? 'JPG' : 'PNG'} · <b className={dirty ? 'dirty' : ''}>{dirty ? '수정됨' : sessions.current.get(THUMB)?.saved ? '저장됨' : '새 썸네일'}</b></>} />
           : <div className="empty"><span>썸네일을 준비하는 중…</span></div>)
         : photo ? <EditorCanvas key={photo.id} photo={photo} assets={assets.current} scene={scene} disabled={busy} onChange={(id, value) => change(value, id)} selectionTools={editTools}

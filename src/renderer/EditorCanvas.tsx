@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Stage, Layer, Image as CanvasImage, Transformer, Group, Ellipse, Rect, Shape, Line, Circle } from 'react-konva'
+import { Stage, Layer, Image as CanvasImage, Transformer, Group, Ellipse, Rect, Shape, Line, Circle, Text } from 'react-konva'
 import type Konva from 'konva'
 import { isColorRegionStyle, type BlurRegion, type PhotoExif, type Placement, type RegionShape } from '../shared/model'
 import { buildRegionPatch, drawColorRegion, regionPath, regionKey, type RegionPatch } from './regions'
@@ -59,7 +59,12 @@ interface Props {
   eraserRadius?: number
   eraserStrokes?: readonly BrushStroke[]
   onAddEraserStroke?(stroke: BrushStroke): void
+  /** Empty 누끼 자리 of a thumbnail template (photo pixels): editor-only dashed boxes, never part of the scene or the saved image. */
+  slotHints?: readonly SlotHint[]
+  /** The label button of an empty slot was clicked (opens 사진 누끼 넣기). */
+  onSlotClick?(index: number): void
 }
+export interface SlotHint { index: number; x: number; y: number; w: number; h: number; rot?: number }
 type Point = { x: number; y: number }
 type Draft = { start: Point; end: Point; circle: boolean; client: Point; moved: boolean }
 type AnnotationDraft = { tool: AnnotationKind; start: Point; end: Point; circle: boolean; client: Point; moved: boolean }
@@ -108,7 +113,7 @@ function buildDraftAnnotation(
     }
   }
 }
-export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, annotationTool = null, onAddAnnotation, onUpdateAnnotation, selectionTools, crop, cropEdit, watermark, watermarkBitmap, exif, aiLayers, aiLayerVersion = 0, eraserMode: eraserRequested = false, eraserRadius = 32, eraserStrokes = [], onAddEraserStroke }: Props) {
+export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, annotationTool = null, onAddAnnotation, onUpdateAnnotation, selectionTools, crop, cropEdit, watermark, watermarkBitmap, exif, aiLayers, aiLayerVersion = 0, eraserMode: eraserRequested = false, eraserRadius = 32, eraserStrokes = [], onAddEraserStroke, slotHints, onSlotClick }: Props) {
   const drawMode = drawRequested && !cropEdit
   const eraserMode = eraserRequested && !drawMode && !cropEdit
   const annotationMode = !!annotationTool && !drawMode && !eraserMode && !cropEdit
@@ -601,6 +606,22 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     }
     return null
   }
+  /** A dashed box with a small `＋ 누끼 자리 n` button; sizes are in screen px so it reads the same at any zoom. */
+  const slotHint = (hint: SlotHint) => {
+    // Narrow on screen (small window, overlapping slots): a shorter label so neighbouring labels do not touch.
+    const compact = hint.w * scale < 150, unit = 1 / scale, pillW = (compact ? 84 : 118) * unit, pillH = 26 * unit, clickable = interactive && !!onSlotClick
+    const box = { x: -hint.w / 2, y: -hint.h / 2, width: hint.w, height: hint.h, cornerRadius: 10 * unit, listening: false }
+    return <Group key={`slot-${hint.index}`} name="slot-hint" x={mat.photoX - frame.x + hint.x + hint.w / 2} y={mat.photoY - frame.y + hint.y + hint.h / 2} rotation={hint.rot ?? 0}>
+      <Rect {...box} fill="rgba(255,255,255,0.12)" stroke="rgba(20,24,32,0.55)" strokeWidth={3.5 * unit} />
+      <Rect {...box} stroke="#ffffff" strokeWidth={1.6 * unit} dash={[8 * unit, 6 * unit]} />
+      <Group x={-pillW / 2} y={-pillH / 2} listening={clickable} onClick={() => onSlotClick?.(hint.index)} onTap={() => onSlotClick?.(hint.index)}
+        onMouseEnter={hoverCursor('pointer')} onMouseLeave={hoverCursor('')}>
+        <Rect width={pillW} height={pillH} cornerRadius={pillH / 2} fill="rgba(30,34,44,0.82)" stroke="#ffffff" strokeWidth={unit} />
+        <Text width={pillW} height={pillH} align="center" verticalAlign="middle" text={compact ? `＋ 자리 ${hint.index + 1}` : `＋ 누끼 자리 ${hint.index + 1}`} fontSize={12.5 * unit} fontStyle="bold" fill="#ffffff"
+          fontFamily={getComputedStyle(document.body).fontFamily} listening={false} />
+      </Group>
+    </Group>
+  }
   const cropTransformer = useRef<Konva.Transformer>(null)
   const cropBox = useRef<Konva.Rect>(null)
   const cropping = !!cropEdit
@@ -641,7 +662,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
       else if (eraserMode) startEraserDraft(event.nativeEvent)
       else if (annotationMode && (annotationTool?.tool === 'arrow' || annotationTool?.tool === 'callout')) startAnnotationDraft(event.nativeEvent)
     }}>
-    <div className={`canvas-frame${cropEdit ? ' cropping' : ''}`} data-testid="canvas-frame" data-scale={scale} data-pan-x={position.x} data-pan-y={position.y} data-frame={frameKey} style={{ cursor: panMode ? 'grab' : (drawMode || annotationMode || eraserMode) ? 'crosshair' : undefined }}>
+    <div className={`canvas-frame${cropEdit ? ' cropping' : ''}`} data-testid="canvas-frame" data-scale={scale} data-pan-x={position.x} data-pan-y={position.y} data-frame={frameKey} data-slot-hints={slotHints?.length ?? 0} style={{ cursor: panMode ? 'grab' : (drawMode || annotationMode || eraserMode) ? 'crosshair' : undefined }}>
       {toolbarAt && <div className="selection-bar" role="toolbar" aria-label="선택 항목 도구" style={{ left: toolbarAt.left, top: toolbarAt.top }}
         onMouseDown={event => event.stopPropagation()}>{selectionTools}</div>}
       <Stage ref={stage} width={viewport.width} height={viewport.height} x={position.x + pad} y={position.y + pad} scaleX={scale} scaleY={scale}
@@ -744,6 +765,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
           )}
         </Layer>
         <Layer ref={layer => { layer?.getNativeCanvasElement().setAttribute('data-testid', 'editor-overlay') }}>
+          {!cropEdit && slotHints?.map(slotHint)}
           {cropEdit && cropOverlay(cropEdit)}
           {annotationOverlay()}
           <Transformer ref={transformer} enabledAnchors={selectedRegion || selectedShape || selectedCallout ? ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'] : ['top-left', 'top-right', 'bottom-left', 'bottom-right']}

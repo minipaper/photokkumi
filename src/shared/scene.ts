@@ -330,6 +330,14 @@ export function clearTexts(scene: Scene): Scene {
 export function clearRegions(scene: Scene): Scene {
   return { ...scene, regions: [], selectedId: scene.regions.some(item => item.id === scene.selectedId) ? null : scene.selectedId }
 }
+/** Removes every shape of the thumbnail as one undoable step. */
+export function clearShapes(scene: Scene): Scene {
+  return { ...scene, shapes: [], selectedId: scene.shapes.some(item => item.id === scene.selectedId) ? null : scene.selectedId }
+}
+/** Removes every sticker and cutout of the scene as one undoable step. */
+export function clearStickers(scene: Scene): Scene {
+  return { ...scene, stickers: [], selectedId: scene.stickers.some(item => item.id === scene.selectedId) ? null : scene.selectedId }
+}
 export function reorderSelected(scene: Scene, direction: -1 | 1): Scene {
   const shapeIndex = scene.shapes.findIndex(item => item.id === scene.selectedId), shapeNext = shapeIndex + direction
   if (shapeIndex >= 0) {

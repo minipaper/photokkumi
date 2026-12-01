@@ -72,7 +72,8 @@ test.afterEach(async () => {
 
 const center = (slot: TemplateSlot) => [Math.round(slot.x + slot.w / 2), Math.round(slot.y + slot.h / 2)]
 
-test('누끼형 템플릿: 빈 자리 점선(저장 안 됨)·누끼 2개 자리 맞춤·템플릿 바꾸면 따라감·실행 취소', async () => {
+// 누끼형 템플릿 8종은 주석 처리로 임시 숨김(thumb-templates.ts / ThumbPanel.tsx). 재활성화 시 skip 해제.
+test.skip('누끼형 템플릿: 빈 자리 점선(저장 안 됨)·누끼 2개 자리 맞춤·템플릿 바꾸면 따라감·실행 취소', async () => {
   test.setTimeout(180_000)
   const trio = templateById('s-trio')!, vs = templateById('s-vs')!
   const model = makeSyntheticOrmbgOnnx()

@@ -218,6 +218,8 @@ export const THUMB_TEMPLATES: readonly ThumbTemplate[] = [
     T('title', '블로그\n썸네일', BH, 160, 'onAccent', C, g(16), { max: 860 }),
     T('sub', SUB, P, 34, 'onAccent', C, g(30), { max: 840 })] },
 
+  // 누끼형 8종: 사용자 피드백으로 임시 숨김 (다시 보이게 하려면 아래 블록 주석과 ThumbPanel.tsx의 FILTERS 주석을 해제).
+  /*
   // 누끼형: places reserved for cutouts (사진 누끼 넣기 fills them in order). Texts keep clear of the slots (maxH caps tall carried titles).
   { id: 's-hero', name: '제품 하나 크게', kind: 'card', palette: 'yellow', bg: 'soft', shapes: [
     { ellipse: true, x: 210, y: 60, w: 660, h: 660, fill: 'accent', op: 90 },
@@ -280,6 +282,7 @@ export const THUMB_TEMPLATES: readonly ThumbTemplate[] = [
     T('title', '품절 대란 아이템', BH, 100, '#ffffff', C, 60, { shadow: true, max: 960, maxH: 140 }),
     T('badge', 'BEST', BH, 60, 'onAccent', 905, 325, { align: 'center', v: 'center', rot: -10, max: 180 }),
     T('sub', '직접 써 본 솔직 후기', P, 34, '#ffffff', C, 1030, { v: 'bottom', bold: true, shadow: true, max: 900 })] }
+  */
 ]
 export const templateById = (id: string | undefined) => THUMB_TEMPLATES.find(item => item.id === id)
 

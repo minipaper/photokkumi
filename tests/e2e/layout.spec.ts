@@ -121,6 +121,9 @@ for (const [width, height] of SIZES) test(`모든 모드·탭 패널 정렬 검�
     await page.getByRole('button', { name: '세부 조정', exact: true }).click()
     await delay(800) // the effect layers bake in a worker; give the preview time to show them in the screenshots
     await check('thumb-sticker-effect')
+    await page.getByRole('radio', { name: /^도형/ }).click()
+    await page.getByRole('button', { name: '도형 넣기: 사각형' }).click()
+    await check('thumb-deco-shapes')
     await mode('사진 편집')
     await page.getByRole('tab', { name: '스티커', exact: true }).click()
     await page.getByRole('button', { name: '스티커 배치', exact: true }).click()

@@ -162,8 +162,17 @@ test('썸네일 사진 누끼 넣기: 모델 다운로드·대상 영역·2장 �
     await dialog.getByRole('button', { name: '썸네일에 넣기 (2개)' }).click()
     await expect(dialog).toBeHidden()
     await expect(page.getByRole('status')).toContainText('누끼 2개를 넣었습니다. 피사체를 찾지 못한 사진 1장은 뺐습니다.')
+    await expect(page.getByTestId('thumb-sticker-count')).toHaveText('2')
+    await expect(page.getByRole('button', { name: '누끼 1: 하나_누끼' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '누끼 2: 둘_누끼' })).toHaveAttribute('aria-pressed', 'true')
     const toLibrary = page.getByRole('button', { name: '라이브러리에 저장' })
     await expect(toLibrary).toBeVisible()
+
+    // Selecting via chip list switches selection; top toolbar shortcut button is also enabled.
+    await page.getByRole('button', { name: '누끼 1: 하나_누끼' }).click()
+    await expect(page.getByRole('button', { name: '누끼 1: 하나_누끼' })).toHaveAttribute('aria-pressed', 'true')
+    await page.getByRole('button', { name: '누끼 2: 둘_누끼' }).click()
+    await expect(page.getByRole('button', { name: '사진 누끼', exact: true })).toBeEnabled()
 
     // Undo removes both (one step), redo brings them back.
     await page.getByRole('button', { name: '실행 취소' }).click()

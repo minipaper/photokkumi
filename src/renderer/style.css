@@ -562,7 +562,14 @@ dialog.library-dialog { width: min(860px, 92vw); max-width: 92vw; max-height: 86
 .shape-add { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
 .shape-add button { height: 44px; padding: 0; display: grid; place-items: center; align-content: center; gap: 2px; font-size: 11px; color: var(--text); }
 .shape-add button svg { color: var(--accent); }
-aside .thumb-panel[aria-label=꾸미기] { flex: none; max-height: 52%; border-bottom: 1px solid var(--line); }
+.deco-subtabs { flex: none; padding: 8px 12px 6px; border-bottom: 1px solid var(--line); }
+.deco-subtabs .segmented button { padding: 0 4px; white-space: nowrap; }
+.thumb-placed { max-height: 56%; overflow-y: auto; scrollbar-width: thin; }
+.instance-list .shape-chip, .instance-list .cutout-chip { display: inline-flex; align-items: center; gap: 4px; }
+.shape-chip-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1px solid #00000033; flex: none; box-sizing: border-box; }
+.chip-badge { flex: none; padding: 0 4px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 10px; line-height: 15px; font-weight: 600; }
+.cutout-toggle { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+.cutout-toggle:hover:not(:disabled) { background: #e3dcff; border-color: var(--accent); }
 .show-photo { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .thumb-format { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
 .thumb-format select { height: 30px; }
@@ -583,8 +590,8 @@ aside .thumb-panel[aria-label=꾸미기] { flex: none; max-height: 52%; border-b
   .emoticon-size-label .label-short { display: inline; }
   .toolbar .emoticon-size-presets button { padding: 0 6px; }
   .emoticon-size-custom input[type=number] { width: 54px; }
-  .draw-toggle .label, .photo-open .label, .folder-open .label, .toolbar-mode .label, .toolbar-copy .label, .toolbar-save-next .label, .toolbar-save-png .label, .thumb-save .label { display: none; }
-  .draw-toggle .label-short, .photo-open .label-short, .folder-open .label-short, .toolbar-mode .label-short, .toolbar-copy .label-short, .toolbar-save-next .label-short, .toolbar-save-png .label-short, .thumb-save .label-short { display: inline; }
+  .draw-toggle .label, .cutout-toggle .label, .photo-open .label, .folder-open .label, .toolbar-mode .label, .toolbar-copy .label, .toolbar-save-next .label, .toolbar-save-png .label, .thumb-save .label { display: none; }
+  .draw-toggle .label-short, .cutout-toggle .label-short, .photo-open .label-short, .folder-open .label-short, .toolbar-mode .label-short, .toolbar-copy .label-short, .toolbar-save-next .label-short, .toolbar-save-png .label-short, .thumb-save .label-short { display: inline; }
   .text-fields .field-row .segmented.three { grid-template-columns: repeat(3, 24px); }
   .text-fields .color-label { display: none; }
   .text-fields .bold-toggle { width: 26px; }
@@ -932,7 +939,8 @@ dialog.emoticon-edit-dialog { width: min(320px, 90vw); padding: 14px; border: 1p
 /* 사진 누끼 넣기 (썸네일 꾸미기): photo strip → original with target box | result on checker → edge slider → actions. Only the photo strip scrolls. */
 .cutout-row { flex: none; display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .cutout-row button { flex: 1 1 auto; min-width: 0; }
-.cutout-row .cutout-open { display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--accent); font-weight: 600; }
+.cutout-row .cutout-open { height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.cutout-row .cutout-open:hover:not(:disabled) { background: #e3dcff; border-color: var(--accent); }
 dialog.cutout-dialog { width: min(780px, 94vw); max-width: 94vw; max-height: 94vh; padding: 14px 16px; overflow: hidden; --cutout-pane: clamp(130px, calc(94vh - 320px), 380px); }
 .cutout-import { display: flex; flex-direction: column; gap: 10px; }
 .cutout-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

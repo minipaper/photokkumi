@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { THUMB_TEMPLATES, arrangeTexts, templateById, templateColors, templateTexts } from '../src/shared/thumb-templates'
+import { THUMB_TEMPLATES, arrangeTexts, templateColors, templateTexts } from '../src/shared/thumb-templates'
 import { MAX_TEMPLATE_SLOTS, cutoutSlotPlaces, emptySlots, fitInSlot, fitStickersToSlots, orderSlotted, slotBounds, slotEffect, slotEffectFor, validSlotIndex, validTemplateSlot, type TemplateSlot } from '../src/shared/thumb-slots'
 import { addInstance, applyLayout, commitScene, duplicateSelected, emptyHistory, fitSceneToSlots, orderSceneSlots, removeSelected, undoScene, updateSelected, type Scene } from '../src/shared/scene'
 import { presetEffect } from '../src/shared/sticker-effects'
@@ -26,16 +26,11 @@ describe('누끼 자리 데이터', () => {
     expect([-1, 6, 1.5, '1', null].some(validSlotIndex)).toBe(false)
   })
 
-  it('누끼형 템플릿 8개: 모든 자리가 유효하고 1~3개이며 목록 필터는 누끼형에만 묶는다', () => {
+  it('누끼형 템플릿 8종은 주석 처리로 임시 숨김: 전체·사진형·카드뉴스 목록에 나오지 않는다', () => {
     const slotted = THUMB_TEMPLATES.filter(item => item.slots)
-    expect(slotted.map(item => item.id)).toEqual(['s-hero', 's-vs', 's-trio', 's-food', 's-talk', 's-side', 's-row3', 's-badge'])
-    for (const template of slotted) {
-      expect(template.slots!.length).toBeGreaterThanOrEqual(1)
-      expect(template.slots!.length).toBeLessThanOrEqual(3)
-      expect(template.slots!.every(validTemplateSlot)).toBe(true)
-    }
-    expect(filterTemplates('cutout')).toEqual(slotted)
-    expect(filterTemplates('all')).toHaveLength(42)
+    expect(slotted).toEqual([])
+    expect(filterTemplates('cutout')).toEqual([])
+    expect(filterTemplates('all')).toHaveLength(34)
     expect(filterTemplates('photo').some(item => item.slots)).toBe(false)
     expect(filterTemplates('card').some(item => item.slots)).toBe(false)
     expect(filterTemplates('photo')).toHaveLength(24)
@@ -181,7 +176,15 @@ describe('장면의 slot 필드', () => {
   })
 
   it('템플릿 바꾸기(배치 + 자리 맞춤)는 실행 취소 한 단계이고, 되돌리면 자리·효과·위치가 돌아온다', () => {
-    const trio = templateById('s-trio')!.slots!, vs = templateById('s-vs')!.slots!
+    const trio: TemplateSlot[] = [
+      { x: 330, y: 300, w: 420, h: 580, align: 'bottom', effect: 'outline-shadow', z: 2 },
+      { x: 70, y: 400, w: 330, h: 460, rot: -8, align: 'bottom', effect: 'outline-shadow', z: 0 },
+      { x: 680, y: 400, w: 330, h: 460, rot: 8, align: 'bottom', effect: 'outline-shadow', z: 1 }
+    ]
+    const vs: TemplateSlot[] = [
+      { x: 50, y: 270, w: 410, h: 540, effect: 'outline-shadow' },
+      { x: 620, y: 270, w: 410, h: 540, effect: 'outline-shadow' }
+    ]
     let scene: Scene = { ...base(), template: 's-trio' }
     for (const [index, item] of [cut('a'), cut('b')].entries()) {
       const place = cutoutSlotPlaces([item], scene.stickers, trio)[0]!

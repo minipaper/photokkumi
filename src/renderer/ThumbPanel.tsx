@@ -26,7 +26,13 @@ export function validMyTemplates(value: unknown): value is MyTemplate[] {
   })
 }
 export type TemplateFilter = 'all' | 'photo' | 'card' | 'cutout' | 'mine'
-const FILTERS: [TemplateFilter, string][] = [['all', '전체'], ['photo', '사진형'], ['card', '카드뉴스'], ['cutout', '누끼형'], ['mine', '내 템플릿']]
+const FILTERS: [TemplateFilter, string][] = [
+  ['all', '전체'],
+  ['photo', '사진형'],
+  ['card', '카드뉴스'],
+  // ['cutout', '누끼형'], // 누끼형 템플릿 임시 숨김 (thumb-templates.ts 주석과 함께 해제)
+  ['mine', '내 템플릿']
+]
 /** 누끼형 (templates with 누끼 자리) are listed on their own, not under 사진형/카드뉴스. */
 export const filterTemplates = (filter: TemplateFilter) => THUMB_TEMPLATES.filter(item => filter === 'all' || (filter === 'cutout' ? !!item.slots?.length : !item.slots?.length && item.kind === filter))
 const PREVIEW = 104
@@ -71,7 +77,8 @@ export function TemplateGallery({ filter, onFilter, theme, current, ratio, photo
   const shown = filterTemplates(filter)
   const square = ratio === '1:1'
   return <section className="thumb-panel" aria-label="템플릿">
-    <div className="segmented five" role="radiogroup" aria-label="템플릿 종류">
+    {/* 누끼형 임시 숨김으로 4칸 (재활성화 시 segmented five) */}
+    <div className="segmented four" role="radiogroup" aria-label="템플릿 종류">
       {FILTERS.map(([value, label]) => <button key={value} role="radio" aria-checked={filter === value} onClick={() => onFilter(value)}>
         {label}{value === 'mine' && mine.length ? ` ${mine.length}` : ''}</button>)}
     </div>
@@ -148,6 +155,15 @@ export function BackgroundPanel({ background, ratio, onRatio, photos, busy, onCh
 }
 
 export type ShapePreset = 'rect' | 'round' | 'ellipse' | 'frame' | 'line'
+/** Human-readable Korean name for a shape chip in the 꾸미기 > 도형 list. */
+export function shapeLabel(item: ShapeItem): string {
+  if (item.kind === 'ellipse') return '원'
+  if (item.fillOpacity === 0 && item.strokeWidth > 0) return '테두리'
+  const shortSide = Math.min(item.width, item.height), longSide = Math.max(item.width, item.height)
+  if (shortSide <= 24 && longSide >= shortSide * 4) return '선'
+  if (item.radius > 0) return '둥근 상자'
+  return '사각형'
+}
 const SHAPE_PRESETS: [ShapePreset, string, ReactNode][] = [
   ['rect', '사각형', <rect key="r" x="2.5" y="4" width="11" height="8" fill="currentColor" />],
   ['round', '둥근 상자', <rect key="r" x="2.5" y="4" width="11" height="8" rx="3" fill="currentColor" />],
@@ -156,24 +172,23 @@ const SHAPE_PRESETS: [ShapePreset, string, ReactNode][] = [
   ['line', '선', <rect key="r" x="1.5" y="7" width="13" height="2" fill="currentColor" />]
 ]
 interface ShapeProps {
+  shapes: ShapeItem[]
   shape: ShapeItem | null
-  count: number
   busy: boolean
   onAdd(preset: ShapePreset): void
+  onSelect(id: string): void
   onStyle(patch: Partial<ShapeStyle>, live?: boolean): void
   onCommit(): void
-  /** A sticker is selected: its own controls (children) replace the shape style fields. */
-  sticker?: boolean
+  onClear(): void
   children?: ReactNode
 }
-export function ShapePanel({ shape, count, busy, onAdd, onStyle, onCommit, sticker = false, children }: ShapeProps) {
+export function ShapePanel({ shapes, shape, busy, onAdd, onSelect, onStyle, onCommit, onClear, children }: ShapeProps) {
   const off = busy || !shape
-  return <section className="thumb-panel" aria-label="꾸미기">
+  return <section className="thumb-panel" aria-label="도형">
     <div className="shape-add" role="group" aria-label="도형 넣기">
-      {SHAPE_PRESETS.map(([preset, label, icon]) => <button key={preset} disabled={busy || count >= MAX_SHAPES} aria-label={`도형 넣기: ${label}`} title={label} onClick={() => onAdd(preset)}>
+      {SHAPE_PRESETS.map(([preset, label, icon]) => <button key={preset} disabled={busy || shapes.length >= MAX_SHAPES} aria-label={`도형 넣기: ${label}`} title={label} onClick={() => onAdd(preset)}>
         <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">{icon}</svg><span>{label}</span></button>)}
     </div>
-    {!sticker && <>
     <div className="region-fields text-fields" role="group" aria-label="도형 스타일">
       <label title="채우기 불투명도: 0이면 채우지 않음">채우기
         <ColorField label="채우기 색" value={shape?.fill ?? '#ffffff'} disabled={off} onLive={fill => onStyle({ fill }, true)} onCommit={onCommit} />
@@ -195,8 +210,22 @@ export function ShapePanel({ shape, count, busy, onAdd, onStyle, onCommit, stick
         </button>
       </label>
     </div>
-    <p className="hint">{shape ? '모서리 핸들로 가로·세로 크기를 따로 바꿉니다. 사진 위 도구 막대로 앞뒤 순서를 바꿀 수 있습니다.' : '도형을 넣거나 썸네일의 상자·테두리를 누르면 색과 모양을 바꿀 수 있습니다.'}</p>
-    </>}
-    {children}
+    <div className="pane-heading">
+      <h2>이 썸네일의 도형 <small><span data-testid="shape-count">{shapes.length}</span>/{MAX_SHAPES}</small></h2>
+      <button className="link" disabled={busy || !shapes.length} onClick={onClear}>모두 지우기</button>
+    </div>
+    {!!shapes.length && <div className="instance-list" aria-label="도형 목록">
+      {shapes.map((item, index) => {
+        const label = shapeLabel(item)
+        return <button key={item.id} className="shape-chip" disabled={busy} aria-pressed={shape?.id === item.id}
+          aria-label={`도형 ${index + 1}: ${label}`} onClick={() => onSelect(item.id)}>
+          <span className="shape-chip-dot" aria-hidden="true" style={item.fillOpacity > 0
+            ? { background: item.fill, opacity: Math.max(0.25, item.fillOpacity / 100) }
+            : { background: 'transparent', borderColor: item.strokeWidth > 0 ? item.stroke : 'var(--muted)', borderWidth: '2px' }} />
+          <span>{index + 1}. {label}</span>
+        </button>
+      })}
+    </div>}
+    {children ?? <p className="hint">{shape ? '모서리 핸들로 가로·세로 크기를 따로 바꿉니다. 사진 위 도구 막대로 앞뒤 순서를 바꿀 수 있습니다.' : '도형을 넣거나 위 목록·캔버스에서 상자·테두리를 누르면 색과 모양을 바꿀 수 있습니다.'}</p>}
   </section>
 }

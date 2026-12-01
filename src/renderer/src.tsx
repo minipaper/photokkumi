@@ -41,7 +41,7 @@ const validRegionEffect = (value: unknown): value is RegionEffect => {
   return !!v && typeof v === 'object' && REGION_STYLES.includes(v.style as RegionStyle) && typeof v.strength === 'number' && validStrength(v.strength)
     && ['ellipse', 'rect'].includes(v.shape as string) && (v.color === undefined || validRegionColor(v.color))
 }
-import { addAnnotation, addInpaintPatch, addInstance, addRegion, addShape, addText, applyLayout, applySavedLayout, fitSceneToSlots, orderSceneSlots, applyTheme, setBackground, setThumbRatio, setBgRemoval, setDemoire, setFrame, updateAnnotation, updateSelectedShape, setStickerEffect, clearAnnotations, clearInpaintPatches, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
+import { addAnnotation, addInpaintPatch, addInstance, addRegion, addShape, addText, applyLayout, applySavedLayout, fitSceneToSlots, orderSceneSlots, applyTheme, setBackground, setThumbRatio, setBgRemoval, setDemoire, setFrame, updateAnnotation, updateSelectedShape, setStickerEffect, clearAnnotations, clearInpaintPatches, clearRegions, clearShapes, clearStickers, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
 import { DEFAULT_ANNOTATION_SETTINGS, moveAnnotation, validAnnotationDefaults, type AnnotationDefaults, type AnnotationItem, type AnnotationKind } from '../shared/annotations'
 import { AnnotationPanel } from './AnnotationPanel'
 import { AiPanel, type AiSubTab } from './AiPanel'
@@ -207,6 +207,7 @@ function App() {
   const [mode, setMode] = useState<Mode>('photo')
   type ThumbTab = 'template' | 'background' | 'text' | 'deco'
   const [thumbTab, setThumbTab] = useState<ThumbTab>('template')
+  const [decoTab, setDecoTab] = useState<'stickers' | 'shapes'>('stickers')
   const [templateFilter, setTemplateFilter] = useState<TemplateFilter>('all')
   const [thumbFormat, setThumbFormat] = useState<'jpg' | 'png'>(() => loadPref('pk.thumbFormat', 'jpg', (value): value is 'jpg' | 'png' => value === 'jpg' || value === 'png'))
   const [myTemplates, setMyTemplates] = useState<MyTemplate[]>(() => loadPref('pk.thumbTemplates', [], validMyTemplates))
@@ -844,7 +845,17 @@ function App() {
   function selectFromCanvas(id: string | null) {
     selectInstance(id)
     const current = currentHistory.current.present
-    if (mode === 'thumb') { if (id) setThumbTab(current.texts.some(item => item.id === id) ? 'text' : 'deco'); return }
+    if (mode === 'thumb') {
+      if (id) {
+        if (current.texts.some(item => item.id === id)) setThumbTab('text')
+        else {
+          setThumbTab('deco')
+          if (current.shapes.some(item => item.id === id)) setDecoTab('shapes')
+          else if (current.stickers.some(item => item.id === id)) setDecoTab('stickers')
+        }
+      }
+      return
+    }
     if (!id || sideTab === 'adjust' || sideTab === 'frame') return
     if (current.texts.some(item => item.id === id)) setSideTab('text')
     else if ((current.annotations ?? []).some(item => item.id === id)) setSideTab('annotations')
@@ -1641,6 +1652,7 @@ function App() {
     editScene(next)
     setCutoutOpen(false)
     setThumbTab('deco')
+    setDecoTab('stickers')
     const filled = slotted.filter(spot => spot).length
     setStatus(`누끼 ${created.length}개를 넣었습니다.${filled ? ` ${filled}개는 누끼 자리에 맞췄습니다.` : ''}${empty ? ` 피사체를 찾지 못한 사진 ${empty}장은 뺐습니다.` : ''} 스티커처럼 옮기고 크기·회전을 바꿀 수 있습니다.`)
   }
@@ -1694,7 +1706,7 @@ function App() {
       fill: accent, fillOpacity: 100, stroke: '#ffffff', strokeWidth: 0, radius: 0, shadow: false }
     const shape: ShapeItem = preset === 'round' ? { ...base, radius: 15 } : preset === 'ellipse' ? { ...base, kind: 'ellipse', width: 360, height: 360 }
       : preset === 'frame' ? { ...base, width: 640, height: 640, fillOpacity: 0, strokeWidth: 10 } : preset === 'line' ? { ...base, width: 400, height: 8, fill: '#ffffff' } : base
-    try { editScene(addShape(current, shape)); setThumbTab('deco') }
+    try { editScene(addShape(current, shape)); setThumbTab('deco'); setDecoTab('shapes') }
     catch (value) { setError(value instanceof Error ? value.message : '도형을 넣을 수 없습니다.') }
   }
   function changeShapeStyle(patch: Partial<ShapeStyle>, live = false) {
@@ -2029,6 +2041,9 @@ function App() {
           <button className="text-toggle" aria-label="글자 넣기" disabled={busy || !photo} title="글자 넣기 (T)" onClick={() => void addTextItem()}>
             <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="M3 3.5h10M8 3.5v10"/></svg><span className="label"> 글자</span>
           </button>
+          <button className="cutout-toggle" aria-label="사진 누끼" disabled={busy || !scene.background} title="다른 사진의 피사체만 잘라 썸네일에 넣습니다 (내 PC의 AI로 처리)" onClick={() => { commitLive(); setCutoutOpen(true) }}>
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="5.2" r="2.4" /><path d="M3.5 13.5c.6-2.6 2.3-4 4.5-4s3.9 1.4 4.5 4" /><path d="M1.5 4V1.5H4M12 1.5h2.5V4M14.5 12v2.5H12M4 14.5H1.5V12" /></svg><span className="label"> 사진 누끼</span><span className="label-short"> 누끼</span>
+          </button>
         </div>
         <div className="toolbar-spacer" />
         <label className="thumb-format" title="블로그에는 JPG가 가볍습니다">형식
@@ -2241,7 +2256,7 @@ function App() {
           <button role="tab" aria-selected={thumbTab === 'template'} onClick={() => setThumbTab('template')}>템플릿</button>
           <button role="tab" aria-selected={thumbTab === 'background'} onClick={() => setThumbTab('background')}>배경</button>
           <button role="tab" aria-selected={thumbTab === 'text'} onClick={() => setThumbTab('text')}>글자{!!scene.texts.length && <span className="tab-count">{scene.texts.length}</span>}</button>
-          <button role="tab" aria-selected={thumbTab === 'deco'} onClick={() => setThumbTab('deco')}>꾸미기</button>
+          <button role="tab" aria-selected={thumbTab === 'deco'} onClick={() => setThumbTab('deco')}>꾸미기{!!(scene.shapes.length + scene.stickers.length) && <span className="tab-count">{scene.shapes.length + scene.stickers.length}</span>}</button>
         </div>
         {thumbTab === 'template' ? <TemplateGallery filter={templateFilter} onFilter={setTemplateFilter} theme={scene.theme} current={scene.template} ratio={thumbRatio} photo={thumbPhoto && scene.background?.photoId ? thumbPhoto : null}
           busy={busy} mine={myTemplates} maxMine={MAX_MY_TEMPLATES} onApply={template => void applyThumbTemplate(template)} onTheme={chooseTheme}
@@ -2249,13 +2264,42 @@ function App() {
         : thumbTab === 'background' ? <BackgroundPanel background={scene.background ?? DEFAULT_BACKGROUND} ratio={thumbRatio} onRatio={changeRatio} photos={photos} busy={busy} onChange={changeBackground} onCommit={commitLive} onOpenPhoto={() => void openThumbPhoto()} onRemovePhoto={removePhoto} />
         : thumbTab === 'text' ? textPanel
         : <>
-          <ShapePanel shape={shapeItem} count={scene.shapes.length} busy={busy} onAdd={addShapeItem} onStyle={changeShapeStyle} onCommit={commitLive} sticker={!!placement}>{shapeItem ? numericFields : effectPanel}</ShapePanel>
-          <div className="cutout-row" role="group" aria-label="사진 누끼">
-            <button className="cutout-open" disabled={busy || !scene.background} onClick={() => { commitLive(); setCutoutOpen(true) }} title="다른 사진의 피사체만 잘라 썸네일에 넣습니다 (내 PC의 AI로 처리)">
-              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="5.2" r="2.4" /><path d="M3.5 13.5c.6-2.6 2.3-4 4.5-4s3.9 1.4 4.5 4" /><path d="M1.5 4V1.5H4M12 1.5h2.5V4M14.5 12v2.5H12M4 14.5H1.5V12" /></svg>
-              사진 누끼 넣기</button>
+          <div className="deco-subtabs">
+            <div className="segmented" role="radiogroup" aria-label="꾸미기 종류">
+              <button role="radio" aria-checked={decoTab === 'stickers'} onClick={() => setDecoTab('stickers')}>누끼·스티커{!!scene.stickers.length && ` ${scene.stickers.length}`}</button>
+              <button role="radio" aria-checked={decoTab === 'shapes'} onClick={() => setDecoTab('shapes')}>도형{!!scene.shapes.length && ` ${scene.shapes.length}`}</button>
+            </div>
           </div>
-          <div className={`library-pane${dragging === 'stickers' ? ' drop-here' : ''}`} hidden={libraryOpen}><LibraryPanel {...libraryProps} mode="pick" onManage={() => setLibraryOpen(true)} /></div>
+          {decoTab === 'stickers' ? <>
+            <div className="cutout-row" role="group" aria-label="사진 누끼">
+              <button className="cutout-open" aria-label="사진 누끼 넣기" disabled={busy || !scene.background} onClick={() => { commitLive(); setCutoutOpen(true) }} title="다른 사진의 피사체만 잘라 썸네일에 넣습니다 (내 PC의 AI로 처리)">
+                <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="5.2" r="2.4" /><path d="M3.5 13.5c.6-2.6 2.3-4 4.5-4s3.9 1.4 4.5 4" /><path d="M1.5 4V1.5H4M12 1.5h2.5V4M14.5 12v2.5H12M4 14.5H1.5V12" /></svg>
+                ＋ 사진 누끼 넣기</button>
+            </div>
+            <div className={`library-pane${dragging === 'stickers' ? ' drop-here' : ''}`} hidden={libraryOpen}><LibraryPanel {...libraryProps} mode="pick" onManage={() => setLibraryOpen(true)} /></div>
+            <section className="placed thumb-placed" aria-label="올린 누끼·스티커">
+              <div className="pane-heading">
+                <h2>올린 누끼·스티커 <small><span data-testid="thumb-sticker-count">{scene.stickers.length}</span>/{MAX_INSTANCES}</small></h2>
+                <button className="link" disabled={busy || !scene.stickers.length} onClick={() => editScene(clearStickers(currentHistory.current.present))}>모두 지우기</button>
+              </div>
+              {!!scene.stickers.length && <div className="instance-list" aria-label="올린 누끼·스티커 목록">
+                {scene.stickers.map((item, index) => {
+                  const cutout = isCutoutAssetId(item.assetId)
+                  const name = assets.current.get(item.assetId)?.name ?? (cutout ? '누끼' : '스티커')
+                  return <button key={item.id} className={cutout ? 'cutout-chip' : undefined} disabled={busy}
+                    aria-label={`${cutout ? '누끼' : '스티커'} ${index + 1}: ${name}`} aria-pressed={scene.selectedId === item.id}
+                    onClick={() => selectInstance(item.id)}>
+                    {cutout && <span className="chip-badge" aria-hidden="true">누끼</span>}
+                    <span>{cutout ? name.replace(/_누끼$/, '') : `${index + 1}. ${name}`}</span>
+                  </button>
+                })}
+              </div>}
+              {placement ? <>{effectPanel}{numericFields}</> : <p className="hint">누끼나 스티커를 선택하면 흰 테두리·그림자 효과를 줄 수 있습니다. Delete로 삭제, 방향키 1px 이동.</p>}
+            </section>
+          </> : <ShapePanel shapes={scene.shapes} shape={shapeItem} busy={busy} onAdd={addShapeItem} onSelect={selectInstance} onStyle={changeShapeStyle} onCommit={commitLive}
+            onClear={() => editScene(clearShapes(currentHistory.current.present))}>
+            {shapeItem ? numericFields : <p className="hint">도형을 넣거나 위 목록·캔버스에서 상자·테두리를 누르면 색과 모양을 바꿀 수 있습니다. Delete로 삭제.</p>}
+          </ShapePanel>}
         </>}
         </> : <>
         <div className="side-tabs" role="tablist" aria-label="편집 패널">

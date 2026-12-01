@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest'
 import { THUMB_TEMPLATES, arrangeTexts, attachShapes, carryContents, templateBase, templateById, templateColors, templateTexts } from '../src/shared/thumb-templates'
 import { DEFAULT_BACKGROUND, PALETTES, palette, validBackground, validShapeItem, validThumbSaveRequest, type ShapeItem } from '../src/shared/shapes'
-import { addShape, addText, applyLayout, applyTheme, emptyHistory, removeSelected, reorderSelected, setBackground, updateSelected, updateSelectedShape, updateSelectedText } from '../src/shared/scene'
+import { addInstance, addShape, addText, applyLayout, applyTheme, clearShapes, clearStickers, emptyHistory, removeSelected, reorderSelected, setBackground, updateSelected, updateSelectedShape, updateSelectedText } from '../src/shared/scene'
 import { DEFAULT_TEXT_STYLE, validTextItem, type TextItem } from '../src/shared/text'
 import { bundledFont } from '../src/shared/fonts'
-import { validMyTemplates } from '../src/renderer/ThumbPanel'
+import { shapeLabel, validMyTemplates } from '../src/renderer/ThumbPanel'
 
 let counter = 0
 const id = () => `id${++counter}`
@@ -13,9 +13,9 @@ const shape = (extra: Partial<ShapeItem> = {}): ShapeItem => ({ id: 's1', kind: 
 const text = (extra: Partial<TextItem> = {}): TextItem => ({ id: 't1', text: '안녕', fontSize: 100, style: { ...DEFAULT_TEXT_STYLE }, x: 500, y: 400, width: 200, height: 130, rotation: 0, ...extra })
 
 describe('썸네일 템플릿 목록', () => {
-  it('42개, ID가 겹치지 않고 사진형 약 70%·카드뉴스 약 30%이며 모든 값이 유효하다', () => {
-    expect(THUMB_TEMPLATES).toHaveLength(42)
-    expect(new Set(THUMB_TEMPLATES.map(item => item.id)).size).toBe(42)
+  it('34개(누끼형 8종 주석 숨김), ID가 겹치지 않고 사진형 약 70%·카드뉴스 약 30%이며 모든 값이 유효하다', () => {
+    expect(THUMB_TEMPLATES).toHaveLength(34)
+    expect(new Set(THUMB_TEMPLATES.map(item => item.id)).size).toBe(34)
     const photo = THUMB_TEMPLATES.filter(item => item.kind === 'photo').length
     expect(photo / THUMB_TEMPLATES.length).toBeGreaterThanOrEqual(0.65)
     expect(photo / THUMB_TEMPLATES.length).toBeLessThanOrEqual(0.75)
@@ -127,6 +127,23 @@ describe('썸네일 장면', () => {
     expect(applied).toMatchObject({ stickers: [{ id: 'k' }], shapes: [{ id: 's1' }], texts: [{ id: 't1' }], template: 'p-newpost', selectedId: null })
     expect(() => applyLayout(scene, { background: { ...DEFAULT_BACKGROUND, dim: 95 }, shapes: [], texts: [] })).toThrow()
     expect(() => applyLayout(scene, { background: { ...DEFAULT_BACKGROUND }, shapes: [shape({ id: 'k' })], texts: [] })).toThrow()
+  })
+  it('도형·스티커 모두 지우기는 해당 레이어만 비우고 다른 레이어 선택은 유지하며, 도형 라벨을 구분한다', () => {
+    let scene = addShape(emptyHistory().present, shape({ id: 's1' }))
+    scene = addInstance(scene, { id: 'k1', assetId: 'cutout-1', x: 100, y: 100, width: 120, height: 120, rotation: 0, zOrder: 0 })
+    // Selected is k1: clearShapes leaves k1 selected, clearStickers clears selectedId.
+    const noShapes = clearShapes(scene)
+    expect(noShapes.shapes).toEqual([])
+    expect(noShapes.selectedId).toBe('k1')
+    const noStickers = clearStickers(scene)
+    expect(noStickers.stickers).toEqual([])
+    expect(noStickers.shapes).toHaveLength(1)
+    expect(noStickers.selectedId).toBeNull()
+    expect(shapeLabel(shape())).toBe('사각형')
+    expect(shapeLabel(shape({ radius: 15 }))).toBe('둥근 상자')
+    expect(shapeLabel(shape({ kind: 'ellipse' }))).toBe('원')
+    expect(shapeLabel(shape({ fillOpacity: 0, strokeWidth: 10 }))).toBe('테두리')
+    expect(shapeLabel(shape({ width: 400, height: 8 }))).toBe('선')
   })
 })
 

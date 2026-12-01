@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto'
 import type { ChildProcess } from 'node:child_process'
 import { PNG } from 'pngjs'
 import jpeg from 'jpeg-js'
+import { killTree, removeDir } from './process-cleanup'
 
 let app: ElectronApplication
 let page: Page
@@ -17,7 +18,7 @@ const errors: string[] = []
 // The child process is kept at launch: Playwright's app.process() returns undefined once the app is closed.
 const launched = new Map<ElectronApplication, ChildProcess>()
 const running = (child: ChildProcess) => child.exitCode === null && child.signalCode === null
-process.once('exit', () => { for (const child of launched.values()) if (running(child)) child.kill('SIGKILL') })
+process.once('exit', () => { for (const child of launched.values()) if (running(child)) killTree(child) })
 async function launchApp(extraArgs: string[] = [], extraEnv: Record<string, string> = {}) {
   const target = await electron.launch({ args: [resolve('out/main/index.js'), `--user-data-dir=${join(directory, 'profile')}`, ...extraArgs], env: { ...process.env, ELECTRON_RENDERER_URL: '', PHOTOKKUMI_DEFAULT_STICKERS: 'none', ...extraEnv } })
   launched.set(target, target.process())
@@ -30,7 +31,7 @@ async function closeApp(target: ElectronApplication) {
   if (child && running(child)) {
     const exited = new Promise<void>(done => child.once('exit', () => done()))
     await Promise.race([target.close().catch(() => undefined), delay(10_000)])
-    if (running(child)) child.kill('SIGKILL')
+    if (running(child)) killTree(child)
     await Promise.race([exited, delay(5_000)])
   } else if (!child) await target.close().catch(() => undefined)
   launched.delete(target)
@@ -126,7 +127,7 @@ test.afterEach(async () => {
     if (page && !page.isClosed()) await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy()))
     await closeApp(app)
   }
-  if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  await removeDir(directory)
   expect(errors).toEqual([])
 })
 

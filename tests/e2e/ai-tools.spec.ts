@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { PNG } from 'pngjs'
+import { removeDir, closeServer } from './process-cleanup'
 
 const hash = (bytes: Buffer | Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
@@ -200,10 +201,10 @@ test.afterEach(async () => {
     app = undefined
   }
   if (server) {
-    await new Promise<void>(resolve => server!.close(() => resolve()))
+    await closeServer(server!)
     server = undefined
   }
-  if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  await removeDir(directory)
   expect(errors).toEqual([])
 })
 

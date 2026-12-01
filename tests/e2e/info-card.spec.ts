@@ -1,9 +1,10 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdtemp, readFile, rm, readdir } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { ChildProcess } from 'node:child_process'
 import { PNG } from 'pngjs'
+import { killTree, removeDir } from './process-cleanup'
 
 let app: ElectronApplication
 let page: Page
@@ -11,7 +12,7 @@ let directory: string
 const errors: string[] = []
 const launched = new Map<ElectronApplication, ChildProcess>()
 const running = (child: ChildProcess) => child.exitCode === null && child.signalCode === null
-process.once('exit', () => { for (const child of launched.values()) if (running(child)) child.kill('SIGKILL') })
+process.once('exit', () => { for (const child of launched.values()) if (running(child)) killTree(child) })
 
 async function launchApp() {
   const target = await electron.launch({
@@ -28,7 +29,7 @@ async function closeApp(target: ElectronApplication) {
   if (child && running(child)) {
     const exited = new Promise<void>(done => child.once('exit', () => done()))
     await Promise.race([target.close().catch(() => undefined), delay(10_000)])
-    if (running(child)) child.kill('SIGKILL')
+    if (running(child)) killTree(child)
     await Promise.race([exited, delay(5_000)])
   } else if (!child) await target.close().catch(() => undefined)
   launched.delete(target)
@@ -79,7 +80,7 @@ test.afterEach(async () => {
     if (page && !page.isClosed()) await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy()))
     await closeApp(app)
   }
-  if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  await removeDir(directory)
   expect(errors).toEqual([])
 })
 

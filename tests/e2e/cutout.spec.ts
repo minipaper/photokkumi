@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { ChildProcess } from 'node:child_process'
@@ -8,6 +8,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import jpeg from 'jpeg-js'
 import { PNG } from 'pngjs'
 import { layoutProblems } from './layout-check'
+import { killTree, removeDir, closeServer } from './process-cleanup'
 
 // 사진 누끼 넣기 (썸네일): offline, with a tiny synthetic ORMBG model whose alpha is the pixel brightness (white = subject).
 // PHOTOKKUMI_CUTOUT_SHOTS=/dir saves screenshots (window size from PHOTOKKUMI_CUTOUT_SIZE, e.g. 760x580) for visual review.
@@ -55,17 +56,17 @@ async function closeApp(target: ElectronApplication) {
   if (child && running(child)) {
     const exited = new Promise<void>(done => child.once('exit', () => done()))
     await Promise.race([target.close().catch(() => undefined), delay(10_000)])
-    if (running(child)) child.kill('SIGKILL')
+    if (running(child)) killTree(child)
     await Promise.race([exited, delay(5_000)])
   }
   launched.delete(target)
 }
 test.beforeEach(async () => { directory = await mkdtemp(join(tmpdir(), 'pk-e2e-cutout-')) })
 test.afterEach(async () => {
-  for (const child of launched.values()) if (running(child)) child.kill('SIGKILL')
+  for (const child of launched.values()) if (running(child)) killTree(child)
   launched.clear()
-  if (server) { await new Promise<void>(done => server!.close(() => done())); server = undefined }
-  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  if (server) { await closeServer(server); server = undefined }
+  await removeDir(directory)
 })
 
 test('썸네일 사진 누끼 넣기: 모델 다운로드·대상 영역·2장 일괄·실행 취소/다시 실행·이동·1080 저장 픽셀·라이브러리에 저장', async () => {

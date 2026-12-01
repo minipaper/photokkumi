@@ -1,10 +1,11 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { ChildProcess } from 'node:child_process'
 import { PNG } from 'pngjs'
 import { layoutProblems } from './layout-check'
+import { killTree, removeDir } from './process-cleanup'
 
 // Walks every mode and side-panel tab at the three reference window sizes and runs the shared layout lint.
 // Set PHOTOKKUMI_LAYOUT_SHOTS=/some/dir to also save a screenshot of each stop (used for visual review).
@@ -19,7 +20,7 @@ async function closeApp(target: ElectronApplication) {
   if (child && running(child)) {
     const exited = new Promise<void>(done => child.once('exit', () => done()))
     await Promise.race([target.close().catch(() => undefined), delay(10_000)])
-    if (running(child)) child.kill('SIGKILL')
+    if (running(child)) killTree(child)
     await Promise.race([exited, delay(5_000)])
   } else if (!child) await target.close().catch(() => undefined)
   launched.delete(target)
@@ -41,8 +42,8 @@ test.beforeAll(async () => {
 })
 // Each test closes its app in `finally`; anything still running (timeout, interrupted run) is killed here.
 test.afterAll(async () => {
-  for (const child of launched.values()) if (running(child)) child.kill('SIGKILL')
-  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  for (const child of launched.values()) if (running(child)) killTree(child)
+  await removeDir(directory)
 })
 
 for (const [width, height] of SIZES) test(`모든 모드·탭 패널 정렬 검사 ${width}×${height}`, async () => {

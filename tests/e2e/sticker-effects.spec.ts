@@ -1,22 +1,23 @@
 import { test, expect, _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { ChildProcess } from 'node:child_process'
 import { PNG } from 'pngjs'
+import { killTree, removeDir } from './process-cleanup'
 
 // 스티커 효과 (docs/sticker-effects.md): 흰 테두리+그림자 on a thumbnail sticker, checked in the saved 1080 PNG.
 let directory: string
 const launched = new Map<ElectronApplication, ChildProcess>()
 const running = (child: ChildProcess) => child.exitCode === null && child.signalCode === null
 const delay = (ms: number) => new Promise<void>(done => setTimeout(done, ms))
-process.once('exit', () => { for (const child of launched.values()) if (running(child)) child.kill('SIGKILL') })
+process.once('exit', () => { for (const child of launched.values()) if (running(child)) killTree(child) })
 async function closeApp(target: ElectronApplication) {
   const child = launched.get(target)
   if (child && running(child)) {
     const exited = new Promise<void>(done => child.once('exit', () => done()))
     await Promise.race([target.close().catch(() => undefined), delay(10_000)])
-    if (running(child)) child.kill('SIGKILL')
+    if (running(child)) killTree(child)
     await Promise.race([exited, delay(5_000)])
   } else if (!child) await target.close().catch(() => undefined)
   launched.delete(target)
@@ -33,8 +34,8 @@ test.beforeAll(async () => {
   await writeFile(join(directory, '빨간 원.png'), makePng(360, 360, (x, y) => (x + 0.5 - 180) ** 2 + (y + 0.5 - 180) ** 2 <= 150 ** 2 ? [220, 30, 30, 255] : [0, 0, 0, 0]))
 })
 test.afterAll(async () => {
-  for (const child of launched.values()) if (running(child)) child.kill('SIGKILL')
-  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  for (const child of launched.values()) if (running(child)) killTree(child)
+  await removeDir(directory)
 })
 
 test('썸네일 스티커 흰 테두리+그림자: 저장 픽셀·확대와 무관·되돌리기', async () => {

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { ChildProcess } from 'node:child_process'
@@ -10,6 +10,7 @@ import { PNG } from 'pngjs'
 import { templateById } from '../../src/shared/thumb-templates'
 import { fitInSlot, type TemplateSlot } from '../../src/shared/thumb-slots'
 import { layoutProblems } from './layout-check'
+import { killTree, removeDir, closeServer } from './process-cleanup'
 
 // 누끼형 템플릿: offline, with the synthetic ORMBG model of cutout.spec.ts (alpha = brightness, white = subject).
 // PHOTOKKUMI_SLOT_SHOTS=/dir saves screenshots (window size from PHOTOKKUMI_SLOT_SIZE, e.g. 760x580) for visual review.
@@ -56,17 +57,17 @@ async function closeApp(target: ElectronApplication) {
   if (child && running(child)) {
     const exited = new Promise<void>(done => child.once('exit', () => done()))
     await Promise.race([target.close().catch(() => undefined), delay(10_000)])
-    if (running(child)) child.kill('SIGKILL')
+    if (running(child)) killTree(child)
     await Promise.race([exited, delay(5_000)])
   }
   launched.delete(target)
 }
 test.beforeEach(async () => { directory = await mkdtemp(join(tmpdir(), 'pk-e2e-slots-')) })
 test.afterEach(async () => {
-  for (const child of launched.values()) if (running(child)) child.kill('SIGKILL')
+  for (const child of launched.values()) if (running(child)) killTree(child)
   launched.clear()
-  if (server) { await new Promise<void>(done => server!.close(() => done())); server = undefined }
-  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
+  if (server) { await closeServer(server); server = undefined }
+  await removeDir(directory)
 })
 
 const center = (slot: TemplateSlot) => [Math.round(slot.x + slot.w / 2), Math.round(slot.y + slot.h / 2)]

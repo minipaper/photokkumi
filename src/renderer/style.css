@@ -336,6 +336,22 @@ button.disclosure { align-self: flex-start; height: auto; padding: 2px 0; border
 button.disclosure .chevron { font-size: 10px; transition: transform .12s; }
 button.disclosure[aria-expanded=true] .chevron { transform: rotate(90deg); }
 button.disclosure:hover { color: var(--text); background: none; }
+/* 스티커 효과 (흰 테두리·그림자): presets wrap onto as many rows as the font needs. */
+.sticker-effect { display: flex; flex-direction: column; gap: 6px; }
+.effect-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; font-weight: 700; }
+.effect-head button.disclosure { align-self: center; }
+.effect-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.effect-presets button { flex: 1 1 auto; height: 26px; padding: 0 8px; font-size: 12px; white-space: nowrap; }
+.effect-presets button[aria-checked=true] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.sticker-effect-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.sticker-effect-row select { flex: 0 1 170px; min-width: 0; height: 28px; }
+.effect-fields { grid-template-columns: minmax(0, 1fr); }
+.effect-fields > * { min-width: 0; }
+.effect-fields .slider-value { flex: none; min-width: 20px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.effect-colors { display: flex; align-items: center; gap: 5px; flex: none; }
+.effect-colors .swatch { width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid #00000033; flex: none; }
+.effect-colors .swatch[aria-checked=true] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.effect-colors input.color { width: 28px; height: 24px; }
 .region-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; overflow: hidden; }
 .region-panel .instance-list { max-height: 60px; }
 .region-panel .face-auto { flex: none; height: 30px; font-weight: 600; border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }

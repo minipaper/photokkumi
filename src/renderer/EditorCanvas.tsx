@@ -21,6 +21,7 @@ import type { WatermarkSettings } from '../shared/watermark'
 import { drawWatermark } from './watermark'
 import { frameLayout, isNoFrame, type FrameLayout } from '../shared/frame'
 import { drawFrameBackdrop, drawFrameText, roundedRectPath } from './frame-draw'
+import { useStickerEffects } from './sticker-effect-view'
 // A bundled vector cursor keeps the rotation affordance crisp at high DPI.
 const rotationCursor = `url("data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><g fill="none" stroke="white" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path d="M24 11a10 10 0 1 0 1 9M24 4v8h-8"/></g><g fill="none" stroke="#262b36" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M24 11a10 10 0 1 0 1 9M24 4v8h-8"/></g></svg>')}") 16 16, crosshair`
 interface Props {
@@ -140,6 +141,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   matRef.current = mat
   const area = useRef<HTMLDivElement>(null)
   const images = useRef(new Map<string, Konva.Node>())
+  const stickerEffect = useStickerEffects(scene.stickers, assets, images)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [annotationDraft, setAnnotationDraft] = useState<AnnotationDraft | null>(null)
   const [annotationLive, setAnnotationLive] = useState<AnnotationItem | null>(null)
@@ -684,7 +686,8 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
             })}
             {scene.regions.map(regionNode)}
             {scene.shapes.map(shapeNode)}
-            {scene.stickers.map(placement => <CanvasImage key={placement.id}
+            {scene.stickers.map(placement => [placement.effect && <Shape key={`${placement.id}-effect`} listening={false} sceneFunc={context => stickerEffect(context._context, placement)} />,
+              <CanvasImage key={placement.id}
               ref={node => { if (node) images.current.set(placement.id, node); else images.current.delete(placement.id) }}
               image={assets.get(placement.assetId)?.bitmap}
               x={placement.x} y={placement.y} width={placement.width} height={placement.height}
@@ -693,7 +696,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
               onMouseDown={() => onSelect(placement.id)} onTouchStart={() => onSelect(placement.id)}
               onDragStart={() => { onSelect(placement.id); setMoving(placement.id) }} onTransformStart={() => setMoving(placement.id)}
               onDragEnd={event => { setMoving(null); onChange(placement.id, { ...placement, x: event.target.x(), y: event.target.y() }) }}
-              onTransformEnd={() => transformEnd(placement.id)} />)}
+              onTransformEnd={() => transformEnd(placement.id)} />])}
             {orderedAnnotations.map(annotationNode)}
             {scene.texts.map(textNode)}
             {draft?.moved && (() => {

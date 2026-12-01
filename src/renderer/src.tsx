@@ -1661,7 +1661,7 @@ function App() {
     if ((current.ratio ?? '1:1') === ratio) return
     editScene(setThumbRatio(current, ratio))
     const size = thumbCanvasSize(ratio)
-    setStatus(`캔버스를 ${ratio}(${size.width} × ${size.height})로 바꿨습니다.${ratio === '1:1' ? '' : ' 템플릿은 1:1에서만 쓸 수 있습니다.'} 실행 취소(Ctrl+Z)로 되돌릴 수 있습니다.`)
+    setStatus(`캔버스 ${ratio} · ${size.width} × ${size.height}${ratio === '1:1' ? '' : ' · 템플릿은 1:1에서만'} · 되돌리기 Ctrl+Z`)
   }
   function chooseTheme(id: string | undefined) {
     commitLive()

@@ -99,6 +99,16 @@ for (const [width, height] of SIZES) test(`모든 모드·탭 패널 정렬 검�
     await mode('사진 합치기'); await tabs('합치기 방식', 'collage')
     await mode('동영상'); await check('video')
     await mode('썸네일 만들기'); await tabs('썸네일 패널', 'thumb')
+    // 캔버스 비율 16:9: the template tab shows the 1:1-only hint over the disabled list.
+    const ratios = page.getByRole('radiogroup', { name: '캔버스 비율', exact: true })
+    await page.getByRole('tab', { name: '배경', exact: true }).click()
+    await ratios.getByRole('radio', { name: '16:9', exact: true }).click()
+    await page.getByRole('tab', { name: '템플릿', exact: true }).click()
+    await expect(page.getByRole('note')).toBeVisible()
+    await check('thumb-template-16x9')
+    await page.getByRole('tab', { name: '배경', exact: true }).click()
+    await ratios.getByRole('radio', { name: '1:1', exact: true }).click()
+    await page.getByRole('tab', { name: '꾸미기', exact: true }).click()
     // 스티커 효과: a placed sticker with 흰 테두리+그림자 and the detail rows open (썸네일 꾸미기, then the photo editor).
     await select([join(directory, '스티커.png')])
     await page.getByRole('button', { name: '스티커 관리', exact: true }).click()

@@ -86,12 +86,12 @@ export function TemplateGallery({ filter, onFilter, theme, current, ratio, photo
         <button className="remove" disabled={busy} aria-label={`${item.name} 삭제`} title="내 템플릿 삭제" onClick={() => onDeleteMine(item.id)}>×</button>
       </div>)}
     </div> : <>
-      {!square && <p className="ratio-note" role="note">템플릿은 1:1에서 쓸 수 있어요. 지금은 {ratio} 빈 캔버스라 배경·글자·꾸미기로 자유롭게 배치하세요.</p>}
+      {!square && <p className="ratio-note" role="note">템플릿은 1:1에서 쓸 수 있어요. 지금은 {ratio} 빈 캔버스예요.</p>}
       <div className={`template-grid${square ? '' : ' off'}`} aria-label="템플릿 목록">
         {shown.map(item => <TemplateCard key={item.id} template={item} theme={theme} photo={photo} current={square && current === item.id} disabled={busy || !square} onApply={() => onApply(item)} />)}
       </div>
     </>}
-    <p className="hint">{filter === 'mine' ? '내 템플릿은 글자 내용과 캔버스 비율까지 그대로 불러오고, 지금 넣은 사진은 유지합니다.' : square ? '템플릿을 바꿔도 같은 자리의 글자(제목·머리말·부제…)와 사진은 그대로 옮겨 갑니다.' : '배경 탭에서 1:1로 바꾸면 템플릿을 고를 수 있습니다. 내 템플릿은 어느 비율에서나 됩니다.'}</p>
+    <p className="hint">{filter === 'mine' ? '내 템플릿은 글자 내용과 캔버스 비율까지 그대로 불러오고, 지금 넣은 사진은 유지합니다.' : square ? '템플릿을 바꿔도 같은 자리의 글자(제목·머리말·부제…)와 사진은 그대로 옮겨 갑니다.' : '배경 탭에서 캔버스를 1:1로 바꾸면 고를 수 있습니다. 내 템플릿은 어느 비율에서나 됩니다.'}</p>
   </section>
 }
 

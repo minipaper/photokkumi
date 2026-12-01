@@ -5,6 +5,9 @@ import { isColorRegionStyle, REGION_COLORS, REGION_STYLE_LABELS, REGION_STYLES, 
 import type { LibrarySticker, StickerMetadata } from '../shared/library'
 import { LibraryPanel } from './LibraryPanel'
 import { PictureImport, openPicture, type OpenedPicture } from './PictureImport'
+import { CutoutImport, type CutoutItem } from './CutoutImport'
+import { bitmapPng, rgbaBitmap } from './cutout'
+import { CUTOUT_ASSET_PREFIX, CUTOUT_SESSION_PIXELS, cutoutName, cutoutPlacements, fitsCutoutBudget, isCutoutAssetId } from '../shared/cutout'
 import { EditorCanvas } from './EditorCanvas'
 import { GifMaker } from './GifMaker'
 import { StickerMaker } from './StickerMaker'
@@ -89,6 +92,8 @@ const THUMB = THUMB_SESSION_ID
 const PHOTO_DRAG_MIME = 'application/x-photokkumi-photo'
 const blobUrl = (blob: Blob) => new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result as string); reader.onerror = () => reject(new Error('미리보기를 만들 수 없습니다.')); reader.readAsDataURL(blob) })
 interface DecodedAsset extends Omit<ImageAsset, 'bytes'> { bitmap: ImageBitmap }
+/** Decoded library stickers count against MAX_DECODED_STICKER_PIXELS; session cutouts have their own budget (shared/cutout.ts). */
+const libraryPixels = (map: ReadonlyMap<string, DecodedAsset>) => [...map.values()].reduce((sum, item) => isCutoutAssetId(item.id) ? sum : sum + item.width * item.height, 0)
 async function decode(asset: ImageAsset): Promise<DecodedAsset> {
   const bitmap = await createImageBitmap(new Blob([new Uint8Array(asset.bytes)], { type: asset.mime }), { imageOrientation: 'from-image' })
   if (bitmap.width !== asset.width || bitmap.height !== asset.height) {
@@ -300,6 +305,7 @@ function App() {
     if (!closeRequest || busy) return
     switchDialog.current?.close(); setPendingPhoto(null)
     libraryDialog.current?.close(); setLibraryOpen(false)
+    setCutoutOpen(false)
     if (!anyDirty) {
       void resolveClose('close').catch(value => setError(String(value)))
     } else if (!closeDialog.current?.open) closeDialog.current?.showModal()
@@ -317,6 +323,15 @@ function App() {
   const [libraryNotice, setLibraryNotice] = useState('')
   useEffect(() => () => picture?.bitmap.close(), [picture])
   useEffect(() => { if (!libraryOpen) { setPicture(null); setLibraryNotice('') } }, [libraryOpen])
+  // 사진 누끼 넣기 (thumbnail 꾸미기): a modal that lives only while open; its cached mattes go with it.
+  const [cutoutOpen, setCutoutOpen] = useState(false)
+  const cutoutDialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = cutoutDialog.current
+    if (cutoutOpen && dialog && !dialog.open) dialog.showModal()
+    if (!cutoutOpen && dialog?.open) dialog.close()
+  }, [cutoutOpen])
+  useEffect(() => { if (mode !== 'thumb') setCutoutOpen(false) }, [mode])
   useEffect(() => () => {
     rawPhoto?.bitmap.close()
     const cached = turnCache.current
@@ -384,7 +399,7 @@ function App() {
           if (watermarkStickerRef.current === id) setWatermarkBitmap(existing.bitmap)
           return existing.bitmap
         }
-        const total = [...assets.current.values()].reduce((sum, item) => sum + item.width * item.height, 0)
+        const total = libraryPixels(assets.current)
         if (total + result.value.width * result.value.height > MAX_DECODED_STICKER_PIXELS) return null
         const decoded = await decode(result.value)
         assets.current.set(id, decoded)
@@ -419,7 +434,8 @@ function App() {
     if (!id) return
     const session = sessions.current.get(id)!
     const wmId = watermarkStickerRef.current
-    const ids = [...new Set([...sessionAssets(session), ...(wmId && assets.current.has(wmId) ? [wmId] : [])])]
+    // Session cutouts are not library stickers: main never sees their ids.
+    const ids = [...new Set([...sessionAssets(session).filter(item => !isCutoutAssetId(item)), ...(wmId && assets.current.has(wmId) ? [wmId] : [])])]
     const result = await window.photokkumi.setStickerReferences(id, ids)
     if (!result.ok) throw new Error(result.error)
   }
@@ -971,7 +987,7 @@ function App() {
       if (currentHistory.current.present.stickers.length >= MAX_INSTANCES) throw new Error('사진 한 장에는 스티커를 최대 200개 배치할 수 있습니다.')
       let decoded = assets.current.get(asset.id)
       if (!decoded) {
-        const total = [...assets.current.values()].reduce((sum, item) => sum + item.width * item.height, 0)
+        const total = libraryPixels(assets.current)
         if (total + asset.width * asset.height > MAX_DECODED_STICKER_PIXELS) throw new Error('스티커 이미지 메모리 한도입니다. 배치·실행취소 이력을 비운 뒤 다시 시도하세요.')
         decoded = await decode(asset)
         assets.current.set(asset.id, decoded)
@@ -992,7 +1008,7 @@ function App() {
     if (cached) return cached
     const result = await window.photokkumi.useSticker(id)
     if (!result.ok) throw new Error(result.error)
-    const total = [...assets.current.values()].reduce((sum, item) => sum + item.width * item.height, 0)
+    const total = libraryPixels(assets.current)
     if (total + result.value.width * result.value.height > MAX_DECODED_STICKER_PIXELS) throw new Error('스티커 이미지 메모리 한도입니다. 사진 편집의 배치·실행취소 이력을 비운 뒤 다시 시도하세요.')
     const decoded = await decode(result.value)
     assets.current.set(id, decoded)
@@ -1566,6 +1582,57 @@ function App() {
     if (added) { changeBackground({ photoId: added.id, zoom: 100, focusX: 50, focusY: 50, hidePhoto: undefined }); setStatus(`${added.name}을(를) 배경에 넣었습니다. 배경 탭에서 확대·위치·어둡게를 조절하세요.`) }
     else setStatus('이미 열린 사진입니다. 배경 탭의 사진 목록에서 고르세요.')
   })
+  // ---- 사진 누끼 넣기 ----
+  /** A photo from the list decoded as opened (EXIF applied, no editor turn), the same pixels the background uses. */
+  const readCutoutPhoto = useCallback(async (id: string) => {
+    const result = await window.photokkumi.readPhoto(id)
+    if (!result.ok) throw new Error(result.error)
+    return (await decode(result.value)).bitmap
+  }, [])
+  async function openCutoutPhotos(): Promise<string[]> {
+    const before = new Set(photosRef.current.map(item => item.id))
+    const result = await importPhotos(() => window.photokkumi.choosePhotos())
+    if (!result.ok) throw new Error(result.error)
+    if (!result.value) return []
+    await acceptBatch(result.value, [])
+    return result.value.filter(item => !before.has(item.id)).map(item => item.id)
+  }
+  /** Adds the cutouts as session-only sticker assets and places them in one undo step. */
+  async function insertCutouts(items: CutoutItem[], empty: number) {
+    if (activeId.current !== THUMB) throw new Error('썸네일 만들기에서만 누끼를 넣을 수 있습니다.')
+    const current = currentHistory.current.present
+    if (current.stickers.length + items.length > MAX_INSTANCES) throw new Error(`스티커·누끼는 최대 ${MAX_INSTANCES}개까지 넣을 수 있습니다.`)
+    if (!fitsCutoutBudget(assets.current.values(), items.map(item => item.image))) {
+      throw new Error(`누끼 메모리 한도(${(CUTOUT_SESSION_PIXELS / 10_000).toLocaleString('ko-KR')}만 화소)를 넘습니다. 지운 누끼도 실행 취소 기록에 남아 있는 동안은 메모리를 씁니다. 썸네일을 저장하고 앱을 다시 시작해 주세요.`)
+    }
+    // The scene is built first (it may refuse); bitmaps are made only for a scene that will be committed.
+    const ids = items.map(() => `${CUTOUT_ASSET_PREFIX}${crypto.randomUUID()}`)
+    const places = cutoutPlacements(items.map(item => item.image), THUMB_SIZE, current.stickers.length)
+    let next = current
+    ids.forEach((assetId, index) => { next = addInstance(next, { id: crypto.randomUUID(), assetId, ...places[index], zOrder: 0 }) })
+    const created: DecodedAsset[] = []
+    try {
+      for (const [index, item] of items.entries()) created.push({ id: ids[index], name: cutoutName(item.photoName), width: item.image.width, height: item.image.height, mime: 'image/png', bitmap: await rgbaBitmap(item.image) })
+      if (currentHistory.current.present !== current || activeId.current !== THUMB) throw new Error('썸네일이 바뀌어 누끼를 넣지 않았습니다. 다시 시도하세요.')
+    } catch (value) { for (const item of created) item.bitmap.close(); throw value }
+    for (const asset of created) assets.current.set(asset.id, asset)
+    editScene(next)
+    setCutoutOpen(false)
+    setThumbTab('deco')
+    setStatus(`누끼 ${created.length}개를 넣었습니다.${empty ? ` 피사체를 찾지 못한 사진 ${empty}장은 뺐습니다.` : ''} 스티커처럼 옮기고 크기·회전을 바꿀 수 있습니다.`)
+  }
+  /** 라이브러리에 저장: the selected cutout goes through the same registration as 그림 가져오기 (category 누끼). */
+  const saveCutoutToLibrary = () => run(async () => {
+    const selected = currentHistory.current.present.stickers.find(item => item.id === currentHistory.current.present.selectedId)
+    const asset = selected && isCutoutAssetId(selected.assetId) ? assets.current.get(selected.assetId) : undefined
+    if (!asset) return
+    const before = libraryItemsRef.current.length
+    if (before >= 100) throw new Error('스티커 라이브러리는 최대 100개입니다. 쓰지 않는 스티커를 지운 뒤 다시 저장하세요.')
+    const result = await window.photokkumi.addMakerStickers({ items: [{ name: asset.name, png: await bitmapPng(asset.bitmap) }], category: '누끼' })
+    if (!result.ok) throw new Error(result.error)
+    setLibraryItems(result.value.stickers)
+    setStatus(result.value.stickers.length > before ? `'${asset.name}'을(를) 스티커 라이브러리 '누끼' 분류에 저장했습니다.` : '같은 그림이 이미 스티커 라이브러리에 있습니다.')
+  })
   const applyThumbTemplate = (template: ThumbTemplate) => run(async () => {
     commitLive()
     const current = currentHistory.current.present
@@ -1758,6 +1825,7 @@ function App() {
   const dropZone = (event: DragEvent): 'photos' | 'stickers' => mode === 'photo' && sideTab === 'stickers' && (event.target as Element).closest?.('.library-pane') ? 'stickers' : 'photos'
   const editTools = (selection || annotationItem) ? <>
     <button className="icon" aria-label="선택 복제" title="복제 (Ctrl+D)" onClick={duplicate}><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h.5"/></svg></button>
+    {placement && isCutoutAssetId(placement.assetId) && <button className="icon" aria-label="라이브러리에 저장" title="이 누끼를 스티커 라이브러리('누끼' 분류)에 저장" onClick={() => void saveCutoutToLibrary()}><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 2.5h9v11.5L8 11l-4.5 3z"/><path d="M8 5v4M6 7h4"/></svg></button>}
     {placement && <>
       <button className="icon" aria-label="위로" title="한 단계 위로 (다른 스티커 위에 겹치기)" disabled={placement.zOrder === scene.stickers.length - 1} onClick={() => editScene(reorderSelected(currentHistory.current.present, 1))}><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2.5" y="6.5" width="7" height="7" rx="1" strokeDasharray="2 1.6"/><rect x="6.5" y="2.5" width="7" height="7" rx="1" fill="currentColor" fillOpacity=".25"/></svg></button>
       <button className="icon" aria-label="아래로" title="한 단계 아래로 (다른 스티커 밑으로)" disabled={placement.zOrder === 0} onClick={() => editScene(reorderSelected(currentHistory.current.present, -1))}><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="6.5" y="2.5" width="7" height="7" rx="1"/><rect x="2.5" y="6.5" width="7" height="7" rx="1" fill="currentColor" fillOpacity=".25" strokeDasharray="2 1.6"/></svg></button>
@@ -1798,6 +1866,9 @@ function App() {
         {libraryNotice && !picture && <p className="library-notice" aria-live="polite">{libraryNotice}</p>}
         {error && <p role="alert">{error}</p>}
       </>}
+    </dialog>
+    <dialog ref={cutoutDialog} className="cutout-dialog" aria-labelledby="cutout-title" onCancel={event => { event.preventDefault(); setCutoutOpen(false) }} onClose={() => setCutoutOpen(false)}>
+      {cutoutOpen && <CutoutImport photos={photos} disabled={busy} readPhoto={readCutoutPhoto} openPhotos={openCutoutPhotos} onInsert={insertCutouts} onClose={() => setCutoutOpen(false)} />}
     </dialog>
     <dialog ref={switchDialog} aria-labelledby="switch-title" onCancel={event => { event.preventDefault(); if (!busy) cancelSwitch() }}>
       <h2 id="switch-title">사진을 바꾸기 전 저장</h2>
@@ -2123,6 +2194,11 @@ function App() {
         : thumbTab === 'text' ? textPanel
         : <>
           <ShapePanel shape={shapeItem} count={scene.shapes.length} busy={busy} onAdd={addShapeItem} onStyle={changeShapeStyle} onCommit={commitLive}>{shapeItem ? numericFields : null}</ShapePanel>
+          <div className="cutout-row" role="group" aria-label="사진 누끼">
+            <button className="cutout-open" disabled={busy || !photo} onClick={() => { commitLive(); setCutoutOpen(true) }} title="다른 사진의 피사체만 잘라 썸네일에 넣습니다 (내 PC의 AI로 처리)">
+              <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="5.2" r="2.4" /><path d="M3.5 13.5c.6-2.6 2.3-4 4.5-4s3.9 1.4 4.5 4" /><path d="M1.5 4V1.5H4M12 1.5h2.5V4M14.5 12v2.5H12M4 14.5H1.5V12" /></svg>
+              사진 누끼 넣기</button>
+          </div>
           <div className={`library-pane${dragging === 'stickers' ? ' drop-here' : ''}`} hidden={libraryOpen}><LibraryPanel {...libraryProps} mode="pick" onManage={() => setLibraryOpen(true)} /></div>
         </>}
         </> : <>

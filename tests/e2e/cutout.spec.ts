@@ -65,7 +65,7 @@ test.afterEach(async () => {
   for (const child of launched.values()) if (running(child)) child.kill('SIGKILL')
   launched.clear()
   if (server) { await new Promise<void>(done => server!.close(() => done())); server = undefined }
-  await rm(directory, { recursive: true, force: true })
+  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
 })
 
 test('썸네일 사진 누끼 넣기: 모델 다운로드·대상 영역·2장 일괄·실행 취소/다시 실행·이동·1080 저장 픽셀·라이브러리에 저장', async () => {

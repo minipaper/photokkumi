@@ -36,7 +36,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(async () => {
   for (const child of launched.values()) if (running(child)) child.kill('SIGKILL')
-  await rm(directory, { recursive: true, force: true })
+  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
 })
 
 test('썸네일 캔버스 비율: 16:9·4:5 저장, 실행 취소, 템플릿 안내, 크기 검사, 사진 없이 누끼', async () => {

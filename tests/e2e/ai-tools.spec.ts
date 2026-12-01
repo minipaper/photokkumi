@@ -203,7 +203,7 @@ test.afterEach(async () => {
     await new Promise<void>(resolve => server!.close(() => resolve()))
     server = undefined
   }
-  if (directory) await rm(directory, { recursive: true, force: true })
+  if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
   expect(errors).toEqual([])
 })
 

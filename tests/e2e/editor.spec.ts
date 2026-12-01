@@ -126,7 +126,7 @@ test.afterEach(async () => {
     if (page && !page.isClosed()) await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().forEach(window => window.destroy()))
     await closeApp(app)
   }
-  if (directory) await rm(directory, { recursive: true, force: true })
+  if (directory) await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
   expect(errors).toEqual([])
 })
 

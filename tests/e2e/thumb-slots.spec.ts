@@ -66,7 +66,7 @@ test.afterEach(async () => {
   for (const child of launched.values()) if (running(child)) child.kill('SIGKILL')
   launched.clear()
   if (server) { await new Promise<void>(done => server!.close(() => done())); server = undefined }
-  await rm(directory, { recursive: true, force: true })
+  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
 })
 
 const center = (slot: TemplateSlot) => [Math.round(slot.x + slot.w / 2), Math.round(slot.y + slot.h / 2)]

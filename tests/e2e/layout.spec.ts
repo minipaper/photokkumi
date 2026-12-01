@@ -42,7 +42,7 @@ test.beforeAll(async () => {
 // Each test closes its app in `finally`; anything still running (timeout, interrupted run) is killed here.
 test.afterAll(async () => {
   for (const child of launched.values()) if (running(child)) child.kill('SIGKILL')
-  await rm(directory, { recursive: true, force: true })
+  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
 })
 
 for (const [width, height] of SIZES) test(`모든 모드·탭 패널 정렬 검사 ${width}×${height}`, async () => {

@@ -34,7 +34,7 @@ test.beforeAll(async () => {
 })
 test.afterAll(async () => {
   for (const child of launched.values()) if (running(child)) child.kill('SIGKILL')
-  await rm(directory, { recursive: true, force: true })
+  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 })
 })
 
 test('썸네일 스티커 흰 테두리+그림자: 저장 픽셀·확대와 무관·되돌리기', async () => {

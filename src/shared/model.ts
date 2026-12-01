@@ -15,6 +15,7 @@ import type { PhotoGifSaveRequest } from './photo-gif'
 import type { InfoCardSaveRequest } from './info-card'
 import type { Motion } from './motion'
 import type { AiModelId, AiModelInfo, AiModelProgress } from './ai-models'
+import type { StickerEffect } from './sticker-effects'
 export type AssetKind = 'photo' | 'sticker'
 export interface ImageAsset {
   id: string
@@ -45,8 +46,11 @@ export interface Placement {
   height: number
   rotation: number
 }
-/** `motion` is used only on a video (따라가기·움직이기): the item then moves by its keys (shared/motion.ts). */
-export interface StickerInstance extends Placement { id: string; assetId: string; zOrder: number; motion?: Motion }
+/**
+ * `motion` is used only on a video (따라가기·움직이기): the item then moves by its keys (shared/motion.ts).
+ * `effect` (outline / shadow, shared/sticker-effects.ts) is drawn under the sticker; width/height stay the sticker's own size.
+ */
+export interface StickerInstance extends Placement { id: string; assetId: string; zOrder: number; motion?: Motion; effect?: StickerEffect }
 export type RegionStyle = 'blur' | 'mosaic' | 'solid' | 'tape'
 /** Elliptical or rectangular hidden area in logical photo pixels; (x, y) is the center, rotation in degrees. */
 export type RegionShape = 'ellipse' | 'rect'

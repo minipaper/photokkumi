@@ -7,6 +7,7 @@ import type { Turn } from './turn'
 import { isNoFrame, validPhotoFrame, type PhotoFrame } from './frame'
 import { MAX_SHAPES, SHAPE_STYLE_KEYS, validBackground, validShapeItem, type Palette, type ShapeItem, type ShapeStyle, type ThumbBackground } from './shapes'
 import { MAX_ANNOTATIONS, offsetAnnotation, validAnnotation, type AnnotationItem } from './annotations'
+import { MAX_EFFECT_LOOKS, normalizeEffect, stickerEffectKey, validStickerEffect, type StickerEffect } from './sticker-effects'
 import { MAX_INPAINT_PATCHES, validBgRemoval, validDemoireEdit, validInpaintPatch, type BgRemoval, type DemoireEdit, type InpaintPatch } from './ai-edit'
 export const MAX_INSTANCES = 200
 export const MAX_DECODED_STICKER_PIXELS = 32_000_000
@@ -114,8 +115,35 @@ export function updateSelectedRegion(scene: Scene, effect: Pick<BlurRegion, 'sty
 const ordered = (stickers: StickerInstance[]) => stickers.map((item, index) => ({ ...item, zOrder: index }))
 export function addInstance(scene: Scene, item: StickerInstance): Scene {
   if (scene.stickers.length >= MAX_INSTANCES) throw new Error('사진 한 장에는 스티커를 최대 200개 배치할 수 있습니다.')
-  if (!validPlacement(item) || allItems(scene).some(old => old.id === item.id)) throw new Error('잘못된 스티커 배치입니다.')
-  return { ...scene, stickers: ordered([...scene.stickers, item]), selectedId: item.id }
+  if (!validPlacement(item) || (item.effect !== undefined && !validStickerEffect(item.effect)) || allItems(scene).some(old => old.id === item.id)) throw new Error('잘못된 스티커 배치입니다.')
+  const added: StickerInstance = item.effect ? { ...item, effect: normalizeEffect(item.effect) } : item
+  const stickers = ordered([...scene.stickers, added])
+  checkEffectLooks(stickers)
+  return { ...scene, stickers, selectedId: item.id }
+}
+function checkEffectLooks(stickers: StickerInstance[]) {
+  const looks = new Set(stickers.flatMap(item => item.effect ? [stickerEffectKey(item.assetId, item.effect)] : []))
+  if (looks.size > MAX_EFFECT_LOOKS) throw new Error(`효과는 서로 다른 모양 ${MAX_EFFECT_LOOKS}가지까지 넣을 수 있습니다. 같은 스티커·같은 효과는 몇 개든 됩니다.`)
+}
+/**
+ * Sets (or with undefined removes) the selected sticker's outline/shadow. An outline color the caller does not mark
+ * `themed` keeps the theme link only while it stays the same color (a picked color breaks it, like shapes).
+ */
+export function setStickerEffect(scene: Scene, effect: StickerEffect | undefined): Scene {
+  const current = scene.stickers.find(item => item.id === scene.selectedId)
+  if (!current) return scene
+  if (effect !== undefined && !validStickerEffect(effect)) throw new Error('잘못된 스티커 효과입니다.')
+  const next: StickerInstance = { ...current }
+  if (effect === undefined) delete next.effect
+  else {
+    const normalized = normalizeEffect(effect)
+    if (normalized.outline && effect.outline?.themed === undefined && current.effect?.outline?.themed && current.effect.outline.color === normalized.outline.color) normalized.outline.themed = true
+    next.effect = normalized
+  }
+  if (JSON.stringify(next.effect) === JSON.stringify(current.effect)) return scene
+  const stickers = scene.stickers.map(item => item.id === current.id ? next : item)
+  checkEffectLooks(stickers)
+  return { ...scene, stickers }
 }
 export function updateSelected(scene: Scene, placement: Placement): Scene {
   if (!validPlacement(placement)) throw new Error('잘못된 스티커 변환입니다.')
@@ -211,7 +239,8 @@ export function applyTheme(scene: Scene, theme: Palette): Scene {
   return {
     ...scene, theme: theme.id, background,
     shapes: scene.shapes.map(item => ({ ...item, ...pick(item, item.themed) })),
-    texts: scene.texts.map(item => ({ ...item, style: { ...item.style, ...pick(item.style, item.themed) } }))
+    texts: scene.texts.map(item => ({ ...item, style: { ...item.style, ...pick(item.style, item.themed) } })),
+    stickers: scene.stickers.map(item => item.effect?.outline?.themed ? { ...item, effect: { ...item.effect, outline: { ...item.effect.outline, color: theme.accent.toLowerCase() } } } : item)
   }
 }
 export function duplicateSelected(scene: Scene, id: string): Scene {

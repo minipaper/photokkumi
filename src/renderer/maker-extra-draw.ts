@@ -152,6 +152,373 @@ export function drawDividerIcon(c: Ctx, icon: DividerIcon, cx: number, cy: numbe
       ellipse(0, r * 0.3, r * 0.5, r * 0.4, 0, point)
       for (const [x, y, rotation] of [[-0.56, -0.15, -0.25], [-0.2, -0.52, -0.08], [0.2, -0.52, 0.08], [0.56, -0.15, 0.25]]) ellipse(x * r, y * r, r * 0.2, r * 0.26, rotation)
       break
+    case 'coffee':
+      // Handle on the right, rounded mug body, coffee surface/band and two steam curls.
+      c.beginPath(); c.arc(r * 0.44, r * 0.14, r * 0.28, -Math.PI * 0.5, Math.PI * 0.5); c.stroke()
+      c.fillStyle = color; c.beginPath(); c.roundRect(-r * 0.58, -r * 0.24, r * 1.02, r * 0.94, [r * 0.12, r * 0.12, r * 0.34, r * 0.34]); paint()
+      c.fillStyle = point; c.beginPath(); c.roundRect(-r * 0.52, r * 0.04, r * 0.9, r * 0.26, r * 0.08); c.fill(); c.stroke()
+      c.lineWidth *= 0.8
+      for (const x of [-0.24, 0.1]) {
+        c.beginPath(); c.moveTo(x * r, -r * 0.42)
+        c.quadraticCurveTo((x - 0.1) * r, -r * 0.6, x * r, -r * 0.78); c.stroke()
+      }
+      break
+    case 'cake':
+      c.fillStyle = color; c.beginPath()
+      c.moveTo(-r * 0.72, -r * 0.18); c.lineTo(r * 0.72, -r * 0.18); c.lineTo(r * 0.72, r * 0.68); c.lineTo(-r * 0.72, r * 0.68)
+      c.closePath(); paint()
+      // Cream layer stripe and angled top.
+      c.fillStyle = point; c.beginPath(); c.rect(-r * 0.72, r * 0.18, r * 1.44, r * 0.2); paint()
+      c.fillStyle = color; c.beginPath(); c.moveTo(-r * 0.72, -r * 0.18); c.lineTo(r * 0.2, -r * 0.62); c.lineTo(r * 0.72, -r * 0.18); c.closePath(); paint()
+      disc(-r * 0.02, -r * 0.46, r * 0.24, point)
+      break
+    case 'cherry':
+      c.beginPath()
+      c.moveTo(-r * 0.36, r * 0.18); c.quadraticCurveTo(-r * 0.22, -r * 0.48, r * 0.14, -r * 0.76)
+      c.moveTo(r * 0.38, r * 0.22); c.quadraticCurveTo(r * 0.32, -r * 0.36, r * 0.14, -r * 0.76); c.stroke()
+      ellipse(r * 0.42, -r * 0.62, r * 0.3, r * 0.14, 0.35, point)
+      disc(-r * 0.38, r * 0.38, r * 0.36, color)
+      disc(r * 0.36, r * 0.44, r * 0.36, color)
+      c.fillStyle = '#ffffff'
+      c.beginPath(); c.arc(-r * 0.5, r * 0.26, r * 0.08, 0, Math.PI * 2); c.arc(r * 0.24, r * 0.32, r * 0.08, 0, Math.PI * 2); c.fill()
+      break
+    case 'strawberry':
+      c.fillStyle = color; c.beginPath(); c.moveTo(0, r * 0.84)
+      c.bezierCurveTo(-r * 0.84, r * 0.36, -r * 0.82, -r * 0.48, 0, -r * 0.44)
+      c.bezierCurveTo(r * 0.82, -r * 0.48, r * 0.84, r * 0.36, 0, r * 0.84); c.closePath(); paint()
+      // Calyx leaves on top.
+      c.fillStyle = point; c.beginPath(); c.moveTo(0, -r * 0.4)
+      c.lineTo(-r * 0.48, -r * 0.62); c.lineTo(-r * 0.16, -r * 0.56); c.lineTo(0, -r * 0.84)
+      c.lineTo(r * 0.16, -r * 0.56); c.lineTo(r * 0.48, -r * 0.62); c.closePath(); paint()
+      c.fillStyle = outline
+      for (const [x, y] of [[-0.28, -0.04], [0, 0.06], [0.28, -0.04], [-0.16, 0.36], [0.16, 0.36]]) {
+        c.beginPath(); c.arc(x * r, y * r, r * 0.06, 0, Math.PI * 2); c.fill()
+      }
+      break
+    case 'donut':
+      // Ring path (outer clockwise, inner counter-clockwise) keeps the center hole transparent.
+      c.fillStyle = color; c.beginPath()
+      c.arc(0, 0, r * 0.82, 0, Math.PI * 2, false)
+      c.arc(0, 0, r * 0.28, 0, Math.PI * 2, true)
+      c.fill()
+      // Icing on top half.
+      c.fillStyle = point; c.beginPath()
+      c.arc(0, 0, r * 0.82, Math.PI * 0.95, Math.PI * 2.05, false)
+      c.quadraticCurveTo(r * 0.55, r * 0.24, r * 0.32, r * 0.06)
+      c.arc(0, 0, r * 0.28, 0, Math.PI, true)
+      c.quadraticCurveTo(-r * 0.55, r * 0.24, -r * 0.81, r * 0.12)
+      c.closePath(); c.fill()
+      c.beginPath(); c.arc(0, 0, r * 0.82, 0, Math.PI * 2); c.stroke()
+      c.beginPath(); c.arc(0, 0, r * 0.28, 0, Math.PI * 2); c.stroke()
+      c.fillStyle = '#ffffff'
+      for (const [x, y] of [[-0.42, -0.44], [0, -0.56], [0.42, -0.44]]) {
+        c.beginPath(); c.arc(x * r, y * r, r * 0.07, 0, Math.PI * 2); c.fill()
+      }
+      break
+    case 'icecream':
+      // Cone below, scoop on top.
+      c.fillStyle = point; c.beginPath()
+      c.moveTo(-r * 0.44, r * 0.04); c.lineTo(r * 0.44, r * 0.04); c.lineTo(0, r * 0.88); c.closePath(); paint()
+      c.fillStyle = color; c.beginPath()
+      c.arc(0, -r * 0.22, r * 0.52, Math.PI, 0, false)
+      c.arc(r * 0.36, -r * 0.06, r * 0.2, -Math.PI * 0.3, Math.PI * 0.85, false)
+      c.arc(0, r * 0.02, r * 0.2, 0, Math.PI, false)
+      c.arc(-r * 0.36, -r * 0.06, r * 0.2, Math.PI * 0.15, Math.PI * 1.3, false)
+      c.closePath(); paint()
+      break
+    case 'candy':
+      c.rotate(-0.5)
+      for (const side of [-1, 1]) {
+        c.fillStyle = point; c.beginPath()
+        c.moveTo(side * r * 0.44, 0); c.lineTo(side * r * 0.92, -r * 0.38); c.lineTo(side * r * 0.84, 0); c.lineTo(side * r * 0.92, r * 0.38)
+        c.closePath(); paint()
+      }
+      disc(0, 0, r * 0.5, color)
+      c.strokeStyle = point; c.lineWidth *= 1.1
+      c.beginPath(); c.arc(0, 0, r * 0.24, -0.4, Math.PI * 1.2); c.stroke()
+      break
+    case 'diamond':
+      c.fillStyle = color; c.beginPath()
+      c.moveTo(-r * 0.52, -r * 0.62); c.lineTo(r * 0.52, -r * 0.62); c.lineTo(r * 0.86, -r * 0.14); c.lineTo(0, r * 0.78); c.lineTo(-r * 0.86, -r * 0.14)
+      c.closePath(); paint()
+      c.fillStyle = point; c.beginPath()
+      c.moveTo(-r * 0.32, -r * 0.62); c.lineTo(r * 0.32, -r * 0.62); c.lineTo(r * 0.36, -r * 0.14); c.lineTo(0, r * 0.72); c.lineTo(-r * 0.36, -r * 0.14)
+      c.closePath(); c.fill()
+      c.beginPath()
+      c.moveTo(-r * 0.86, -r * 0.14); c.lineTo(r * 0.86, -r * 0.14)
+      c.moveTo(-r * 0.34, -r * 0.14); c.lineTo(0, r * 0.78); c.lineTo(r * 0.34, -r * 0.14)
+      c.moveTo(-r * 0.52, -r * 0.62); c.lineTo(-r * 0.34, -r * 0.14); c.moveTo(r * 0.52, -r * 0.62); c.lineTo(r * 0.34, -r * 0.14)
+      c.stroke()
+      break
+    case 'crown':
+      c.fillStyle = color; c.beginPath()
+      c.moveTo(-r * 0.72, r * 0.58); c.lineTo(-r * 0.82, -r * 0.28); c.lineTo(-r * 0.34, r * 0.12)
+      c.lineTo(0, -r * 0.54); c.lineTo(r * 0.34, r * 0.12); c.lineTo(r * 0.82, -r * 0.28); c.lineTo(r * 0.72, r * 0.58)
+      c.closePath(); paint()
+      c.beginPath(); c.moveTo(-r * 0.72, r * 0.34); c.lineTo(r * 0.72, r * 0.34); c.stroke()
+      for (const [x, y] of [[-0.82, -0.34], [0, -0.6], [0.82, -0.34]]) disc(x * r, y * r, r * 0.12, point)
+      break
+    case 'butterfly':
+      for (const side of [-1, 1]) {
+        ellipse(side * r * 0.48, -r * 0.24, r * 0.44, r * 0.34, side * -0.35, color)
+        ellipse(side * r * 0.38, r * 0.34, r * 0.3, r * 0.24, side * 0.35, point)
+      }
+      ellipse(0, r * 0.06, r * 0.13, r * 0.44, 0, outline)
+      c.lineWidth *= 0.8
+      c.beginPath()
+      c.moveTo(-r * 0.05, -r * 0.36); c.quadraticCurveTo(-r * 0.22, -r * 0.72, -r * 0.34, -r * 0.74)
+      c.moveTo(r * 0.05, -r * 0.36); c.quadraticCurveTo(r * 0.22, -r * 0.72, r * 0.34, -r * 0.74); c.stroke()
+      break
+    case 'gift':
+      c.fillStyle = color; c.beginPath(); c.roundRect(-r * 0.66, -r * 0.28, r * 1.32, r * 1.0, r * 0.12); paint()
+      c.fillStyle = color; c.beginPath(); c.roundRect(-r * 0.74, -r * 0.42, r * 1.48, r * 0.32, r * 0.1); paint()
+      c.fillStyle = point; c.beginPath(); c.rect(-r * 0.14, -r * 0.42, r * 0.28, r * 1.14); paint()
+      ellipse(-r * 0.26, -r * 0.6, r * 0.24, r * 0.14, 0.3, point)
+      ellipse(r * 0.26, -r * 0.6, r * 0.24, r * 0.14, -0.3, point)
+      break
+    case 'bell':
+      disc(0, r * 0.62, r * 0.2, point)
+      c.fillStyle = color; c.beginPath()
+      c.moveTo(-r * 0.72, r * 0.52)
+      c.bezierCurveTo(-r * 0.54, r * 0.28, -r * 0.56, -r * 0.56, 0, -r * 0.62)
+      c.bezierCurveTo(r * 0.56, -r * 0.56, r * 0.54, r * 0.28, r * 0.72, r * 0.52)
+      c.closePath(); paint()
+      disc(0, -r * 0.72, r * 0.12, point)
+      break
+    case 'note':
+      c.beginPath()
+      c.moveTo(-r * 0.26, r * 0.44); c.lineTo(-r * 0.26, -r * 0.56); c.lineTo(r * 0.62, -r * 0.72); c.lineTo(r * 0.62, r * 0.28); c.stroke()
+      c.fillStyle = point; c.beginPath()
+      c.moveTo(-r * 0.26, -r * 0.56); c.lineTo(r * 0.62, -r * 0.72); c.lineTo(r * 0.62, -r * 0.46); c.lineTo(-r * 0.26, -r * 0.3); c.closePath(); paint()
+      ellipse(-r * 0.46, r * 0.48, r * 0.28, r * 0.2, -0.3, color)
+      ellipse(r * 0.42, r * 0.34, r * 0.28, r * 0.2, -0.3, color)
+      break
+    case 'camera':
+      c.fillStyle = point; c.beginPath(); c.roundRect(-r * 0.36, -r * 0.66, r * 0.72, r * 0.28, r * 0.1); paint()
+      c.fillStyle = color; c.beginPath(); c.roundRect(-r * 0.82, -r * 0.44, r * 1.64, r * 1.12, r * 0.2); paint()
+      disc(0, r * 0.12, r * 0.38, point)
+      disc(0, r * 0.12, r * 0.18, '#ffffff')
+      disc(r * 0.54, -r * 0.2, r * 0.08, point)
+      break
+    case 'plane':
+      c.rotate(-0.65)
+      // Wings and tail in point color, fuselage on top in main color.
+      c.fillStyle = point; c.beginPath()
+      c.moveTo(r * 0.18, 0); c.lineTo(-r * 0.22, -r * 0.82); c.lineTo(-r * 0.42, -r * 0.76); c.lineTo(-r * 0.14, 0)
+      c.lineTo(-r * 0.42, r * 0.76); c.lineTo(-r * 0.22, r * 0.82); c.closePath(); paint()
+      c.fillStyle = point; c.beginPath()
+      c.moveTo(-r * 0.48, 0); c.lineTo(-r * 0.84, -r * 0.38); c.lineTo(-r * 0.76, 0); c.lineTo(-r * 0.84, r * 0.38); c.closePath(); paint()
+      c.fillStyle = color; c.beginPath(); c.ellipse(0, 0, r * 0.84, r * 0.2, 0, 0, Math.PI * 2); paint()
+      break
+    case 'pin':
+      c.fillStyle = color; c.beginPath()
+      c.arc(0, -r * 0.2, r * 0.6, Math.PI * 0.82, Math.PI * 0.18, false)
+      c.quadraticCurveTo(r * 0.44, r * 0.32, 0, r * 0.84)
+      c.quadraticCurveTo(-r * 0.44, r * 0.32, -r * 0.5, r * 0.12)
+      c.closePath(); paint()
+      disc(0, -r * 0.2, r * 0.24, point)
+      break
+    case 'book':
+      c.fillStyle = color; c.beginPath(); c.roundRect(-r * 0.84, -r * 0.56, r * 1.68, r * 1.18, r * 0.14); paint()
+      c.fillStyle = point; c.beginPath()
+      c.moveTo(0, -r * 0.44); c.quadraticCurveTo(-r * 0.42, -r * 0.64, -r * 0.72, -r * 0.44)
+      c.lineTo(-r * 0.72, r * 0.48); c.quadraticCurveTo(-r * 0.42, r * 0.3, 0, r * 0.48)
+      c.quadraticCurveTo(r * 0.42, r * 0.3, r * 0.72, r * 0.48); c.lineTo(r * 0.72, -r * 0.44)
+      c.quadraticCurveTo(r * 0.42, -r * 0.64, 0, -r * 0.44); c.closePath(); paint()
+      c.beginPath(); c.moveTo(0, -r * 0.44); c.lineTo(0, r * 0.48); c.stroke()
+      c.lineWidth *= 0.7
+      for (const y of [-0.14, 0.1]) {
+        c.beginPath(); c.moveTo(-r * 0.52, y * r); c.lineTo(-r * 0.18, y * r); c.moveTo(r * 0.18, y * r); c.lineTo(r * 0.52, y * r); c.stroke()
+      }
+      break
+    case 'envelope':
+      c.fillStyle = color; c.beginPath(); c.roundRect(-r * 0.82, -r * 0.54, r * 1.64, r * 1.08, r * 0.14); paint()
+      c.beginPath(); c.moveTo(-r * 0.78, -r * 0.48); c.lineTo(0, r * 0.12); c.lineTo(r * 0.78, -r * 0.48); c.stroke()
+      disc(0, r * 0.12, r * 0.18, point)
+      break
+    case 'snowflake':
+      // Six arms with short V-branches; drawn twice (outline then main color) for a crisp sticker look.
+      for (const [stroke, width] of [[outline, c.lineWidth * 2.2], [color, c.lineWidth * 1.0]] as const) {
+        c.strokeStyle = stroke; c.lineWidth = width
+        for (let i = 0; i < 6; i++) {
+          c.save(); c.rotate(i * Math.PI / 3)
+          c.beginPath(); c.moveTo(0, 0); c.lineTo(0, -r * 0.86)
+          c.moveTo(-r * 0.24, -r * 0.66); c.lineTo(0, -r * 0.46); c.lineTo(r * 0.24, -r * 0.66); c.stroke()
+          c.restore()
+        }
+      }
+      c.strokeStyle = outline; c.lineWidth = Math.max(1.6, r * 0.13)
+      disc(0, 0, r * 0.2, point)
+      break
+    case 'maple':
+      c.beginPath(); c.moveTo(0, r * 0.36); c.lineTo(0, r * 0.88); c.stroke()
+      c.fillStyle = color; c.beginPath()
+      c.moveTo(0, -r * 0.88); c.lineTo(r * 0.2, -r * 0.36); c.lineTo(r * 0.68, -r * 0.44); c.lineTo(r * 0.42, -r * 0.04)
+      c.lineTo(r * 0.8, r * 0.22); c.lineTo(r * 0.32, r * 0.32); c.lineTo(r * 0.34, r * 0.56); c.lineTo(0, r * 0.4)
+      c.lineTo(-r * 0.34, r * 0.56); c.lineTo(-r * 0.32, r * 0.32); c.lineTo(-r * 0.8, r * 0.22); c.lineTo(-r * 0.42, -r * 0.04)
+      c.lineTo(-r * 0.68, -r * 0.44); c.lineTo(-r * 0.2, -r * 0.36); c.closePath(); paint()
+      c.strokeStyle = point; c.lineWidth *= 0.75
+      c.beginPath(); c.moveTo(0, r * 0.34); c.lineTo(0, -r * 0.46)
+      c.moveTo(0, r * 0.1); c.lineTo(-r * 0.36, -r * 0.14); c.moveTo(0, r * 0.1); c.lineTo(r * 0.36, -r * 0.14); c.stroke()
+      break
+    case 'rainbow':
+      // Outer and inner arches + two little clouds at the feet.
+      c.fillStyle = color; c.beginPath()
+      c.arc(0, r * 0.38, r * 0.78, Math.PI, 0, false)
+      c.arc(0, r * 0.38, r * 0.48, 0, Math.PI, true); c.closePath(); paint()
+      c.fillStyle = point; c.beginPath()
+      c.arc(0, r * 0.38, r * 0.48, Math.PI, 0, false)
+      c.arc(0, r * 0.38, r * 0.22, 0, Math.PI, true); c.closePath(); paint()
+      ellipse(-r * 0.56, r * 0.42, r * 0.26, r * 0.18, 0, '#ffffff')
+      ellipse(r * 0.56, r * 0.42, r * 0.26, r * 0.18, 0, '#ffffff')
+      break
+    case 'umbrella':
+      c.beginPath(); c.moveTo(0, -r * 0.84); c.lineTo(0, r * 0.66)
+      c.arc(-r * 0.18, r * 0.66, r * 0.18, 0, Math.PI, false); c.stroke()
+      c.fillStyle = color; c.beginPath()
+      c.arc(0, r * 0.1, r * 0.8, Math.PI, 0, false)
+      c.arc(r * 0.53, r * 0.1, r * 0.27, 0, Math.PI, true)
+      c.arc(0, r * 0.1, r * 0.27, 0, Math.PI, true)
+      c.arc(-r * 0.53, r * 0.1, r * 0.27, 0, Math.PI, true)
+      c.closePath(); paint()
+      c.fillStyle = point; c.beginPath()
+      c.moveTo(0, -r * 0.7); c.quadraticCurveTo(r * 0.32, -r * 0.32, r * 0.27, r * 0.1)
+      c.arc(0, r * 0.1, r * 0.27, 0, Math.PI, true)
+      c.quadraticCurveTo(-r * 0.32, -r * 0.32, 0, -r * 0.7); c.closePath(); paint()
+      break
+    case 'cat':
+      // Pointed ears + round face.
+      c.fillStyle = color; c.beginPath()
+      c.moveTo(-r * 0.68, -r * 0.1); c.lineTo(-r * 0.64, -r * 0.76); c.lineTo(-r * 0.2, -r * 0.46)
+      c.quadraticCurveTo(0, -r * 0.52, r * 0.2, -r * 0.46)
+      c.lineTo(r * 0.64, -r * 0.76); c.lineTo(r * 0.68, -r * 0.1)
+      c.bezierCurveTo(r * 0.82, r * 0.48, r * 0.42, r * 0.74, 0, r * 0.74)
+      c.bezierCurveTo(-r * 0.42, r * 0.74, -r * 0.82, r * 0.48, -r * 0.68, -r * 0.1)
+      c.closePath(); paint()
+      c.fillStyle = point
+      for (const side of [-1, 1]) {
+        c.beginPath(); c.moveTo(side * r * 0.54, -r * 0.26); c.lineTo(side * r * 0.52, -r * 0.58); c.lineTo(side * r * 0.3, -r * 0.4); c.closePath(); c.fill()
+      }
+      c.fillStyle = outline
+      c.beginPath(); c.arc(-r * 0.28, r * 0.04, r * 0.08, 0, Math.PI * 2); c.arc(r * 0.28, r * 0.04, r * 0.08, 0, Math.PI * 2); c.fill()
+      c.fillStyle = point; c.beginPath(); c.arc(0, r * 0.18, r * 0.08, 0, Math.PI * 2); c.fill()
+      c.lineWidth *= 0.75
+      c.beginPath(); c.moveTo(-r * 0.14, r * 0.32); c.quadraticCurveTo(0, r * 0.44, r * 0.14, r * 0.32); c.stroke()
+      break
+    case 'bear':
+      for (const side of [-1, 1]) {
+        disc(side * r * 0.56, -r * 0.48, r * 0.28, color)
+        c.fillStyle = point; c.beginPath(); c.arc(side * r * 0.56, -r * 0.48, r * 0.14, 0, Math.PI * 2); c.fill()
+      }
+      ellipse(0, r * 0.1, r * 0.72, r * 0.64, 0, color)
+      ellipse(0, r * 0.26, r * 0.32, r * 0.24, 0, point)
+      c.fillStyle = outline
+      c.beginPath(); c.arc(-r * 0.28, -r * 0.04, r * 0.08, 0, Math.PI * 2); c.arc(r * 0.28, -r * 0.04, r * 0.08, 0, Math.PI * 2); c.fill()
+      c.beginPath(); c.ellipse(0, r * 0.18, r * 0.12, r * 0.08, 0, 0, Math.PI * 2); c.fill()
+      break
+    case 'smile':
+      disc(0, 0, r * 0.8, color)
+      c.fillStyle = point
+      c.beginPath(); c.ellipse(-r * 0.44, r * 0.14, r * 0.15, r * 0.1, 0, 0, Math.PI * 2)
+      c.ellipse(r * 0.44, r * 0.14, r * 0.15, r * 0.1, 0, 0, Math.PI * 2); c.fill()
+      c.fillStyle = outline
+      c.beginPath(); c.arc(-r * 0.28, -r * 0.14, r * 0.09, 0, Math.PI * 2); c.arc(r * 0.28, -r * 0.14, r * 0.09, 0, Math.PI * 2); c.fill()
+      c.beginPath(); c.arc(0, r * 0.04, r * 0.34, Math.PI * 0.18, Math.PI * 0.82); c.stroke()
+      break
+    case 'pencil':
+      c.rotate(-0.785)
+      // Eraser cap on the right, yellow body, sharpened tip on the left.
+      c.fillStyle = point; c.beginPath(); c.roundRect(r * 0.48, -r * 0.24, r * 0.38, r * 0.48, [0, r * 0.14, r * 0.14, 0]); paint()
+      c.fillStyle = color; c.beginPath(); c.rect(-r * 0.42, -r * 0.24, r * 0.9, r * 0.48); paint()
+      c.fillStyle = '#fff2d6'; c.beginPath()
+      c.moveTo(-r * 0.42, -r * 0.24); c.lineTo(-r * 0.88, 0); c.lineTo(-r * 0.42, r * 0.24); c.closePath(); paint()
+      c.fillStyle = outline; c.beginPath()
+      c.moveTo(-r * 0.68, -r * 0.11); c.lineTo(-r * 0.88, 0); c.lineTo(-r * 0.68, r * 0.11); c.closePath(); c.fill()
+      c.beginPath(); c.moveTo(r * 0.36, -r * 0.24); c.lineTo(r * 0.36, r * 0.24); c.stroke()
+      break
+    case 'bulb':
+      c.fillStyle = point; c.beginPath(); c.roundRect(-r * 0.24, r * 0.36, r * 0.48, r * 0.42, [0, 0, r * 0.16, r * 0.16]); paint()
+      c.fillStyle = color; c.beginPath()
+      c.arc(0, -r * 0.14, r * 0.52, Math.PI * 0.72, Math.PI * 0.28, false)
+      c.quadraticCurveTo(r * 0.26, r * 0.26, r * 0.24, r * 0.4)
+      c.lineTo(-r * 0.24, r * 0.4)
+      c.quadraticCurveTo(-r * 0.26, r * 0.26, -r * 0.33, r * 0.26)
+      c.closePath(); paint()
+      c.lineWidth *= 0.8
+      c.beginPath()
+      c.moveTo(-r * 0.18, r * 0.56); c.lineTo(r * 0.18, r * 0.56)
+      c.moveTo(0, -r * 0.86); c.lineTo(0, -r * 0.74)
+      c.moveTo(-r * 0.74, -r * 0.42); c.lineTo(-r * 0.62, -r * 0.34)
+      c.moveTo(r * 0.74, -r * 0.42); c.lineTo(r * 0.62, -r * 0.34); c.stroke()
+      break
+    case 'gradcap':
+      // Cap skull underneath, diamond mortarboard on top, tassel on the right.
+      c.fillStyle = color; c.beginPath()
+      c.moveTo(-r * 0.48, -r * 0.04); c.lineTo(-r * 0.44, r * 0.44)
+      c.quadraticCurveTo(0, r * 0.64, r * 0.44, r * 0.44); c.lineTo(r * 0.48, -r * 0.04); c.closePath(); paint()
+      c.fillStyle = color; c.beginPath()
+      c.moveTo(0, -r * 0.62); c.lineTo(r * 0.86, -r * 0.16); c.lineTo(0, r * 0.26); c.lineTo(-r * 0.86, -r * 0.16); c.closePath(); paint()
+      c.beginPath(); c.moveTo(0, -r * 0.16); c.lineTo(r * 0.74, -r * 0.06); c.lineTo(r * 0.74, r * 0.44); c.stroke()
+      disc(r * 0.74, r * 0.52, r * 0.13, point)
+      break
+    case 'memo':
+      c.fillStyle = color; c.beginPath(); c.roundRect(-r * 0.66, -r * 0.62, r * 1.32, r * 1.38, r * 0.14); paint()
+      c.fillStyle = point; c.beginPath(); c.roundRect(-r * 0.66, -r * 0.62, r * 1.32, r * 0.34, [r * 0.14, r * 0.14, 0, 0]); paint()
+      for (const x of [-0.36, 0, 0.36]) {
+        c.beginPath(); c.moveTo(x * r, -r * 0.78); c.lineTo(x * r, -r * 0.48); c.stroke()
+      }
+      c.lineWidth *= 0.8
+      for (const y of [-0.04, 0.22, 0.48]) {
+        c.beginPath(); c.moveTo(-r * 0.42, y * r); c.lineTo(r * 0.42, y * r); c.stroke()
+      }
+      break
+    case 'apple':
+      c.beginPath(); c.moveTo(0, -r * 0.42); c.quadraticCurveTo(r * 0.04, -r * 0.72, r * 0.18, -r * 0.82); c.stroke()
+      ellipse(r * 0.32, -r * 0.64, r * 0.26, r * 0.13, -0.35, point)
+      c.fillStyle = color; c.beginPath(); c.moveTo(0, -r * 0.36)
+      c.bezierCurveTo(-r * 0.48, -r * 0.66, -r * 0.9, -r * 0.06, -r * 0.64, r * 0.46)
+      c.bezierCurveTo(-r * 0.46, r * 0.82, -r * 0.12, r * 0.82, 0, r * 0.68)
+      c.bezierCurveTo(r * 0.12, r * 0.82, r * 0.46, r * 0.82, r * 0.64, r * 0.46)
+      c.bezierCurveTo(r * 0.9, -r * 0.06, r * 0.48, -r * 0.66, 0, -r * 0.36); c.closePath(); paint()
+      c.fillStyle = '#ffffff'; c.beginPath(); c.ellipse(-r * 0.36, -r * 0.08, r * 0.1, r * 0.18, 0.3, 0, Math.PI * 2); c.fill()
+      break
+    case 'clock':
+      disc(0, 0, r * 0.8, color)
+      disc(0, 0, r * 0.58, point)
+      c.beginPath(); c.moveTo(0, 0); c.lineTo(0, -r * 0.36); c.moveTo(0, 0); c.lineTo(r * 0.28, r * 0.14); c.stroke()
+      disc(0, 0, r * 0.08, outline)
+      break
+    case 'magnifier':
+      c.save(); c.rotate(0.785)
+      c.fillStyle = point; c.beginPath(); c.roundRect(r * 0.3, -r * 0.14, r * 0.66, r * 0.28, r * 0.14); paint()
+      c.restore()
+      disc(-r * 0.16, -r * 0.16, r * 0.56, color)
+      disc(-r * 0.16, -r * 0.16, r * 0.38, '#ffffff')
+      c.strokeStyle = color; c.lineWidth *= 0.8
+      c.beginPath(); c.arc(-r * 0.16, -r * 0.16, r * 0.24, Math.PI * 1.15, Math.PI * 1.55); c.stroke()
+      break
+    case 'medal':
+      // Two ribbon strips above a round medal.
+      c.fillStyle = point; c.beginPath()
+      c.moveTo(-r * 0.52, -r * 0.82); c.lineTo(-r * 0.1, -r * 0.82); c.lineTo(r * 0.12, -r * 0.1); c.lineTo(-r * 0.22, -r * 0.1); c.closePath(); paint()
+      c.fillStyle = point; c.beginPath()
+      c.moveTo(r * 0.52, -r * 0.82); c.lineTo(r * 0.1, -r * 0.82); c.lineTo(-r * 0.12, -r * 0.1); c.lineTo(r * 0.22, -r * 0.1); c.closePath(); paint()
+      disc(0, r * 0.26, r * 0.54, color)
+      c.lineWidth *= 0.75
+      c.beginPath(); c.arc(0, r * 0.26, r * 0.32, 0, Math.PI * 2); c.stroke()
+      break
+    case 'backpack':
+      c.beginPath(); c.arc(0, -r * 0.62, r * 0.2, Math.PI, 0, false); c.stroke()
+      c.fillStyle = color; c.beginPath(); c.roundRect(-r * 0.66, -r * 0.54, r * 1.32, r * 1.32, [r * 0.44, r * 0.44, r * 0.18, r * 0.18]); paint()
+      c.fillStyle = point; c.beginPath(); c.roundRect(-r * 0.46, r * 0.08, r * 0.92, r * 0.54, r * 0.14); paint()
+      c.beginPath(); c.moveTo(-r * 0.3, r * 0.28); c.lineTo(r * 0.3, r * 0.28); c.stroke()
+      break
+    case 'check':
+      disc(0, 0, r * 0.8, color)
+      c.fillStyle = point; c.beginPath(); c.arc(0, 0, r * 0.58, 0, Math.PI * 2); c.fill()
+      c.lineWidth *= 1.45
+      c.beginPath(); c.moveTo(-r * 0.32, r * 0.02); c.lineTo(-r * 0.08, r * 0.28); c.lineTo(r * 0.36, -r * 0.24); c.stroke()
+      break
   }
   c.restore()
 }

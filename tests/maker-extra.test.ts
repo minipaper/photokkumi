@@ -24,10 +24,13 @@ function mockContext() {
 }
 const divider = (patch: Partial<DividerSpec> = {}): DividerSpec => ({ ...DEFAULT_DIVIDER, ...patch })
 
-it('구분선 기본값: 720×92, 아이콘 15종·프리셋은 유효한 사양, 모든 앱 글꼴을 받는다', () => {
+it('구분선 기본값: 720×92, 아이콘 50종·프리셋은 유효한 사양, 모든 앱 글꼴을 받는다', () => {
   expect(validDivider(DEFAULT_DIVIDER)).toBe(true)
   expect(dividerLayout(DEFAULT_DIVIDER, 0)).toMatchObject({ width: 720, height: 92, scale: 1 })
-  expect(DIVIDER_ICONS.map(icon => icon.id)).toEqual(['heart', 'star', 'daisy', 'blossom', 'tulip', 'leaf', 'sprout', 'sparkle', 'clover', 'ribbon', 'cloud', 'sun', 'moon', 'drop', 'paw'])
+  expect(DIVIDER_ICONS).toHaveLength(50)
+  expect(new Set(DIVIDER_ICONS.map(icon => icon.id)).size).toBe(50)
+  expect(new Set(DIVIDER_ICONS.map(icon => icon.name)).size).toBe(50)
+  for (const icon of DIVIDER_ICONS) expect(validDivider(divider({ icon: icon.id, color: icon.color, point: icon.point })), icon.id).toBe(true)
   for (const preset of DIVIDER_PRESETS) expect(validDivider(divider(preset.patch)), preset.id).toBe(true)
   for (const font of BUNDLED_FONTS) {
     expect(validDivider(divider({ font: font.id })), font.id).toBe(true)

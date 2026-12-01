@@ -27,22 +27,22 @@ export function drawShape(context: Context2D, shape: ShapeItem) {
   }
   context.restore()
 }
-/** Background color, the photo cover-cropped into the square, then the dim layer. */
-export function drawBackground(context: Context2D, background: ThumbBackground, photo: ImageBitmap | null, size = THUMB_SIZE) {
+/** Background color, the photo cover-cropped into the canvas (square by default), then the dim layer. */
+export function drawBackground(context: Context2D, background: ThumbBackground, photo: ImageBitmap | null, width = THUMB_SIZE, height = width) {
   context.fillStyle = background.color
-  context.fillRect(0, 0, size, size)
+  context.fillRect(0, 0, width, height)
   if (!photo || background.hidePhoto) return
-  const place = coverPlacement(photo.width, photo.height, background, size)
+  const place = coverPlacement(photo.width, photo.height, background, width, height)
   context.imageSmoothingEnabled = true; context.imageSmoothingQuality = 'high'
   context.drawImage(photo, place.x, place.y, place.width, place.height)
-  if (background.dim > 0) { context.fillStyle = `rgba(0, 0, 0, ${background.dim / 100})`; context.fillRect(0, 0, size, size) }
+  if (background.dim > 0) { context.fillStyle = `rgba(0, 0, 0, ${background.dim / 100})`; context.fillRect(0, 0, width, height) }
 }
-/** The background as a 1080 bitmap: the editor shows it as the "photo" and the export composes on top of it. */
-export function renderBackground(background: ThumbBackground, photo: ImageBitmap | null): ImageBitmap {
-  const canvas = new OffscreenCanvas(THUMB_SIZE, THUMB_SIZE)
+/** The background as a canvas-size bitmap (thumb-ratio.ts): the editor shows it as the "photo" and the export composes on top of it. */
+export function renderBackground(background: ThumbBackground, photo: ImageBitmap | null, size: { width: number; height: number } = { width: THUMB_SIZE, height: THUMB_SIZE }): ImageBitmap {
+  const canvas = new OffscreenCanvas(size.width, size.height)
   const context = canvas.getContext('2d')
   if (!context) throw new Error('배경을 그릴 Canvas를 만들 수 없습니다.')
-  drawBackground(context, background, photo)
+  drawBackground(context, background, photo, size.width, size.height)
   return canvas.transferToImageBitmap()
 }
 let placeholder: ImageBitmap | null = null
@@ -80,12 +80,18 @@ export async function layoutTemplate(template: ThumbTemplate, theme: string | un
   const shapes = attachShapes(template, base.shapes, new Map(texts.map(item => [item.slot!, item])))
   return { background: base.background, shapes, texts, template: template.id }
 }
-/** Draws a laid-out thumbnail at `size` px (template list previews and "내 템플릿" pictures). */
-export function drawLayout(context: Context2D, layout: ThumbLayout, photo: ImageBitmap | null, size: number) {
-  const scale = size / THUMB_SIZE
+/**
+ * Draws a laid-out thumbnail into a `size` px square (template list previews and "내 템플릿" pictures).
+ * A non-square canvas (`canvas`, default 1080 square) is fitted and centered on a neutral letterbox.
+ */
+export function drawLayout(context: Context2D, layout: ThumbLayout, photo: ImageBitmap | null, size: number, canvas: { width: number; height: number } = { width: THUMB_SIZE, height: THUMB_SIZE }) {
+  const scale = size / Math.max(canvas.width, canvas.height)
   context.save()
+  if (canvas.width !== canvas.height) { context.fillStyle = '#d5d9e0'; context.fillRect(0, 0, size, size) }
+  context.translate((size - canvas.width * scale) / 2, (size - canvas.height * scale) / 2)
   context.scale(scale, scale)
-  drawBackground(context, layout.background, photo)
+  context.beginPath(); context.rect(0, 0, canvas.width, canvas.height); context.clip()
+  drawBackground(context, layout.background, photo, canvas.width, canvas.height)
   for (const item of [...layout.shapes, ...layout.texts]) {
     context.save()
     context.translate(item.x, item.y); context.rotate(item.rotation * Math.PI / 180)

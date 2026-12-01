@@ -40,7 +40,7 @@ const validRegionEffect = (value: unknown): value is RegionEffect => {
   return !!v && typeof v === 'object' && REGION_STYLES.includes(v.style as RegionStyle) && typeof v.strength === 'number' && validStrength(v.strength)
     && ['ellipse', 'rect'].includes(v.shape as string) && (v.color === undefined || validRegionColor(v.color))
 }
-import { addAnnotation, addInpaintPatch, addInstance, addRegion, addShape, addText, applyLayout, applyTheme, setBackground, setBgRemoval, setDemoire, setFrame, updateAnnotation, updateSelectedShape, setStickerEffect, clearAnnotations, clearInpaintPatches, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
+import { addAnnotation, addInpaintPatch, addInstance, addRegion, addShape, addText, applyLayout, applySavedLayout, applyTheme, setBackground, setThumbRatio, setBgRemoval, setDemoire, setFrame, updateAnnotation, updateSelectedShape, setStickerEffect, clearAnnotations, clearInpaintPatches, clearRegions, clearTexts, updateSelectedText, setAdjustments, updateSelectedRegion, validStrength, updateSelected, removeSelected, duplicateSelected, reorderSelected, emptyHistory, commitScene, undoScene, redoScene, MAX_INSTANCES, MAX_REGIONS, MAX_DECODED_STICKER_PIXELS, type Scene, type SceneHistory } from '../shared/scene'
 import { DEFAULT_ANNOTATION_SETTINGS, moveAnnotation, validAnnotationDefaults, type AnnotationDefaults, type AnnotationItem, type AnnotationKind } from '../shared/annotations'
 import { AnnotationPanel } from './AnnotationPanel'
 import { AiPanel, type AiSubTab } from './AiPanel'
@@ -54,6 +54,7 @@ import { BUNDLED_FONTS } from '../shared/fonts'
 import { DEFAULT_WATERMARK, WATERMARK_COLORS, WATERMARK_POSITION_LABELS, WATERMARK_POSITIONS, validWatermark, type WatermarkSettings } from '../shared/watermark'
 import { ensureWatermarkFont } from './watermark'
 import { composeBitmap, composePng } from './export'
+import { thumbCanvasSize, type ThumbRatio } from '../shared/thumb-ratio'
 import { ADJUSTMENT_KEYS, isNeutral, sameAdjustments, NEUTRAL_ADJUSTMENTS, type Adjustments } from '../shared/filters'
 import { CROP_LABELS, CROP_PRESETS, aspectRatio, centeredCrop, cropArea, fullCrop, hasOrientation, isPortraitAspect, moveCrop, normalizeCrop, orient, sameCrop, type Crop, type CropAspect, type CropRect } from '../shared/crop'
 import { turnScene, turnedSize, type Turn } from '../shared/turn'
@@ -1497,16 +1498,20 @@ function App() {
   }
   // The background (color, cover-cropped photo, dim) is the thumbnail's "photo": the canvas and the export draw everything else on it.
   const background = mode === 'thumb' ? scene.background : undefined
+  /** Canvas ratio of the thumbnail (thumb-ratio.ts); the background bitmap, editor, save and copy all use its size. */
+  const thumbRatio: ThumbRatio = scene.ratio ?? '1:1'
+  const thumbSize = thumbCanvasSize(thumbRatio)
   useEffect(() => {
     if (!background || activeId.current !== THUMB) return
     let alive = true
+    const size = thumbCanvasSize(thumbRatio)
     void thumbPhotoSource(background.photoId).catch(value => { if (alive) setError(value instanceof Error ? value.message : '배경 사진을 읽을 수 없습니다.'); return null }).then(source => {
       if (!alive) return
-      setPhoto({ id: THUMB, name: '썸네일', width: THUMB_SIZE, height: THUMB_SIZE, mime: 'image/png', bitmap: renderBackground(background, source) })
+      setPhoto({ id: THUMB, name: '썸네일', width: size.width, height: size.height, mime: 'image/png', bitmap: renderBackground(background, source, size) })
     })
     return () => { alive = false }
     // thumbPhotoSource only reads refs and state setters.
-  }, [background])
+  }, [background, thumbRatio])
   async function openThumbSession() {
     if (activeId.current && activeId.current !== THUMB) photoModeId.current = activeId.current
     let session = sessions.current.get(THUMB)
@@ -1520,7 +1525,7 @@ function App() {
     activeId.current = THUMB
     currentHistory.current = session.history; setHistory(session.history); liveBase.current = null
     setPhoto(null); setDirty(session.dirty)
-    setStatus('템플릿을 고르고, 사진을 넣고, 글자를 눌러 바꾸세요. 1080×1080으로 저장합니다.')
+    setStatus('템플릿을 고르고, 사진을 넣고, 글자를 눌러 바꾸세요. 캔버스 비율은 배경 탭에서 바꿉니다.')
   }
   async function restorePhotoSession() {
     activeId.current = null
@@ -1612,7 +1617,9 @@ function App() {
     }
     // The scene is built first (it may refuse); bitmaps are made only for a scene that will be committed.
     const ids = items.map(() => `${CUTOUT_ASSET_PREFIX}${crypto.randomUUID()}`)
-    const places = cutoutPlacements(items.map(item => item.image), THUMB_SIZE, current.stickers.length)
+    // Laid out in the 1080 square around the canvas center, whatever the ratio.
+    const canvas = thumbCanvasSize(current.ratio), dx = (canvas.width - THUMB_SIZE) / 2, dy = (canvas.height - THUMB_SIZE) / 2
+    const places = cutoutPlacements(items.map(item => item.image), THUMB_SIZE, current.stickers.length).map(place => ({ ...place, x: place.x + dx, y: place.y + dy }))
     let next = current
     ids.forEach((assetId, index) => { next = addInstance(next, { id: crypto.randomUUID(), assetId, ...places[index], zOrder: 0 }) })
     const created: DecodedAsset[] = []
@@ -1641,10 +1648,21 @@ function App() {
   const applyThumbTemplate = (template: ThumbTemplate) => run(async () => {
     commitLive()
     const current = currentHistory.current.present
+    // Built-in templates are laid out for 1:1 only; the gallery is disabled in other ratios.
+    if ((current.ratio ?? '1:1') !== '1:1') throw new Error('템플릿은 1:1에서 쓸 수 있습니다. 배경 탭에서 캔버스를 1:1로 바꾸세요.')
     const layout = await layoutTemplate(template, current.theme, current.background ?? DEFAULT_BACKGROUND, current.texts)
     editScene(applyLayout(currentHistory.current.present, layout))
     setStatus(`'${template.name}' 템플릿을 적용했습니다. 글자를 눌러 내용을 바꾸세요. 실행 취소(Ctrl+Z)로 되돌릴 수 있습니다.`)
   })
+  /** 캔버스 비율: one undoable scene change; items keep their size and their place relative to the canvas center. */
+  function changeRatio(ratio: ThumbRatio) {
+    commitLive()
+    const current = currentHistory.current.present
+    if ((current.ratio ?? '1:1') === ratio) return
+    editScene(setThumbRatio(current, ratio))
+    const size = thumbCanvasSize(ratio)
+    setStatus(`캔버스를 ${ratio}(${size.width} × ${size.height})로 바꿨습니다.${ratio === '1:1' ? '' : ' 템플릿은 1:1에서만 쓸 수 있습니다.'} 실행 취소(Ctrl+Z)로 되돌릴 수 있습니다.`)
+  }
   function chooseTheme(id: string | undefined) {
     commitLive()
     const current = currentHistory.current.present
@@ -1656,8 +1674,8 @@ function App() {
   function addShapeItem(preset: ShapePreset) {
     const current = currentHistory.current.present
     const accent = (palette(current.theme) ?? templateColors(templateById(current.template) ?? THUMB_TEMPLATES[0], undefined)).accent
-    const offset = (current.shapes.length % 5) * 24
-    const base: ShapeItem = { id: crypto.randomUUID(), kind: 'rect', x: 540 + offset, y: 540 + offset, width: 420, height: 300, rotation: 0,
+    const offset = (current.shapes.length % 5) * 24, canvas = thumbCanvasSize(current.ratio)
+    const base: ShapeItem = { id: crypto.randomUUID(), kind: 'rect', x: canvas.width / 2 + offset, y: canvas.height / 2 + offset, width: 420, height: 300, rotation: 0,
       fill: accent, fillOpacity: 100, stroke: '#ffffff', strokeWidth: 0, radius: 0, shadow: false }
     const shape: ShapeItem = preset === 'round' ? { ...base, radius: 15 } : preset === 'ellipse' ? { ...base, kind: 'ellipse', width: 360, height: 360 }
       : preset === 'frame' ? { ...base, width: 640, height: 640, fillOpacity: 0, strokeWidth: 10 } : preset === 'line' ? { ...base, width: 400, height: 8, fill: '#ffffff' } : base
@@ -1695,11 +1713,11 @@ function App() {
     await ensureTextFonts(current.texts)
     const canvas = new OffscreenCanvas(208, 208), context = canvas.getContext('2d')
     if (!context) throw new Error('미리보기를 만들 수 없습니다.')
-    drawLayout(context, layout, await thumbPhotoSource(current.background.photoId).catch(() => null), 208)
+    drawLayout(context, layout, await thumbPhotoSource(current.background.photoId).catch(() => null), 208, thumbCanvasSize(current.ratio))
     const preview = await blobUrl(await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.82 }))
     const number = Math.max(0, ...myTemplates.map(item => Number(/^내 템플릿 (\d+)$/.exec(item.name)?.[1] ?? 0))) + 1
     const name = `내 템플릿 ${number}`
-    if (storeMyTemplates([{ id: crypto.randomUUID(), name, layout, theme: current.theme, preview }, ...myTemplates])) {
+    if (storeMyTemplates([{ id: crypto.randomUUID(), name, layout, theme: current.theme, ...(current.ratio ? { ratio: current.ratio } : {}), preview }, ...myTemplates])) {
       setTemplateFilter('mine'); setThumbTab('template')
       setStatus(`${name}에 지금 배치·글자·색을 저장했습니다. 사진과 스티커는 저장하지 않습니다.`)
     }
@@ -1711,7 +1729,7 @@ function App() {
     const fresh = <T extends { id: string }>(item: T): T => ({ ...item, id: crypto.randomUUID() })
     const layout = { ...template.layout, background: { ...template.layout.background, photoId: keep.photoId, zoom: keep.zoom, focusX: keep.focusX, focusY: keep.focusY },
       shapes: template.layout.shapes.map(fresh), texts: template.layout.texts.map(fresh) }
-    editScene({ ...applyLayout(currentHistory.current.present, layout), theme: template.theme })
+    editScene(applySavedLayout(currentHistory.current.present, layout, template.ratio, template.theme))
     setStatus(`${template.name}을(를) 적용했습니다.`)
   })
   async function saveThumbCurrent(): Promise<boolean> {
@@ -1723,7 +1741,8 @@ function App() {
     if (!session) return false
     const present = session.history.present, back = present.background ?? DEFAULT_BACKGROUND
     setStatus('저장 중…')
-    const base = renderBackground(back, await thumbPhotoSource(back.photoId))
+    const size = thumbCanvasSize(present.ratio)
+    const base = renderBackground(back, await thumbPhotoSource(back.photoId), size)
     let png: Uint8Array
     try { png = await composePng(base, present.stickers, assets.current, { ...DEFAULT_OUTPUT, format: thumbFormat }, [], NEUTRAL_ADJUSTMENTS, present.texts, present.shapes) }
     finally { base.close() }
@@ -1735,7 +1754,7 @@ function App() {
     sessions.current.set(THUMB, savePhotoSession(sessions.current.get(THUMB)!, null, result.value.folderLabel))
     if (activeId.current === THUMB) setDirty(false)
     setOutputFolder(result.value.folderLabel)
-    setStatus(`썸네일 저장 완료 · ${result.value.name} (1080 × 1080)`)
+    setStatus(`썸네일 저장 완료 · ${result.value.name} (${size.width} × ${size.height})`)
     await syncReferences(THUMB)
     return true
   }
@@ -1747,7 +1766,7 @@ function App() {
     const present = session.history.present, back = present.background ?? DEFAULT_BACKGROUND
     setStatus('복사 중…')
     try {
-      const base = renderBackground(back, await thumbPhotoSource(back.photoId))
+      const base = renderBackground(back, await thumbPhotoSource(back.photoId), thumbCanvasSize(present.ratio))
       let png: Uint8Array
       try { png = await composePng(base, present.stickers, assets.current, { ...DEFAULT_OUTPUT, format: 'png' }, [], NEUTRAL_ADJUSTMENTS, present.texts, present.shapes) }
       finally { base.close() }
@@ -1997,8 +2016,8 @@ function App() {
             <option value="jpg">JPG</option><option value="png">PNG</option>
           </select>
         </label>
-        <button className="toolbar-copy thumb-copy" aria-label="클립보드 복사" onClick={copyThumb} disabled={busy || !photo} title="1080×1080 이미지를 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)"><span className="label">클립보드 복사</span><span className="label-short">복사</span></button>
-        <button className="primary thumb-save" aria-label={busy ? '처리 중…' : '썸네일 저장'} onClick={saveThumb} disabled={busy || !photo} title="1080×1080으로 출력 폴더에 저장 (Ctrl+S)">{busy ? '처리 중…' : <><span className="label">썸네일 저장</span><span className="label-short">저장</span></>}</button>
+        <button className="toolbar-copy thumb-copy" aria-label="클립보드 복사" onClick={copyThumb} disabled={busy || !photo} title={`${thumbSize.width}×${thumbSize.height} 이미지를 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)`}><span className="label">클립보드 복사</span><span className="label-short">복사</span></button>
+        <button className="primary thumb-save" aria-label={busy ? '처리 중…' : '썸네일 저장'} onClick={saveThumb} disabled={busy || !photo} title={`${thumbSize.width}×${thumbSize.height}으로 출력 폴더에 저장 (Ctrl+S)`}>{busy ? '처리 중…' : <><span className="label">썸네일 저장</span><span className="label-short">저장</span></>}</button>
       </div>
       <div className="photo-tools" hidden={mode !== 'photo'}>
       <nav aria-label="파일 작업" className="toolbar-group">
@@ -2179,7 +2198,7 @@ function App() {
     <section className="workspace" hidden={mode === 'gif' || mode === 'maker' || mode === 'emoticon' || mode === 'collage' || mode === 'card'}>
       <div className="canvas-column">
         {mode === 'thumb' ? (photo ? <EditorCanvas key={photo.id} photo={photo} assets={assets.current} scene={scene} disabled={busy} onChange={(id, value) => change(value, id)} selectionTools={editTools}
-          onSelect={selectFromCanvas} info={<>썸네일 · {THUMB_SIZE} × {THUMB_SIZE} px · {thumbFormat === 'jpg' ? 'JPG' : 'PNG'} · <b className={dirty ? 'dirty' : ''}>{dirty ? '수정됨' : sessions.current.get(THUMB)?.saved ? '저장됨' : '새 썸네일'}</b></>} />
+          onSelect={selectFromCanvas} info={<>썸네일 · {thumbSize.width} × {thumbSize.height} px · {thumbFormat === 'jpg' ? 'JPG' : 'PNG'} · <b className={dirty ? 'dirty' : ''}>{dirty ? '수정됨' : sessions.current.get(THUMB)?.saved ? '저장됨' : '새 썸네일'}</b></>} />
           : <div className="empty"><span>썸네일을 준비하는 중…</span></div>)
         : photo ? <EditorCanvas key={photo.id} photo={photo} assets={assets.current} scene={scene} disabled={busy} onChange={(id, value) => change(value, id)} selectionTools={editTools}
           drawMode={drawMode} drawShape={regionDefaults.shape} onDraw={drawRegion} onSelect={selectFromCanvas}
@@ -2203,15 +2222,15 @@ function App() {
           <button role="tab" aria-selected={thumbTab === 'text'} onClick={() => setThumbTab('text')}>글자{!!scene.texts.length && <span className="tab-count">{scene.texts.length}</span>}</button>
           <button role="tab" aria-selected={thumbTab === 'deco'} onClick={() => setThumbTab('deco')}>꾸미기</button>
         </div>
-        {thumbTab === 'template' ? <TemplateGallery filter={templateFilter} onFilter={setTemplateFilter} theme={scene.theme} current={scene.template} photo={thumbPhoto && scene.background?.photoId ? thumbPhoto : null}
+        {thumbTab === 'template' ? <TemplateGallery filter={templateFilter} onFilter={setTemplateFilter} theme={scene.theme} current={scene.template} ratio={thumbRatio} photo={thumbPhoto && scene.background?.photoId ? thumbPhoto : null}
           busy={busy} mine={myTemplates} maxMine={MAX_MY_TEMPLATES} onApply={template => void applyThumbTemplate(template)} onTheme={chooseTheme}
           onSaveMine={() => void saveMyTemplate()} onApplyMine={template => void applyMyTemplate(template)} onDeleteMine={id => storeMyTemplates(myTemplates.filter(item => item.id !== id))} />
-        : thumbTab === 'background' ? <BackgroundPanel background={scene.background ?? DEFAULT_BACKGROUND} photos={photos} busy={busy} onChange={changeBackground} onCommit={commitLive} onOpenPhoto={() => void openThumbPhoto()} onRemovePhoto={removePhoto} />
+        : thumbTab === 'background' ? <BackgroundPanel background={scene.background ?? DEFAULT_BACKGROUND} ratio={thumbRatio} onRatio={changeRatio} photos={photos} busy={busy} onChange={changeBackground} onCommit={commitLive} onOpenPhoto={() => void openThumbPhoto()} onRemovePhoto={removePhoto} />
         : thumbTab === 'text' ? textPanel
         : <>
           <ShapePanel shape={shapeItem} count={scene.shapes.length} busy={busy} onAdd={addShapeItem} onStyle={changeShapeStyle} onCommit={commitLive} sticker={!!placement}>{shapeItem ? numericFields : effectPanel}</ShapePanel>
           <div className="cutout-row" role="group" aria-label="사진 누끼">
-            <button className="cutout-open" disabled={busy || !photo} onClick={() => { commitLive(); setCutoutOpen(true) }} title="다른 사진의 피사체만 잘라 썸네일에 넣습니다 (내 PC의 AI로 처리)">
+            <button className="cutout-open" disabled={busy || !scene.background} onClick={() => { commitLive(); setCutoutOpen(true) }} title="다른 사진의 피사체만 잘라 썸네일에 넣습니다 (내 PC의 AI로 처리)">
               <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="5.2" r="2.4" /><path d="M3.5 13.5c.6-2.6 2.3-4 4.5-4s3.9 1.4 4.5 4" /><path d="M1.5 4V1.5H4M12 1.5h2.5V4M14.5 12v2.5H12M4 14.5H1.5V12" /></svg>
               사진 누끼 넣기</button>
           </div>

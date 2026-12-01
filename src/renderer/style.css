@@ -536,6 +536,12 @@ dialog.library-dialog { width: min(860px, 92vw); max-width: 92vw; max-height: 86
 .template-card { width: 100%; height: auto; padding: 0; overflow: hidden; border-radius: 6px; border-color: var(--line); background: var(--surface-2); }
 .template-card canvas, .template-card img { display: block; width: 100%; height: auto; aspect-ratio: 1; }
 .template-card[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.template-grid.off .template-card:disabled { opacity: .45; }
+/* 캔버스 비율 (배경 탭 맨 위): heading + four-way segmented control on one row; templates are 1:1 only. */
+.ratio-row { display: flex; align-items: center; gap: 10px; }
+.ratio-row h2 { flex: none; font-size: 13px; font-weight: 700; }
+.ratio-row .segmented { flex: 1; min-width: 0; }
+.ratio-note { padding: 6px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--text); font-size: 11.5px; line-height: 1.45; }
 .template-card.save { aspect-ratio: 1; display: grid; place-items: center; align-content: center; gap: 2px; border-style: dashed; background: var(--surface); color: var(--accent); font-size: 20px; font-weight: 600; }
 .template-card.save span { font-size: 11px; line-height: 1.3; }
 .my-template { position: relative; min-width: 0; }

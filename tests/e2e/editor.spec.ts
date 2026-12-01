@@ -1761,9 +1761,9 @@ test('썸네일: 템플릿·편집 중 사진 배경·제목 유지 템플릿 �
   // Outside the box: the photo (20,40,200) dimmed by 20%; inside: the green theme box at 95% over it.
   near(at(60, 60), [16, 32, 160])
   near(at(200, 200), [30, 167, 118])
-  // The main process accepts only 1080×1080 images.
+  // The main process accepts only the canvas sizes of thumb-ratio.ts.
   const bad = await page.evaluate(async bytes => window.photokkumi.saveThumbnail({ photoId: null, png: new Uint8Array(bytes), format: 'png' }), [...makePng(10, 10, () => [0, 0, 0, 255])])
-  expect(bad).toEqual({ ok: false, error: '썸네일 크기가 1080×1080이 아닙니다.' })
+  expect(bad).toEqual({ ok: false, error: '썸네일 크기는 1080×1080·1440×1080·1920×1080·1080×1350 중 하나여야 합니다.' })
   await page.getByRole('button', { name: '클립보드 복사' }).click()
   await expect(page.getByRole('status')).toContainText('클립보드에 복사했습니다')
   const thumbClip = await app.evaluate(async ({ clipboard }) => {

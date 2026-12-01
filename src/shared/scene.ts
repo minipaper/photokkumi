@@ -6,7 +6,8 @@ import type { Crop } from './crop'
 import type { Turn } from './turn'
 import { isNoFrame, validPhotoFrame, type PhotoFrame } from './frame'
 import { MAX_SHAPES, SHAPE_STYLE_KEYS, validBackground, validShapeItem, type Palette, type ShapeItem, type ShapeStyle, type ThumbBackground } from './shapes'
-import { MAX_ANNOTATIONS, offsetAnnotation, validAnnotation, type AnnotationItem } from './annotations'
+import { thumbCanvasSize, validThumbRatio, type ThumbRatio } from './thumb-ratio'
+import { MAX_ANNOTATIONS, moveAnnotation, offsetAnnotation, validAnnotation, type AnnotationItem } from './annotations'
 import { MAX_EFFECT_LOOKS, normalizeEffect, stickerEffectKey, validStickerEffect, type StickerEffect } from './sticker-effects'
 import { MAX_INPAINT_PATCHES, validBgRemoval, validDemoireEdit, validInpaintPatch, type BgRemoval, type DemoireEdit, type InpaintPatch } from './ai-edit'
 export const MAX_INSTANCES = 200
@@ -24,6 +25,8 @@ export interface Scene {
   template?: string
   /** Palette id chosen by the user; undefined = each template's own colors. */
   theme?: string
+  /** Thumbnail canvas ratio (see thumb-ratio.ts); undefined = 1:1. Thumbnail only. */
+  ratio?: ThumbRatio
   /** Saved part of the photo (original pixels); undefined = the whole photo. Photo editor only. */
   crop?: Crop
   /** Quarter turns clockwise of the photo (see turn.ts); undefined = upright. Photo editor only. */
@@ -230,6 +233,28 @@ export function applyLayout(scene: Scene, layout: { background: ThumbBackground;
   const ids = [...scene.stickers, ...layout.shapes, ...layout.texts].map(item => item.id)
   if (new Set(ids).size !== ids.length) throw new Error('템플릿을 적용할 수 없습니다.')
   return { ...scene, background: { ...layout.background }, shapes: layout.shapes, texts: layout.texts, template: layout.template, selectedId: null }
+}
+/**
+ * Changes the thumbnail canvas ratio as one scene change. Every item keeps its size and its position relative to the
+ * canvas center (shifted by half the size difference), so nothing jumps; items may end up partly outside (clipped).
+ */
+export function setThumbRatio(scene: Scene, ratio: ThumbRatio): Scene {
+  if (!validThumbRatio(ratio)) throw new Error('썸네일 비율을 확인하세요.')
+  const from = thumbCanvasSize(scene.ratio), to = thumbCanvasSize(ratio)
+  const dx = (to.width - from.width) / 2, dy = (to.height - from.height) / 2
+  const next: Scene = { ...scene, ratio }
+  if (ratio === '1:1') delete next.ratio
+  if ((scene.ratio ?? '1:1') === ratio) return scene
+  if (!dx && !dy) return next
+  const move = <T extends Placement>(item: T): T => ({ ...item, x: item.x + dx, y: item.y + dy })
+  next.stickers = scene.stickers.map(move); next.regions = scene.regions.map(move)
+  next.shapes = scene.shapes.map(move); next.texts = scene.texts.map(move)
+  if (scene.annotations) next.annotations = scene.annotations.map(item => moveAnnotation(item, dx, dy))
+  return next
+}
+/** 내 템플릿: its saved ratio first (old entries without one are 1:1, stickers shift like a ratio change), then its layout and theme. */
+export function applySavedLayout(scene: Scene, layout: Parameters<typeof applyLayout>[1], ratio: ThumbRatio | undefined, theme: string | undefined): Scene {
+  return { ...applyLayout(setThumbRatio(scene, ratio ?? '1:1'), layout), theme }
 }
 /** Recolors every theme-linked color with the palette's colors. */
 export function applyTheme(scene: Scene, theme: Palette): Scene {

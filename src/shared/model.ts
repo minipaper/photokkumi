@@ -99,6 +99,8 @@ export interface PhotoApi {
   /** 그림 가져오기: opens a JPG/PNG (≤32 MiB, ≤16 MP); null when cancelled. Pieces are added with addMakerStickers. */
   choosePicture(): Promise<Result<PictureFile | null>>
   choosePhotos(): Promise<Result<PhotoInfo[] | null>>
+  /** Reads an image from the OS clipboard and adds it as an app-owned session photo. */
+  pastePhoto(): Promise<Result<ExtractedFrameResult>>
   readPhoto(id: string): Promise<Result<ImageAsset>>
   /** Best-effort background conversion of the next 1–2 photos while the user edits the current one. */
   prefetchPhotos(ids: string[]): Promise<Result<null>>

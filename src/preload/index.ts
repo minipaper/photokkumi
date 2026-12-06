@@ -27,6 +27,7 @@ const api: PhotoApi = {
   restoreLibrary: () => ipcRenderer.invoke('library:restore'),
   choosePicture: () => ipcRenderer.invoke('library:picture'),
   choosePhotos: () => ipcRenderer.invoke('photo:choose'),
+  pastePhoto: () => ipcRenderer.invoke('photo:paste'),
   readPhoto: id => ipcRenderer.invoke('photo:read', id),
   prefetchPhotos: ids => ipcRenderer.invoke('photo:prefetch', ids),
   choosePhotoFolder: () => ipcRenderer.invoke('photo:folder'),

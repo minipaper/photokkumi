@@ -1,5 +1,14 @@
 import { expect, it } from 'vitest'
-import { applyAdjustments, validAdjustments, NEUTRAL_ADJUSTMENTS, isNeutral } from '../src/shared/filters'
+import {
+  ADJUST_PRESETS,
+  MAX_USER_ADJUST_PRESETS,
+  NEUTRAL_ADJUSTMENTS,
+  applyAdjustments,
+  isNeutral,
+  normalizeAdjustPresetName,
+  validAdjustments,
+  validUserAdjustPresets
+} from '../src/shared/filters'
 import { setAdjustments, emptyHistory } from '../src/shared/scene'
 
 const run = (rgba: number[], adjust: Partial<typeof NEUTRAL_ADJUSTMENTS>) => {
@@ -36,4 +45,27 @@ it('보정 값은 -100~100 정수 4개만 허용하고 장면에 저장한다', 
   const scene = setAdjustments(emptyHistory().present, { ...NEUTRAL_ADJUSTMENTS, saturation: 30 })
   expect(scene.adjust.saturation).toBe(30); expect(isNeutral(emptyHistory().present.adjust)).toBe(true)
   expect(() => setAdjustments(scene, { ...NEUTRAL_ADJUSTMENTS, exposure: -101 })).toThrow()
+})
+
+it('내장 보정 프리셋은 유효한 비영(non-neutral) 값과 고유 ID를 가진다', () => {
+  const ids = new Set(ADJUST_PRESETS.map(p => p.id))
+  expect(ADJUST_PRESETS.length).toBeGreaterThanOrEqual(6)
+  expect(ids.size).toBe(ADJUST_PRESETS.length)
+  for (const preset of ADJUST_PRESETS) {
+    expect(preset.name.length).toBeGreaterThan(0)
+    expect(validAdjustments(preset.values)).toBe(true)
+    expect(isNeutral(preset.values)).toBe(false)
+  }
+})
+
+it('내 보정 프리셋 검증은 정상 목록을 허용하고 잘못된 이름·중복 ID·초과 개수·원본값을 거부한다', () => {
+  expect(normalizeAdjustPresetName('  카페   자연광  ')).toBe('카페 자연광')
+  const ok = [{ id: 'p1', name: '카페 자연광', values: { exposure: 12, contrast: 6, saturation: 10, temperature: 8 } }]
+  expect(validUserAdjustPresets(ok)).toBe(true)
+  expect(validUserAdjustPresets([])).toBe(true)
+  expect(validUserAdjustPresets([{ id: 'p1', name: '', values: ok[0].values }])).toBe(false)
+  expect(validUserAdjustPresets([{ id: 'p1', name: '원본', values: NEUTRAL_ADJUSTMENTS }])).toBe(false)
+  expect(validUserAdjustPresets([ok[0], { ...ok[0], name: '중복' }])).toBe(false)
+  const tooMany = Array.from({ length: MAX_USER_ADJUST_PRESETS + 1 }, (_, i) => ({ id: `p${i}`, name: `프리셋${i}`, values: ok[0].values }))
+  expect(validUserAdjustPresets(tooMany)).toBe(false)
 })

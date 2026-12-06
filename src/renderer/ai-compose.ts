@@ -1,6 +1,6 @@
 import { isNeutral, type Adjustments } from '../shared/filters'
 import type { BgRemoval, DemoireEdit, InpaintPatch } from '../shared/ai-edit'
-import { releaseCanvas, renderAdjusted } from './filters'
+import { releaseCanvas, renderAdjusted, renderAdjustedAsync } from './filters'
 import type { AiLayerEntry } from './ai-engine'
 
 export function hasAiEdits(
@@ -136,6 +136,121 @@ export function renderPhotoBase(
     outCtx.drawImage(fgCanvas, 0, 0)
   } else {
     // Bokeh blur: scale blur radius proportionally to canvas size and pad edges slightly to avoid transparent border bleed.
+    const refEdge = Math.max(photo.width, photo.height)
+    const blurPx = Math.max(1, (bgRemoval.blur * (Math.max(width, height) / Math.max(1, refEdge))) * (refEdge / 1200))
+    outCtx.drawImage(working, 0, 0)
+    outCtx.save()
+    outCtx.filter = `blur(${blurPx.toFixed(1)}px)`
+    const pad = Math.ceil(blurPx * 1.5)
+    outCtx.drawImage(working, -pad, -pad, width + pad * 2, height + pad * 2)
+    outCtx.restore()
+    outCtx.drawImage(fgCanvas, 0, 0)
+  }
+
+  releaseCanvas(working)
+  releaseCanvas(fgCanvas)
+  return outCanvas
+}
+
+/**
+ * Async variant of `renderPhotoBase` that runs the full-resolution color adjustment pass in a Web Worker.
+ * Releases intermediate canvases and returns null if `signal.aborted` becomes true mid-flight.
+ */
+export async function renderPhotoBaseAsync(
+  photo: ImageBitmap,
+  adjust: Adjustments,
+  inpaintPatches: readonly InpaintPatch[] | undefined,
+  bgRemoval: BgRemoval | undefined,
+  aiLayers: ReadonlyMap<string, AiLayerEntry>,
+  maxSide?: number,
+  demoire?: DemoireEdit | undefined,
+  signal?: { aborted: boolean }
+): Promise<HTMLCanvasElement | null> {
+  const demoireEntry = demoire ? aiLayers.get(demoire.layerId) : undefined
+  const hasDemoire = !!demoireEntry && !!demoire
+  const hasPatches = !!inpaintPatches?.length
+  const hasBg = !!bgRemoval && aiLayers.has(bgRemoval.matteId)
+  const neutral = isNeutral(adjust)
+  if (!hasDemoire && !hasPatches && !hasBg && neutral) return null
+  if (!hasDemoire && !hasPatches && !hasBg) return renderAdjustedAsync(photo, adjust, maxSide, signal)
+
+  const scale = maxSide ? Math.min(1, maxSide / Math.max(photo.width, photo.height)) : 1
+  const width = Math.max(1, Math.round(photo.width * scale))
+  const height = Math.max(1, Math.round(photo.height * scale))
+
+  const baseCanvas = document.createElement('canvas')
+  baseCanvas.width = width
+  baseCanvas.height = height
+  const baseCtx = baseCanvas.getContext('2d')
+  if (!baseCtx) return null
+  baseCtx.imageSmoothingEnabled = true
+  baseCtx.imageSmoothingQuality = 'high'
+  if (hasDemoire && demoireEntry && demoire) {
+    drawAlignedBitmap(baseCtx, demoireEntry.bitmap, width, height, demoire.rotation)
+  } else {
+    baseCtx.drawImage(photo, 0, 0, width, height)
+  }
+
+  if (hasPatches && inpaintPatches) {
+    for (const patch of inpaintPatches) {
+      const layer = aiLayers.get(patch.layerId)
+      if (!layer) continue
+      baseCtx.save()
+      baseCtx.translate(patch.x * scale, patch.y * scale)
+      if (patch.rotation) baseCtx.rotate((patch.rotation * Math.PI) / 180)
+      baseCtx.drawImage(
+        layer.bitmap,
+        (-patch.width * scale) / 2,
+        (-patch.height * scale) / 2,
+        patch.width * scale,
+        patch.height * scale
+      )
+      baseCtx.restore()
+    }
+  }
+
+  let working = baseCanvas
+  if (!neutral) {
+    const adjusted = await renderAdjustedAsync(working, adjust, undefined, signal)
+    if (signal?.aborted) { releaseCanvas(working); releaseCanvas(adjusted); return null }
+    if (adjusted) {
+      releaseCanvas(working)
+      working = adjusted
+    }
+  }
+
+  if (signal?.aborted) { releaseCanvas(working); return null }
+  if (!hasBg || !bgRemoval) return working
+  const matteEntry = aiLayers.get(bgRemoval.matteId)
+  if (!matteEntry) return working
+
+  const fgCanvas = document.createElement('canvas')
+  fgCanvas.width = width
+  fgCanvas.height = height
+  const fgCtx = fgCanvas.getContext('2d')
+  if (!fgCtx) return working
+  fgCtx.drawImage(working, 0, 0)
+  drawAlignedBitmap(fgCtx, matteEntry.bitmap, width, height, bgRemoval.rotation, 'destination-in')
+
+  if (bgRemoval.mode === 'transparent') {
+    releaseCanvas(working)
+    return fgCanvas
+  }
+
+  const outCanvas = document.createElement('canvas')
+  outCanvas.width = width
+  outCanvas.height = height
+  const outCtx = outCanvas.getContext('2d')
+  if (!outCtx) {
+    releaseCanvas(fgCanvas)
+    return working
+  }
+
+  if (bgRemoval.mode === 'solid') {
+    outCtx.fillStyle = bgRemoval.color
+    outCtx.fillRect(0, 0, width, height)
+    outCtx.drawImage(fgCanvas, 0, 0)
+  } else {
     const refEdge = Math.max(photo.width, photo.height)
     const blurPx = Math.max(1, (bgRemoval.blur * (Math.max(width, height) / Math.max(1, refEdge))) * (refEdge / 1200))
     outCtx.drawImage(working, 0, 0)

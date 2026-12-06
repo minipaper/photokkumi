@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent, type DragEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type DragEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { ExtractedFrameResult, ImageAsset, PhotoApi, PhotoInfo, Placement, RegionShape, RegionStyle } from '../shared/model'
 import { isColorRegionStyle, REGION_COLORS, REGION_STYLE_LABELS, REGION_STYLES, regionColor, validPlacement, validRegionColor } from '../shared/model'
@@ -56,7 +56,12 @@ import { DEFAULT_WATERMARK, WATERMARK_COLORS, WATERMARK_POSITION_LABELS, WATERMA
 import { ensureWatermarkFont } from './watermark'
 import { composeBitmap, composePng } from './export'
 import { thumbCanvasSize, type ThumbRatio } from '../shared/thumb-ratio'
-import { ADJUSTMENT_KEYS, isNeutral, sameAdjustments, NEUTRAL_ADJUSTMENTS, type Adjustments } from '../shared/filters'
+import { isNeutral, MAX_USER_ADJUST_PRESETS, normalizeAdjustPresetName, sameAdjustments, NEUTRAL_ADJUSTMENTS, validUserAdjustPresets, type AdjustPreset, type Adjustments } from '../shared/filters'
+import { AdjustPanel } from './AdjustPanel'
+import { ModeRail, type Mode } from './ModeRail'
+import { PHOTO_DRAG_MIME, PhotoFilmstrip } from './PhotoFilmstrip'
+import { StatusBar } from './StatusBar'
+import { ShortcutsModal } from './ShortcutsModal'
 import { CROP_LABELS, CROP_PRESETS, aspectRatio, centeredCrop, cropArea, fullCrop, hasOrientation, isPortraitAspect, moveCrop, normalizeCrop, orient, sameCrop, type Crop, type CropAspect, type CropRect } from '../shared/crop'
 import { turnScene, turnedSize, type Turn } from '../shared/turn'
 import { renderOriented, sampleOriented } from './turn-photo'
@@ -82,19 +87,7 @@ function selectedKind(scene: Scene): 'stickers' | 'regions' | 'text' | 'annotati
 }
 
 declare global { interface Window { photokkumi: PhotoApi } }
-type Mode = 'photo' | 'collage' | 'gif' | 'thumb' | 'maker' | 'emoticon' | 'card'
-interface ModeItem { id: Mode; label: string; name: string; group: 'photo' | 'blog'; icon: string }
-const MODES: readonly ModeItem[] = [
-  { id: 'photo', label: '편집', name: '사진 편집', group: 'photo', icon: 'M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2z M7.2 9.5a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0-2.6 0z M4.5 17l4.3-4.3 3 2.8 2.8-2.8 4.9 4.3' },
-  { id: 'collage', label: '합치기', name: '사진 합치기', group: 'photo', icon: 'M5.5 4.5h13a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2z M11.5 4.5v15 M11.5 12h9' },
-  { id: 'gif', label: '동영상', name: '동영상', group: 'photo', icon: 'M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 17V7A1.5 1.5 0 0 1 5 5.5z M10 9v6l5-3z' },
-  { id: 'thumb', label: '썸네일', name: '썸네일 만들기', group: 'blog', icon: 'M5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4z M4 13.5h16 M7.5 8.5h5 M7.5 16.8h9' },
-  { id: 'maker', label: '스티커', name: '스티커 만들기', group: 'blog', icon: 'M6 4h12a2 2 0 0 1 2 2v8l-6 6H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M14 20v-4.5a1.5 1.5 0 0 1 1.5-1.5H20' },
-  { id: 'emoticon', label: '이모티콘', name: '이모티콘 만들기', group: 'blog', icon: 'M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0z M8.5 14a4 4 0 0 0 7 0 M9 9.8h.01 M15 9.8h.01' },
-  { id: 'card', label: '카드', name: '요약 카드 만들기', group: 'blog', icon: 'M4.5 5.5h15a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17V7a1.5 1.5 0 0 1 1.5-1.5z M7 9.5h10 M7 13h6 M7 16h8' }
-]
 const THUMB = THUMB_SESSION_ID
-const PHOTO_DRAG_MIME = 'application/x-photokkumi-photo'
 const blobUrl = (blob: Blob) => new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result as string); reader.onerror = () => reject(new Error('미리보기를 만들 수 없습니다.')); reader.readAsDataURL(blob) })
 interface DecodedAsset extends Omit<ImageAsset, 'bytes'> { bitmap: ImageBitmap }
 /** Decoded library stickers count against MAX_DECODED_STICKER_PIXELS; session cutouts have their own budget (shared/cutout.ts). */
@@ -113,6 +106,7 @@ function App() {
   const outputWrite = useRef<Promise<void>>(Promise.resolve())
   const [outputFolder, setOutputFolder] = useState<string | null>(null)
   const [libraryOpen, setLibraryOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<'format' | 'watermark'>('format')
   const settingsAnchor = useRef<HTMLDivElement>(null)
@@ -142,8 +136,6 @@ function App() {
   const photosRef = useRef(photos)
   photosRef.current = photos
   const [sortMode, setSortMode] = useState<PhotoSortMode | null>(null)
-  const [dragPhotoId, setDragPhotoId] = useState<string | null>(null)
-  const [dropPhotoId, setDropPhotoId] = useState<string | null>(null)
   const draggingPhotoId = useRef<string | null>(null)
   const [, setSessionTick] = useState(0)
   const sessions = useRef(new Map<string, PhotoSession>())
@@ -526,6 +518,25 @@ function App() {
     if (current.adjust[key] === value) return
     const next = setAdjustments(current, { ...current.adjust, [key]: value })
     if (live) liveEdit(next); else editScene(next)
+  }
+  const [userAdjustPresets, setUserAdjustPresets] = useState<AdjustPreset[]>(() => loadPref('pk.adjustPresets', [] as AdjustPreset[], validUserAdjustPresets))
+  const storeUserAdjustPresets = (next: AdjustPreset[]) => { setUserAdjustPresets(next); savePref('pk.adjustPresets', next) }
+  function applyAdjustPreset(values: Adjustments, label: string) {
+    if (!photo) return
+    commitLive()
+    const current = currentHistory.current.present
+    if (sameAdjustments(current.adjust, values)) return
+    editScene(setAdjustments(current, { ...values }))
+    setStatus(`'${label}' 보정 프리셋을 적용했습니다.`)
+  }
+  function saveUserAdjustPreset(name: string, values: Adjustments) {
+    const clean = normalizeAdjustPresetName(name)
+    if (!clean || isNeutral(values) || userAdjustPresets.length >= MAX_USER_ADJUST_PRESETS) return
+    storeUserAdjustPresets([...userAdjustPresets, { id: crypto.randomUUID(), name: clean, values: { ...values } }])
+    setStatus(`'${clean}' 보정 프리셋을 저장했습니다.`)
+  }
+  function deleteUserAdjustPreset(id: string) {
+    storeUserAdjustPresets(userAdjustPresets.filter(item => item.id !== id))
   }
   function resetAdjust() { if (photo && !isNeutral(currentHistory.current.present.adjust)) editScene(setAdjustments(currentHistory.current.present, NEUTRAL_ADJUSTMENTS)) }
   function applyAdjustToAll() {
@@ -1182,6 +1193,26 @@ function App() {
     setMode('photo')
     setStatus(`동영상 장면을 사진 편집으로 가져왔습니다 · ${extracted.photo.name}`)
   })
+  const pastePhotoFromClipboard = () => run(async () => {
+    const result = await window.photokkumi.pastePhoto()
+    if (!result.ok) throw new Error(result.error)
+    const pasted = result.value
+    for (const item of pasted.photos) if (!sessions.current.has(item.id)) sessions.current.set(item.id, createPhotoSession())
+    setPhotos(current => {
+      const byId = new Map(pasted.photos.map(item => [item.id, item]))
+      const kept = current.filter(item => byId.has(item.id)).map(item => byId.get(item.id)!)
+      const keptIds = new Set(kept.map(item => item.id))
+      return [...kept, ...pasted.photos.filter(item => !keptIds.has(item.id))]
+    })
+    setSortMode(null)
+    if (!activeId.current || (!dirty && !cropPending)) {
+      photoModeId.current = pasted.photo.id
+      await activatePhoto(pasted.photo.id)
+      setStatus(`클립보드 이미지를 불러왔습니다 · ${pasted.photo.name} (${pasted.photo.width} × ${pasted.photo.height})`)
+    } else {
+      setStatus(`클립보드 이미지를 목록에 추가했습니다 · ${pasted.photo.name} (현재 사진에 미저장 편집이 있어 이동하지 않았습니다)`)
+    }
+  })
   const choosePhotoFolder = () => run(async () => {
     const result = await importPhotos(() => window.photokkumi.choosePhotoFolder())
     if (!result.ok) throw new Error(result.error)
@@ -1417,42 +1448,9 @@ function App() {
       ? (hasExifTime ? 'EXIF 촬영 시각순으로 정렬했습니다.' : 'EXIF 촬영 시각 정보가 없어 이름순으로 정렬했습니다.')
       : '이름순으로 정렬했습니다.')
   }
-  function handlePhotoDragStart(event: DragEvent, id: string) {
-    if (busy || photos.length < 2) { event.preventDefault(); return }
-    draggingPhotoId.current = id
-    setDragPhotoId(id)
-    event.dataTransfer.effectAllowed = 'move'
-    event.dataTransfer.setData(PHOTO_DRAG_MIME, id)
-  }
-  function handlePhotoDragOver(event: DragEvent, id: string) {
-    if (event.dataTransfer.files.length > 0) return
-    if (busy || (!draggingPhotoId.current && !Array.from(event.dataTransfer.types).includes(PHOTO_DRAG_MIME))) return
-    event.preventDefault()
-    event.stopPropagation()
-    event.dataTransfer.dropEffect = 'move'
-    if (draggingPhotoId.current !== id && dropPhotoId !== id) setDropPhotoId(id)
-  }
-  function handlePhotoDragLeave(id: string) {
-    if (dropPhotoId === id) setDropPhotoId(null)
-  }
-  function handlePhotoDrop(event: DragEvent, targetId: string) {
-    if (event.dataTransfer.files.length > 0) return
-    const fromId = event.dataTransfer.getData(PHOTO_DRAG_MIME) || draggingPhotoId.current
-    if (busy || !fromId) return
-    event.preventDefault()
-    event.stopPropagation()
-    draggingPhotoId.current = null
-    setDragPhotoId(null)
-    setDropPhotoId(null)
-    if (fromId !== targetId) {
-      setPhotos(current => reorderPhotos(current, fromId, targetId))
-      setSortMode(null)
-    }
-  }
-  function handlePhotoDragEnd() {
-    draggingPhotoId.current = null
-    setDragPhotoId(null)
-    setDropPhotoId(null)
+  function reorderPhotoList(fromId: string, targetId: string) {
+    setPhotos(current => reorderPhotos(current, fromId, targetId))
+    setSortMode(null)
   }
   async function resolveClose(action: 'close' | 'cancel') {
     if (!closeRequest) return
@@ -1556,7 +1554,6 @@ function App() {
     const next = emptyHistory()
     currentHistory.current = next; setHistory(next); setDirty(false); setStatus('사진을 열어 시작하세요.')
   }
-  const railRefs = useRef<Partial<Record<Mode, HTMLButtonElement | null>>>({})
   const modeDisabled = (id: Mode) => id === 'photo' ? (gifBusy || makerBusy || emoticonBusy || collageBusy || cardBusy)
     : id === 'collage' ? (busy || gifBusy || makerBusy || emoticonBusy || cardBusy)
     : id === 'gif' ? (busy || makerBusy || emoticonBusy || collageBusy || cardBusy)
@@ -1564,25 +1561,6 @@ function App() {
     : id === 'emoticon' ? (busy || gifBusy || makerBusy || collageBusy || cardBusy)
     : id === 'card' ? (busy || gifBusy || makerBusy || emoticonBusy || collageBusy)
     : (busy || gifBusy || makerBusy || emoticonBusy || collageBusy || cardBusy)
-  function handleRailKey(event: KeyboardEvent<HTMLElement>) {
-    const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
-    const jump = event.key === 'Home' ? 0 : event.key === 'End' ? MODES.length - 1 : -1
-    if (!step && jump < 0) return
-    event.preventDefault()
-    event.stopPropagation()
-    if (jump >= 0) {
-      for (let i = 0; i < MODES.length; i++) {
-        const next = MODES[jump === 0 ? i : MODES.length - 1 - i]
-        if (!modeDisabled(next.id)) { switchMode(next.id); railRefs.current[next.id]?.focus(); return }
-      }
-      return
-    }
-    const active = MODES.findIndex(item => item.id === mode)
-    for (let i = 1; i <= MODES.length; i++) {
-      const next = MODES[(active + step * i + MODES.length) % MODES.length]
-      if (!modeDisabled(next.id)) { switchMode(next.id); railRefs.current[next.id]?.focus(); return }
-    }
-  }
   const switchMode = (next: Mode) => {
     if (next === mode) return
     setSettingsOpen(false)
@@ -1857,8 +1835,29 @@ function App() {
     }
     return true
   }
+  const pasteShortcut = useRef((_repeat: boolean): boolean => false)
+  pasteShortcut.current = (repeat: boolean) => {
+    if (document.querySelector('dialog[open]') || mode !== 'photo' || busy || !!pendingPhoto) return false
+    if (!repeat) void pastePhotoFromClipboard()
+    return true
+  }
+  const shortcutsToggle = useRef(() => {})
+  shortcutsToggle.current = () => {
+    if (shortcutsOpen) { setShortcutsOpen(false); return }
+    if (document.querySelector('dialog[open]')) return
+    setShortcutsOpen(true)
+  }
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
+      const target = event.target
+      const inEditable = target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, [role="textbox"]'))
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.isComposing) {
+        if (event.key === 'F1' || (event.key === '?' && !inEditable)) {
+          event.preventDefault()
+          if (!event.repeat) shortcutsToggle.current()
+          return
+        }
+      }
       if (!(event.ctrlKey || event.metaKey) || event.altKey) return
       const key = event.key.toLowerCase()
       if (!event.shiftKey && key === 's') {
@@ -1867,10 +1866,14 @@ function App() {
         return
       }
       if (event.shiftKey && key === 'c') {
-        const target = event.target
         if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')
           || (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, dialog, [role="textbox"]')))) return
         if (copyShortcut.current(event.repeat)) event.preventDefault()
+        return
+      }
+      if (!event.shiftKey && key === 'v') {
+        if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]') || inEditable) return
+        if (pasteShortcut.current(event.repeat)) event.preventDefault()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -1965,18 +1968,9 @@ function App() {
         <button disabled={busy} autoFocus onClick={cancelClose}>취소</button>
       </div>
     </dialog>
+    <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
     <div className="app-body">
-    <nav className="mode-rail" role="tablist" aria-orientation="vertical" aria-label="작업 모드" onKeyDown={handleRailKey}>
-      {MODES.map((item, index) => <Fragment key={item.id}>
-        {index > 0 && item.group !== MODES[index - 1].group && <div className="rail-sep" role="separator" aria-hidden="true" />}
-        <button ref={node => { railRefs.current[item.id] = node }} role="tab" aria-label={item.name} title={item.name}
-          aria-selected={mode === item.id} tabIndex={mode === item.id ? 0 : -1} disabled={modeDisabled(item.id)}
-          onClick={() => switchMode(item.id)}>
-          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={item.icon} /></svg>
-          <span>{item.label}</span>
-        </button>
-      </Fragment>)}
-    </nav>
+    <ModeRail mode={mode} isDisabled={modeDisabled} onSelect={switchMode} />
     <div className="app-content">
     <header className="toolbar">
       <div className="photo-tools" hidden={mode !== 'gif'}>
@@ -2253,11 +2247,12 @@ function App() {
           crop={scene.crop} cropEdit={cropMode && cropDraft?.photoId === photo.id ? { rect: cropDraft.crop, ratio: aspectRatio(cropDraft.crop.aspect, photo), onChange: changeCropRect } : undefined}
           watermark={output.watermark} watermarkBitmap={watermarkBitmap}
           exif={photos.find(item => item.id === photo.id)?.exif}
+          allowCompare
           info={(() => {
             const area = cropArea(cropMode && cropDraft ? cropDraft.crop : scene.crop, photo), cut = area.width !== photo.width || area.height !== photo.height
             return <>{photo.name} · {photo.width} × {photo.height} px{cut ? ` → 자르기 ${area.width} × ${area.height}` : ''}{outputLabel && outputLabel !== `${area.width} × ${area.height} px` ? ` → ${outputLabel}` : ''} · <b className={dirty || cropPending ? 'dirty' : ''}>{dirty || cropPending ? '수정됨' : '원본 / 저장됨'}</b></>
           })()} />
-          : <div className="empty"><div className="drop-target"><strong>사진을 이 창으로 끌어다 놓으세요</strong><span>탐색기에서 JPG·PNG·HEIC 사진 여러 장이나 폴더를 한 번에 끌어 놓으면 바로 불러옵니다.</span><span>또는 위의 <b>사진 열기</b> · <b>폴더 열기</b></span></div></div>}
+          : <div className="empty"><div className="drop-target"><strong>사진을 이 창으로 끌어다 놓으세요</strong><span>탐색기에서 JPG·PNG·HEIC 사진 여러 장이나 폴더를 한 번에 끌어 놓으면 바로 불러옵니다.</span><span>또는 위의 <b>사진 열기</b> · <b>폴더 열기</b> · <b>Ctrl+V</b>로 클립보드 이미지 붙여넣기</span></div></div>}
       </div>
       <aside>
         {mode === 'thumb' ? <>
@@ -2465,24 +2460,20 @@ function App() {
             onDelete={deleteAnnotationItem}
             onClear={() => editScene(clearAnnotations(currentHistory.current.present))}
           />
-        ) : sideTab === 'adjust' ? <section className="adjust-panel" aria-label="사진 보정">
-          {ADJUSTMENT_KEYS.map(key => {
-            const label = { exposure: '노출', contrast: '대비', saturation: '채도', temperature: '색온도' }[key]
-            return <div key={key} className={`adjust-row ${key}`}>
-              <div className="adjust-head"><span>{label}</span>
-                <input type="number" aria-label={label} min="-100" max="100" step="1" disabled={busy || !photo} value={scene.adjust[key]}
-                  onChange={e => changeAdjust(key, e.target.valueAsNumber)} /></div>
-              <input type="range" aria-label={`${label} 슬라이더`} min="-100" max="100" step="1" disabled={busy || !photo} value={scene.adjust[key]}
-                title="두 번 클릭하면 0으로" onDoubleClick={() => changeAdjust(key, 0)}
-                onChange={e => changeAdjust(key, e.target.valueAsNumber, true)} onPointerUp={commitLive} onKeyUp={commitLive} onBlur={commitLive} />
-            </div>
-          })}
-          <div className="adjust-actions">
-            <button disabled={busy || !photo || isNeutral(scene.adjust)} onClick={resetAdjust}>초기화</button>
-            <button disabled={busy || !photo || photos.length < 2} onClick={applyAdjustToAll}>모든 사진에 적용</button>
-          </div>
-          <p className="hint">{photo ? '보정은 사진에만 적용되고 스티커에는 적용되지 않습니다. 슬라이더를 두 번 클릭하면 0으로 돌아갑니다.' : '사진을 열면 노출·대비·채도·색온도를 조절할 수 있습니다.'}</p>
-        </section> : <>
+        ) : sideTab === 'adjust' ? <AdjustPanel
+          adjust={scene.adjust}
+          photoOpen={!!photo}
+          photoCount={photos.length}
+          busy={busy}
+          userPresets={userAdjustPresets}
+          onChange={changeAdjust}
+          onApplyPreset={applyAdjustPreset}
+          onSaveUserPreset={saveUserAdjustPreset}
+          onDeleteUserPreset={deleteUserAdjustPreset}
+          onCommit={commitLive}
+          onReset={resetAdjust}
+          onApplyAll={applyAdjustToAll}
+        /> : <>
         <div className={`library-pane${dragging === 'stickers' ? ' drop-here' : ''}`} hidden={libraryOpen}><LibraryPanel {...libraryProps} mode="pick" onManage={() => setLibraryOpen(true)} /></div>
         {photo && <section className="placed" aria-label="올린 항목">
           <div className="pane-heading">
@@ -2500,85 +2491,39 @@ function App() {
         </>}
       </aside>
     </section>
-    {!!photos.length && mode === 'photo' && <section className="photo-list" aria-label="사진 목록">
-      <div className="photo-nav">
-        <div className="photo-nav-row">
-          <button className="icon nav" aria-label="이전 사진" disabled={busy || photoIndex <= 0} onClick={() => requestPhoto(photos[photoIndex - 1].id)}>‹</button>
-          <h2>{photoIndex + 1} / {photos.length}</h2>
-          <button className="icon nav" aria-label="다음 사진" disabled={busy || photoIndex >= photos.length - 1} onClick={() => requestPhoto(photos[photoIndex + 1].id)}>›</button>
-        </div>
-        <div className="photo-sort" role="group" aria-label="사진 정렬">
-          <button type="button" className="sort-btn" disabled={busy || photos.length < 2} aria-pressed={sortMode === 'name'} title="파일 이름순 정렬" onClick={() => applyPhotoSort('name')}>이름순</button>
-          <button type="button" className="sort-btn" disabled={busy || photos.length < 2} aria-pressed={sortMode === 'takenAt'} title="EXIF 촬영 시각순 정렬" onClick={() => applyPhotoSort('takenAt')}>촬영순</button>
-        </div>
-      </div>
-      <div className="photo-strip">
-        {photos.map((item, index) => {
-          const session = sessions.current.get(item.id)!
-          const state = photoState(session)
-          const itemTitle = `${item.name}${item.exif?.takenAtText ? ` · ${item.exif.takenAtText}` : ''} · ${state}`
-          return <div key={item.id} className="photo-cell">
-            <button
-              className={`photo-item${dragPhotoId === item.id ? ' is-dragging' : ''}${dropPhotoId === item.id ? ' is-drop-target' : ''}`}
-              data-state={state}
-              disabled={busy}
-              draggable={!busy && photos.length > 1}
-              aria-label={`사진 ${index + 1}: ${item.name}`}
-              aria-pressed={photo?.id === item.id}
-              onClick={() => requestPhoto(item.id)}
-              onDragStart={event => handlePhotoDragStart(event, item.id)}
-              onDragOver={event => handlePhotoDragOver(event, item.id)}
-              onDragLeave={() => handlePhotoDragLeave(item.id)}
-              onDrop={event => handlePhotoDrop(event, item.id)}
-              onDragEnd={handlePhotoDragEnd}
-              title={itemTitle}>
-              <img src={item.thumbnail} alt="" width="80" height="60" loading="lazy" draggable={false} data-turn={session.history.present.turn}
-                style={session.history.present.turn ? { transform: `rotate(${session.history.present.turn * 90}deg)` } : undefined} />
-              <span>{index + 1}. {item.name}</span>
-              <small>{state}</small>
-            </button>
-            <button className="photo-remove" disabled={busy || !!pendingPhoto} aria-label={`${item.name} 목록에서 제거`} title="목록에서 제거 (원본 파일은 유지)" onClick={() => removePhoto(item.id)}>×</button>
-          </div>
-        })}
-      </div>
-      <div className="photo-batch">
-        <button
-          type="button"
-          className="primary photo-save-all"
-          disabled={busy || !outputLoaded || unsavedCount === 0 || !!outputError}
-          title={unsavedCount > 0 ? `미저장 사진 ${unsavedCount}장을 순서대로 저장합니다` : '모든 사진이 저장되었습니다'}
-          onClick={saveAllUnsaved}>
-          {unsavedCount > 0 ? `모두 저장 (${unsavedCount})` : '모두 저장'}
-        </button>
-      </div>
-    </section>}
+    {!!photos.length && mode === 'photo' && <PhotoFilmstrip
+      photos={photos}
+      currentPhotoId={photo?.id ?? null}
+      photoIndex={photoIndex}
+      busy={busy}
+      pendingPhoto={!!pendingPhoto}
+      outputLoaded={outputLoaded}
+      outputError={outputError}
+      unsavedCount={unsavedCount}
+      sortMode={sortMode}
+      draggingPhotoIdRef={draggingPhotoId}
+      getSession={id => sessions.current.get(id)!}
+      getPhotoState={photoState}
+      onSelectPhoto={requestPhoto}
+      onRemovePhoto={removePhoto}
+      onSort={applyPhotoSort}
+      onReorder={reorderPhotoList}
+      onSaveAll={saveAllUnsaved}
+    />}
     </div>
     </div>
-    <footer className="statusbar"><p role="status" aria-live="polite">{status || (mode === 'photo' && photo ? <span className="shortcuts">Ctrl+S 저장 · Ctrl+Shift+C 복사 · Ctrl+Z 실행 취소 · Ctrl+D 복제 · Delete 삭제 · B 블러·모자이크 · T 글자 · C 자르기 · Ctrl+휠 확대</span>
-  : mode === 'thumb' ? <span className="shortcuts">Ctrl+S 썸네일 저장 · Ctrl+Shift+C 복사 · Ctrl+Z 실행 취소 · Ctrl+D 복제 · Delete 삭제 · T 글자</span>
-  : mode === 'maker' ? <span className="shortcuts">Ctrl+S PNG로 저장 · Ctrl+Shift+C 복사 · 문장에서 [ ]로 감싼 글자는 강조됩니다</span>
-  : mode === 'emoticon' ? <span className="shortcuts">Ctrl+S PNG로 저장 · Ctrl+Shift+C 복사 · 미리보기에서 글자를 끌거나 방향키로 옮길 수 있어요</span>
-  : mode === 'card' ? <span className="shortcuts">Ctrl+S PNG로 저장 · Ctrl+Shift+C 복사 · 내용 길이에 맞춰 카드 높이가 자동으로 늘어납니다</span>
-  : mode === 'collage' ? <span className="shortcuts">Ctrl+S 합친 사진 저장 · Ctrl+Shift+C 복사 · 칸 끌기 위치 · 휠 확대 · 방향키 이동 · +/− 확대</span> : '')}</p>{error && !libraryOpen && !pendingPhoto && <p role="alert">{error}</p>}
-      <div className="update-area" role="group" aria-label="업데이트">
-        {update?.status === 'available' && dismissedUpdate !== update.version && <>
-          <span className="update-note">새 버전 {update.version}</span>
-          <button className="primary small" onClick={() => void updateAction('download')}>업데이트</button>
-          <button className="link" onClick={() => setDismissedUpdate(update.version ?? null)}>나중에</button>
-        </>}
-        {update?.status === 'downloading' && <span className="update-note">새 버전 {update.version} 내려받는 중 <progress max={100} value={update.percent ?? 0} aria-label="업데이트 내려받는 중" /> {update.percent ?? 0}%</span>}
-        {update?.status === 'ready' && <>
-          <span className="update-note">새 버전 {update.version} 준비됨</span>
-          <button className="primary small" title="저장하지 않은 편집이 있으면 먼저 저장 여부를 묻습니다" onClick={() => void updateAction('install')}>다시 시작해서 설치</button>
-        </>}
-        {update?.status === 'error' && <>
-          <span className="update-note error">{update.message}</span>
-          <button className="small" onClick={() => void updateAction('download')}>다시 시도</button>
-        </>}
-        {update && <button className="link version" disabled={update.status === 'unsupported' || update.status === 'downloading'}
-          title={update.status === 'unsupported' ? '설치한 Windows 앱에서만 업데이트를 확인합니다' : '업데이트 확인'} onClick={() => void updateAction('check')}>v{update.current}</button>}
-      </div>
-    </footer>
+    <StatusBar
+      mode={mode}
+      hasPhoto={!!photo}
+      status={status}
+      error={error}
+      suppressError={libraryOpen || !!pendingPhoto}
+      update={update}
+      dismissedUpdate={dismissedUpdate}
+      onDismissUpdate={setDismissedUpdate}
+      onUpdateAction={action => void updateAction(action)}
+      onOpenShortcuts={() => setShortcutsOpen(true)}
+    />
   </main>
 }
 createRoot(document.getElementById('root')!).render(<App />)

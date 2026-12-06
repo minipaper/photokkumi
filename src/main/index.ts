@@ -1,14 +1,11 @@
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, nativeImage, protocol, screen, session } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, screen, session } from 'electron'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { chmod, mkdtemp, open, readFile, realpath, rm, stat, lstat, unlink, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
-import type { ExtractedFrameResult, ImageAsset, PictureFile, Result, SaveRequest, SaveReceipt } from '../shared/model'
-import { imageSize } from 'image-size'
-import { orientThumbnail } from '../shared/thumbnail'
-import { extractIccProfile, inspectImage, inspectPhotoInput, MAX_FILE_BYTES, MAX_OUTPUT_BYTES, MAX_PIXELS, MAX_SIDE, orientBitmap } from './images'
-import { extractJpegThumbnail, resolveEmbeddedThumbnailOrientation } from './exif'
-import { fitPixels, HeicWorkerPool, withIccProfile } from './heic'
+import type { ExtractedFrameResult, ImageAsset, PictureFile, Result } from '../shared/model'
+import { inspectImage, MAX_FILE_BYTES } from './images'
+import { HeicWorkerPool } from './heic'
 import heicWorker from './heic-worker?modulePath'
 import { publishUnique, saveUnique, SaveCleanupError } from './files'
 import { SCRIPT_CSP, allowedPermission, bundleFileType, trustedSender, validCopyImageRequest, validSaveRequest } from './security'
@@ -20,13 +17,9 @@ import {
 } from '../shared/emoticon'
 import { seedDefaultStickers } from './defaults'
 import { OutputStore } from './settings'
-import { outputSize, validOutput } from '../shared/output'
-import { validCropRect } from '../shared/crop'
-import { turnedSize } from '../shared/turn'
-import { frameLayout } from '../shared/frame'
+import { validOutput } from '../shared/output'
 import { PhotoStore, validDroppedPaths } from './photos'
-import { THUMB_SESSION_ID, validThumbSaveRequest, type ThumbSaveRequest } from '../shared/shapes'
-import { THUMB_SIZES_LABEL, validThumbOutputSize } from '../shared/thumb-ratio'
+import { THUMB_SESSION_ID, validThumbSaveRequest } from '../shared/shapes'
 import { MAX_GIF_BYTES, ToolStore, VideoStore, encodeGifWithCap, extractVideoFrameBytes, runTool } from './ffmpeg'
 import { VIDEO_EXTENSIONS, cropFits, validCropShape, validGifOptions, previewArgs, previewFps, parseProbe, splitJpegs, parseProgress, trackArgs, validTrackRange, type GifOptions, type GifReceipt, type TrackFrames, type VideoCrop, type VideoInfo, type VideoRef } from '../shared/gif'
 import { ffmpegMajor, graphFromFile, hasMotion, maskSize, pngSize, validOverlayRequest, type OverlayFiles, type VideoOverlayRequest } from '../shared/video-overlay'
@@ -38,23 +31,20 @@ import { autoUpdater } from 'electron-updater'
 import { UpdateController } from './updater'
 import { PrefsStore, type WindowBounds } from './prefs'
 import { MAX_BACKUP_BYTES, validAssetId, validMetadata } from '../shared/library'
-import { validMakerLibraryRequest, validMakerRequest, type MakerRequest, type MakerSaveReceipt } from '../shared/sticker-maker'
-import { COLLAGE_JPEG_QUALITY, validCollageSaveRequest, type CollageSaveRequest } from '../shared/collage'
+import { validMakerLibraryRequest, validMakerRequest, type MakerRequest } from '../shared/sticker-maker'
+import { validCollageSaveRequest } from '../shared/collage'
 import { photoGifArgs, validPhotoGifRequest, type PhotoGifSaveRequest } from '../shared/photo-gif'
-import { safeInfoCardName, validInfoCardSaveRequest, type InfoCardSaveRequest } from '../shared/info-card'
+import { validInfoCardSaveRequest } from '../shared/info-card'
 import { validAiModelId, type AiModelId } from '../shared/ai-models'
 import { AiModelStore, type AiModelSpecOverrides } from './ai-models'
+import { convertHeic, copyImageToClipboard, downscalePhoto, inspectHeicPhoto, normalizePng, readClipboardPhotoBytes, thumbnailFromBytes } from './image-pipeline'
+import { encodeMakerItems, saveCollageOutput, saveInfoCardOutput, saveMakerStickersOutput, savePhotoOutput, saveThumbnailOutput, type OutputSaveContext } from './output-save'
 
 const profile = app.commandLine.getSwitchValue('user-data-dir')
 if (profile) { mkdirSync(resolve(profile), { recursive: true }); app.setPath('userData', resolve(profile)) }
 const primaryInstance = app.requestSingleInstanceLock()
 let activeStickerIds = new Set<string>()
 const permittedStickerIds = new Set<string>()
-const normalizePng = (bytes: Uint8Array) => {
-  const image = nativeImage.createFromBuffer(Buffer.from(bytes))
-  if (image.isEmpty()) throw new Error('PNG를 디코딩할 수 없습니다.')
-  return image.toPNG()
-}
 const library = new StickerLibrary(app.getPath('userData'), normalizePng)
 const userEmoticons = new UserEmoticonStore(app.getPath('userData'), normalizePng)
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
@@ -64,93 +54,10 @@ let win: BrowserWindow | null = null
 const convertedDirectory = join(app.getPath('userData'), 'converted')
 const heicPool = new HeicWorkerPool(heicWorker)
 
-/** Downscales a decoded nativeImage to ≤120px and applies EXIF orientation when needed (fast 'good' filter for thumbnails). */
-function thumbnailFromImage(image: Electron.NativeImage, orientation: number): string {
-  const size = image.getSize()
-  if (!size.width || !size.height) throw new Error('이미지를 디코딩할 수 없습니다.')
-  const scale = Math.min(1, 120 / size.width, 120 / size.height)
-  const small = scale < 1
-    ? image.resize({ width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)), quality: 'good' })
-    : image
-  if (orientation === 1) return small.toDataURL()
-  const dimensions = small.getSize()
-  const oriented = orientThumbnail(small.toBitmap(), dimensions.width, dimensions.height, orientation)
-  return nativeImage.createFromBitmap(Buffer.from(oriented.bytes), { width: oriented.width, height: oriented.height }).toDataURL()
-}
-
-/** Builds a ≤120px filmstrip thumbnail; uses the EXIF embedded JPEG thumbnail first so 24–50MP phone JPEGs skip full decoding. */
-function thumbnailFromBytes(bytes: Buffer): string {
-  const meta = imageSize(bytes)
-  const rawOrientation = meta.orientation && Number.isInteger(meta.orientation) && meta.orientation >= 1 && meta.orientation <= 8 ? meta.orientation : 1
-  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && meta.width && meta.height) {
-    const embedded = extractJpegThumbnail(bytes)
-    if (embedded) {
-      const thumbImg = nativeImage.createFromBuffer(embedded.bytes)
-      if (!thumbImg.isEmpty()) {
-        const { width: tw, height: th } = thumbImg.getSize()
-        const applyOrientation = resolveEmbeddedThumbnailOrientation(embedded, meta.width, meta.height, rawOrientation, tw, th)
-        if (applyOrientation !== null) return thumbnailFromImage(thumbImg, applyOrientation)
-      }
-    }
-  }
-  const image = nativeImage.createFromBuffer(bytes)
-  if (image.isEmpty()) throw new Error('이미지를 디코딩할 수 없습니다.')
-  return thumbnailFromImage(image, rawOrientation)
-}
-
-/** Fast HEIC header + embedded thumbnail inspection via the reusable worker pool (avoids full 24–48MP HEVC decode on import). */
-async function inspectHeicPhoto(bytes: Uint8Array) {
-  const inspected = await heicPool.inspect(bytes)
-  let thumbnail: string | undefined
-  if (inspected.thumbnail) {
-    const t = inspected.thumbnail
-    const thumbImg = nativeImage.createFromBitmap(Buffer.from(t.pixels.buffer, t.pixels.byteOffset, t.pixels.byteLength), { width: t.width, height: t.height })
-    if (!thumbImg.isEmpty()) thumbnail = thumbnailFromImage(thumbImg, 1)
-  }
-  return { width: inspected.width, height: inspected.height, alpha: inspected.alpha, ...(thumbnail ? { thumbnail } : {}) }
-}
-
-/** HEIC → JPEG (quality 95, ICC kept) shrunk to the photo pixel limit; PNG when the HEIC has transparency. */
-async function convertHeic(bytes: Uint8Array): Promise<{ bytes: Buffer; downscaled: boolean; thumbnail: string }> {
-  const decoded = await heicPool.decode(bytes)
-  let image = nativeImage.createFromBitmap(Buffer.from(decoded.pixels.buffer, decoded.pixels.byteOffset, decoded.pixels.byteLength), { width: decoded.width, height: decoded.height })
-  const size = fitPixels(decoded.width, decoded.height, MAX_PIXELS, MAX_SIDE)
-  const downscaled = size.width !== decoded.width || size.height !== decoded.height
-  if (downscaled) image = image.resize({ ...size, quality: 'best' })
-  if (image.isEmpty()) throw new Error('HEIC 사진을 읽지 못했습니다.')
-  const thumbnail = thumbnailFromImage(image, 1)
-  return { bytes: decoded.alpha ? image.toPNG() : withIccProfile(image.toJPEG(95), decoded.icc), downscaled, thumbnail }
-}
-/** Oversized (>16MP or >8192px) JPG/PNG → ≤16MP working copy with EXIF orientation baked in once, ICC kept, alpha PNG preserved. */
-function downscalePhoto(bytes: Uint8Array): Buffer {
-  const input = inspectPhotoInput(bytes)
-  let image = nativeImage.createFromBuffer(Buffer.from(bytes))
-  if (image.isEmpty()) throw new Error('사진을 읽지 못했습니다.')
-  const raw = image.getSize()
-  if (!raw.width || !raw.height) throw new Error('사진을 읽지 못했습니다.')
-  const size = fitPixels(raw.width, raw.height, MAX_PIXELS, MAX_SIDE)
-  if (size.width !== raw.width || size.height !== raw.height) image = image.resize({ ...size, quality: 'best' })
-  if (image.isEmpty()) throw new Error('사진을 축소하지 못했습니다.')
-  const resized = image.getSize()
-  let alpha = false
-  if (input.orientation !== 1 || input.mime === 'image/png') {
-    const bitmap = image.toBitmap()
-    if (input.mime === 'image/png') {
-      for (let i = 3; i < bitmap.length; i += 4) if (bitmap[i] < 255) { alpha = true; break }
-    }
-    if (input.orientation !== 1) {
-      const oriented = orientBitmap(bitmap, resized.width, resized.height, input.orientation)
-      image = nativeImage.createFromBitmap(Buffer.from(oriented.bytes), { width: oriented.width, height: oriented.height })
-      if (image.isEmpty()) throw new Error('사진 방향을 적용하지 못했습니다.')
-    }
-  }
-  if (alpha) return image.toPNG()
-  return withIccProfile(image.toJPEG(95), extractIccProfile(bytes))
-}
 const photos = new PhotoStore(thumbnailFromBytes, {
   directory: convertedDirectory,
-  inspect: inspectHeicPhoto,
-  convert: convertHeic,
+  inspect: bytes => inspectHeicPhoto(heicPool, bytes),
+  convert: bytes => convertHeic(heicPool, bytes),
   downscale: downscalePhoto
 })
 photos.onProgress = (done, total) => win?.webContents.send('photo:progress', { done, total })
@@ -429,110 +336,27 @@ async function removePhoto(id: string) {
   return remaining
 }
 
-async function save(request: SaveRequest): Promise<SaveReceipt | null> {
-  if (!validSaveRequest(request)) throw new Error('유효하지 않은 저장 요청입니다.')
-  const record = photos.get(request.photoId), photo = turnedSize(record.info, request.turn)
-  if (request.png.byteLength > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
-  const info = inspectImage(request.png, 'photo', true)
-  if (request.crop && !validCropRect(request.crop, photo)) throw new Error('자르기 범위가 사진을 벗어났습니다.')
-  const area = request.crop ?? photo
-  const resized = outputSize(area.width, area.height, request.output)
-  const expected = frameLayout(resized.width, resized.height, request.frame)
-  if (info.width !== expected.width || info.height !== expected.height) throw new Error('출력 크기가 설정과 다릅니다.')
-  const decoded = nativeImage.createFromBuffer(Buffer.from(request.png))
-  if (decoded.isEmpty()) throw new Error('저장 이미지가 손상되었습니다.')
-  const size = decoded.getSize()
-  if (size.width !== expected.width || size.height !== expected.height) throw new Error('출력 이미지 크기를 확인할 수 없습니다.')
-  if (request.output.format === 'jpg') {
-    const pixels = decoded.toBitmap()
-    for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 255) throw new Error('JPG는 흰색 배경에 합성해야 합니다.')
-  }
-  // Re-encode decoded pixels; do not copy any incoming PNG/EXIF/GPS metadata.
-  const encoded = request.output.format === 'jpg' ? decoded.toJPEG(request.output.quality) : decoded.toPNG()
-  if (!encoded.length || encoded.length > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
-  let directory = outputDirectory
-  if (!directory) {
-    const selected = await dialog.showOpenDialog(win!, { title: '결과를 저장할 폴더', properties: ['openDirectory', 'createDirectory'] })
-    if (selected.canceled || !selected.filePaths[0]) return null
-    directory = selected.filePaths[0]
-  }
-  try {
-    const target = await realpath(directory)
-    const name = basename(await saveUnique(target, record.info.name, encoded, request.output.format === 'jpg' ? '.jpg' : '.png'))
-    setOutputDirectory(target)
-    return { name, folderLabel: target }
-  }
-  catch (error) {
-    if (error instanceof SaveCleanupError) throw error
-    throw new Error('저장하지 못했습니다. 폴더 권한·여유 공간을 확인하세요. 편집 내용은 유지됩니다.', { cause: error })
-  }
+async function pastePhoto(): Promise<ExtractedFrameResult> {
+  const { name, bytes } = await readClipboardPhotoBytes()
+  const list = await photos.addGenerated(name, bytes)
+  return { photo: list.at(-1)!, photos: list }
 }
 
-/** A finished thumbnail (one of the thumb-ratio.ts sizes): named after its background photo (or 썸네일), saved next to the other results, never overwriting. */
-async function saveThumbnail(request: ThumbSaveRequest): Promise<SaveReceipt | null> {
-  if (!validThumbSaveRequest(request)) throw new Error('유효하지 않은 저장 요청입니다.')
-  const source = request.photoId ? photos.get(request.photoId).info.name : '썸네일.png'
-  if (request.png.byteLength > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
-  const info = inspectImage(request.png, 'photo', true)
-  // Only the canvas sizes of thumb-ratio.ts (1080×1080 · 1440×1080 · 1920×1080 · 1080×1350).
-  if (!validThumbOutputSize(info.width, info.height)) throw new Error(`썸네일 크기는 ${THUMB_SIZES_LABEL} 중 하나여야 합니다.`)
-  const decoded = nativeImage.createFromBuffer(Buffer.from(request.png))
-  const size = decoded.getSize()
-  if (decoded.isEmpty() || size.width !== info.width || size.height !== info.height) throw new Error('저장 이미지가 손상되었습니다.')
-  // Re-encode decoded pixels; nothing from the incoming file is copied.
-  const encoded = request.format === 'jpg' ? decoded.toJPEG(100) : decoded.toPNG()
-  if (!encoded.length || encoded.length > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
-  let directory = outputDirectory
-  if (!directory) {
-    const selected = await dialog.showOpenDialog(win!, { title: '결과를 저장할 폴더', properties: ['openDirectory', 'createDirectory'] })
-    if (selected.canceled || !selected.filePaths[0]) return null
-    directory = selected.filePaths[0]
-  }
-  try {
-    const target = await realpath(directory)
-    const name = basename(await saveUnique(target, source, encoded, request.format === 'jpg' ? '.jpg' : '.png', '_thumb'))
-    setOutputDirectory(target)
-    return { name, folderLabel: target }
-  } catch (error) {
-    if (error instanceof SaveCleanupError) throw error
-    throw new Error('저장하지 못했습니다. 폴더 권한·여유 공간을 확인하세요. 만든 썸네일은 유지됩니다.', { cause: error })
+const outputSaveContext: OutputSaveContext = {
+  photos,
+  getOutputDirectory: () => outputDirectory,
+  setOutputDirectory,
+  pickOutputDirectory: async title => {
+    const selected = await dialog.showOpenDialog(win!, { title, properties: ['openDirectory', 'createDirectory'] })
+    return selected.canceled || !selected.filePaths[0] ? null : selected.filePaths[0]
   }
 }
-
-/** 사진 합치기: a finished collage named after its first photo (<stem>_collage.jpg|png), saved next to the other results, never overwriting. */
-async function saveCollage(request: CollageSaveRequest): Promise<SaveReceipt | null> {
-  if (!validCollageSaveRequest(request)) throw new Error('유효하지 않은 저장 요청입니다.')
-  const source = photos.get(request.photoId).info.name
-  if (request.png.byteLength > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
-  // PNG signature, at most 16 MP and 8,192 px a side (the limits of every saved image).
-  const info = inspectImage(request.png, 'photo', true)
-  if (info.width !== request.width || info.height !== request.height) throw new Error('합친 사진의 크기가 요청과 다릅니다.')
-  const decoded = nativeImage.createFromBuffer(Buffer.from(request.png))
-  const size = decoded.getSize()
-  if (decoded.isEmpty() || size.width !== request.width || size.height !== request.height) throw new Error('저장 이미지가 손상되었습니다.')
-  if (request.format === 'jpg') {
-    const pixels = decoded.toBitmap()
-    for (let i = 3; i < pixels.length; i += 4) if (pixels[i] !== 255) throw new Error('JPG는 배경색 위에 합성해야 합니다.')
-  }
-  // Re-encode decoded pixels; nothing from the incoming file is copied.
-  const encoded = request.format === 'jpg' ? decoded.toJPEG(COLLAGE_JPEG_QUALITY) : decoded.toPNG()
-  if (!encoded.length || encoded.length > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
-  let directory = outputDirectory
-  if (!directory) {
-    const selected = await dialog.showOpenDialog(win!, { title: '결과를 저장할 폴더', properties: ['openDirectory', 'createDirectory'] })
-    if (selected.canceled || !selected.filePaths[0]) return null
-    directory = selected.filePaths[0]
-  }
-  try {
-    const target = await realpath(directory)
-    const name = basename(await saveUnique(target, source, encoded, request.format === 'jpg' ? '.jpg' : '.png', '_collage'))
-    setOutputDirectory(target)
-    return { name, folderLabel: target }
-  } catch (error) {
-    if (error instanceof SaveCleanupError) throw error
-    throw new Error('저장하지 못했습니다. 폴더 권한·여유 공간을 확인하세요. 합친 사진 설정은 유지됩니다.', { cause: error })
-  }
-}
+const save = (request: Parameters<typeof savePhotoOutput>[1]) => savePhotoOutput(outputSaveContext, request)
+const saveThumbnail = (request: Parameters<typeof saveThumbnailOutput>[1]) => saveThumbnailOutput(outputSaveContext, request)
+const saveCollage = (request: Parameters<typeof saveCollageOutput>[1]) => saveCollageOutput(outputSaveContext, request)
+const saveMakerStickers = (request: MakerRequest) => saveMakerStickersOutput(outputSaveContext, request)
+const saveInfoCard = (request: Parameters<typeof saveInfoCardOutput>[1]) => saveInfoCardOutput(outputSaveContext, request)
+const copyImage = copyImageToClipboard
 
 /** 사진 합치기 → 움짤 GIF: writes verified PNG frames to a private temp dir, encodes with user-installed ffmpeg (shell: false), and saves uniquely. */
 async function savePhotoGif(request: PhotoGifSaveRequest): Promise<GifReceipt | null> {
@@ -580,89 +404,6 @@ async function savePhotoGif(request: PhotoGifSaveRequest): Promise<GifReceipt | 
     if (gifJob === job) gifJob = null
     await rm(folder, { recursive: true, force: true }).catch(() => undefined)
   }
-}
-
-/** Sticker maker PNGs: decoded and re-encoded (nothing from the incoming bytes is copied), then validated like a sticker import. */
-function encodeMakerItems(request: MakerRequest) {
-  return request.items.map(item => {
-    inspectImage(item.png, 'sticker')
-    const image = nativeImage.createFromBuffer(Buffer.from(item.png))
-    if (image.isEmpty()) throw new Error('스티커 이미지가 손상되었습니다.')
-    const bytes = image.toPNG()
-    inspectImage(bytes, 'sticker')
-    return { name: item.name.trim(), bytes }
-  })
-}
-/** Saves each sticker as <name>.png in the output folder (asks for one first if none); existing files get _1, _2…. */
-async function saveMakerStickers(request: MakerRequest): Promise<MakerSaveReceipt | null> {
-  const items = encodeMakerItems(request)
-  let directory = outputDirectory
-  if (!directory) {
-    const selected = await dialog.showOpenDialog(win!, { title: '스티커를 저장할 폴더', properties: ['openDirectory', 'createDirectory'] })
-    if (selected.canceled || !selected.filePaths[0]) return null
-    directory = selected.filePaths[0]
-  }
-  const target = await realpath(directory)
-  const names: string[] = []
-  try {
-    for (const item of items) names.push(basename(await saveUnique(target, `${item.name}.png`, item.bytes, '.png', '')))
-  } catch (error) {
-    if (error instanceof SaveCleanupError) throw error
-    throw new Error(`${names.length ? `${names.length}개를 저장한 뒤 ` : ''}저장하지 못했습니다. 폴더 권한·여유 공간을 확인하세요.`, { cause: error })
-  }
-  setOutputDirectory(target)
-  return { names, folderLabel: target }
-}
-
-/** Info card PNG: decoded and re-encoded (no incoming metadata copied), saved as <name>.png without overwriting. */
-async function saveInfoCard(request: InfoCardSaveRequest): Promise<SaveReceipt | null> {
-  if (!validInfoCardSaveRequest(request)) throw new Error('유효하지 않은 요약 카드 저장 요청입니다.')
-  if (request.png.byteLength > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
-  const info = inspectImage(request.png, 'photo', true)
-  const decoded = nativeImage.createFromBuffer(Buffer.from(request.png))
-  const size = decoded.getSize()
-  if (decoded.isEmpty() || size.width !== info.width || size.height !== info.height) throw new Error('요약 카드 이미지가 손상되었습니다.')
-  // Re-encode decoded pixels; nothing from the incoming PNG chunks is copied.
-  const encoded = decoded.toPNG()
-  if (!encoded.length || encoded.length > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
-  inspectImage(encoded, 'photo', true)
-  let directory = outputDirectory
-  if (!directory) {
-    const selected = await dialog.showOpenDialog(win!, { title: '요약 카드를 저장할 폴더', properties: ['openDirectory', 'createDirectory'] })
-    if (selected.canceled || !selected.filePaths[0]) return null
-    directory = selected.filePaths[0]
-  }
-  try {
-    const target = await realpath(directory)
-    const safeName = safeInfoCardName(request.name)
-    const name = basename(await saveUnique(target, `${safeName}.png`, encoded, '.png', ''))
-    setOutputDirectory(target)
-    return { name, folderLabel: target }
-  } catch (error) {
-    if (error instanceof SaveCleanupError) throw error
-    throw new Error('요약 카드를 저장하지 못했습니다. 폴더 권한·여유 공간을 확인하세요.', { cause: error })
-  }
-}
-
-/** Validates, decodes, re-encodes, and writes a PNG image to the system clipboard. */
-async function copyImage(png: Uint8Array): Promise<null> {
-  if (!validCopyImageRequest(png)) throw new Error('유효하지 않은 클립보드 이미지입니다.')
-  const info = inspectImage(png, 'photo', true)
-  const decoded = nativeImage.createFromBuffer(Buffer.from(png))
-  const size = decoded.getSize()
-  if (decoded.isEmpty() || size.width !== info.width || size.height !== info.height) throw new Error('복사할 이미지가 손상되었습니다.')
-  // Re-encode decoded pixels so no incoming PNG chunks/metadata are copied.
-  const clean = decoded.toPNG()
-  if (!clean.length || clean.length > MAX_OUTPUT_BYTES) throw new Error('복사할 이미지가 너무 큽니다.')
-  const bytes = new Uint8Array(clean)
-  const entry: Record<string, Blob> = { 'image/png': new Blob([bytes], { type: 'image/png' }) }
-  // On Windows, also provide the registered "PNG" clipboard format atomically alongside 'image/png'
-  // so Chromium-based paste targets (e.g. Naver blog editor) preserve transparency.
-  if (process.platform === 'win32') {
-    entry['electron application/osclipboard;format="PNG"'] = new Blob([bytes], { type: 'application/octet-stream' })
-  }
-  await clipboard.write([new ClipboardItem(entry)])
-  return null
 }
 
 /** Restore the last window placement only while it is still mostly on a connected display. */
@@ -790,7 +531,7 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((webContents, permission, origin) =>
     !!win && webContents?.id === win.webContents.id && allowedPermission(permission, origin, pageUrl))
   for (const [channel, action] of [
-    ['photo:choose', choosePhotos], ['photo:folder', choosePhotoFolder], ['output:folder', chooseOutputFolder], ['photo:save', save], ['photo:read', (id: string) => photos.read(id)],
+    ['photo:choose', choosePhotos], ['photo:folder', choosePhotoFolder], ['photo:paste', pastePhoto], ['output:folder', chooseOutputFolder], ['photo:save', save], ['photo:read', (id: string) => photos.read(id)],
     ['photo:drop', dropFiles], ['photo:remove', removePhoto], ['thumb:save', saveThumbnail], ['collage:save', saveCollage], ['card:save', saveInfoCard], ['clipboard:copy-image', copyImage]
   ] as const) {
     ipcMain.handle(channel, async (event, ...args: unknown[]): Promise<Result<unknown>> => {

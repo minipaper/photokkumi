@@ -7,7 +7,7 @@ import { releaseCanvas } from './filters'
 import { isNeutral } from '../shared/filters'
 import type { BrushStroke } from '../shared/ai-edit'
 import type { AiLayerEntry } from './ai-engine'
-import { hasAiEdits, renderPhotoBase } from './ai-compose'
+import { hasAiEdits, renderPhotoBase, renderPhotoBaseAsync } from './ai-compose'
 import type { Scene } from '../shared/scene'
 import { fitScale } from '../shared/model'
 import type { TextItem } from '../shared/text'
@@ -20,6 +20,7 @@ import { cropArea, moveCrop, resizeCrop, roundCrop, type CropRect } from '../sha
 import type { WatermarkSettings } from '../shared/watermark'
 import { drawWatermark } from './watermark'
 import { frameLayout, isNoFrame, type FrameLayout } from '../shared/frame'
+import { computeSnap, type SnapGuide, type SnapItem } from '../shared/snap'
 import { drawFrameBackdrop, drawFrameText, roundedRectPath } from './frame-draw'
 import { useStickerEffects } from './sticker-effect-view'
 // A bundled vector cursor keeps the rotation affordance crisp at high DPI.
@@ -63,6 +64,8 @@ interface Props {
   slotHints?: readonly SlotHint[]
   /** The label button of an empty slot was clicked (opens 사진 누끼 넣기). */
   onSlotClick?(index: number): void
+  /** Enables the hold-to-compare original button and backslash key shortcut (photo edit mode). */
+  allowCompare?: boolean
 }
 export interface SlotHint { index: number; x: number; y: number; w: number; h: number; rot?: number }
 type Point = { x: number; y: number }
@@ -113,7 +116,7 @@ function buildDraftAnnotation(
     }
   }
 }
-export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, annotationTool = null, onAddAnnotation, onUpdateAnnotation, selectionTools, crop, cropEdit, watermark, watermarkBitmap, exif, aiLayers, aiLayerVersion = 0, eraserMode: eraserRequested = false, eraserRadius = 32, eraserStrokes = [], onAddEraserStroke, slotHints, onSlotClick }: Props) {
+export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, annotationTool = null, onAddAnnotation, onUpdateAnnotation, selectionTools, crop, cropEdit, watermark, watermarkBitmap, exif, aiLayers, aiLayerVersion = 0, eraserMode: eraserRequested = false, eraserRadius = 32, eraserStrokes = [], onAddEraserStroke, slotHints, onSlotClick, allowCompare = false }: Props) {
   const drawMode = drawRequested && !cropEdit
   const eraserMode = eraserRequested && !drawMode && !cropEdit
   const annotationMode = !!annotationTool && !drawMode && !eraserMode && !cropEdit
@@ -152,6 +155,35 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   const [annotationLive, setAnnotationLive] = useState<AnnotationItem | null>(null)
   const [eraserDraft, setEraserDraft] = useState<BrushStroke | null>(null)
   const [moving, setMoving] = useState<string | null>(null)
+  const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([])
+  const [comparing, setComparing] = useState(false)
+  const hasEdits = !isNeutral(scene.adjust) || hasAiEdits(scene.inpaintPatches, scene.bgRemoval, scene.demoire)
+    || scene.regions.length > 0 || scene.stickers.length > 0 || scene.texts.length > 0
+    || scene.shapes.length > 0 || annotations.length > 0 || !isNoFrame(scene.frame) || !!watermark?.enabled
+  const showingOriginal = allowCompare && comparing && !cropEdit && hasEdits
+  useEffect(() => {
+    if (!allowCompare || disabled || cropEdit || !hasEdits) { setComparing(false); return }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.code !== 'Backslash' || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey || event.isComposing) return
+      const target = event.target
+      if (document.querySelector('dialog[open]')
+        || (target instanceof HTMLElement && (target.isContentEditable || target.closest('input, textarea, select, dialog, [role="textbox"]')))) return
+      event.preventDefault()
+      setComparing(true)
+    }
+    const stop = () => setComparing(false)
+    const onKeyUp = (event: KeyboardEvent) => { if (event.code === 'Backslash') setComparing(false) }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', stop)
+    return () => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('keyup', onKeyUp); window.removeEventListener('blur', stop) }
+  }, [allowCompare, disabled, cropEdit, hasEdits])
+  const snapPeers = useMemo<SnapItem[]>(() => [
+    ...scene.stickers.map(item => ({ id: item.id, x: item.x, y: item.y, width: item.width, height: item.height, rotation: item.rotation })),
+    ...scene.shapes.map(item => ({ id: item.id, x: item.x, y: item.y, width: item.width, height: item.height, rotation: item.rotation })),
+    ...scene.texts.map(item => ({ id: item.id, x: item.x, y: item.y, width: item.width, height: item.height, rotation: item.rotation })),
+    ...annotations.filter(item => item.kind === 'callout').map(item => ({ id: item.id, x: item.x, y: item.y, width: item.width, height: item.height, rotation: item.rotation }))
+  ], [scene.stickers, scene.shapes, scene.texts, annotations])
   // Adjusted + AI-edited photo: reduced copy right away for live slider feedback, full resolution once input settles.
   const [adjusted, setAdjusted] = useState<{ canvas: HTMLCanvasElement; full: boolean } | null>(null)
   const adjustKey = JSON.stringify(scene.adjust)
@@ -168,11 +200,20 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     if (!quick) { setAdjusted(null); return }
     setAdjusted({ canvas: quick, full: quick.width === photo.width })
     if (quick.width === photo.width) return
+    const signal = { aborted: false }
     const timer = window.setTimeout(() => {
-      const fullCanvas = renderPhotoBase(photo.bitmap, adjust, scene.inpaintPatches, scene.bgRemoval, aiLayersRef.current ?? emptyAiMap, undefined, scene.demoire)
-      if (fullCanvas) setAdjusted({ canvas: fullCanvas, full: true })
+      void renderPhotoBaseAsync(photo.bitmap, adjust, scene.inpaintPatches, scene.bgRemoval, aiLayersRef.current ?? emptyAiMap, undefined, scene.demoire, signal)
+        .then(fullCanvas => {
+          if (signal.aborted) { releaseCanvas(fullCanvas); return }
+          if (fullCanvas) setAdjusted({ canvas: fullCanvas, full: true })
+        })
+        .catch(() => {
+          if (signal.aborted) return
+          const fullCanvas = renderPhotoBase(photo.bitmap, adjust, scene.inpaintPatches, scene.bgRemoval, aiLayersRef.current ?? emptyAiMap, undefined, scene.demoire)
+          if (fullCanvas) setAdjusted({ canvas: fullCanvas, full: true })
+        })
     }, 220)
-    return () => window.clearTimeout(timer)
+    return () => { signal.aborted = true; window.clearTimeout(timer) }
   }, [adjustKey, aiKey, photo.bitmap, photo.width, emptyAiMap, scene.demoire, scene.inpaintPatches, scene.bgRemoval])
   const shown = useRef<HTMLCanvasElement | null>(null)
   useEffect(() => { if (shown.current && shown.current !== adjusted?.canvas) releaseCanvas(shown.current); shown.current = adjusted?.canvas ?? null }, [adjusted])
@@ -248,8 +289,8 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   )
   useEffect(() => {
     const image = scene.selectedId ? images.current.get(scene.selectedId) : undefined
-    transformer.current?.nodes(image && !panMode && selectedOnLayer ? [image] : [])
-  }, [scene.selectedId, scene.stickers, scene.regions, scene.shapes, scene.texts, annotations, panMode, selectedOnLayer])
+    transformer.current?.nodes(image && !panMode && !showingOriginal && selectedOnLayer ? [image] : [])
+  }, [scene.selectedId, scene.stickers, scene.regions, scene.shapes, scene.texts, annotations, panMode, selectedOnLayer, showingOriginal])
   // A font that finishes loading after the first paint (e.g. an installed font) redraws the texts.
   useEffect(() => {
     const redraw = () => stage.current?.batchDraw()
@@ -399,7 +440,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     [...scene.stickers, ...scene.shapes, ...scene.texts, ...scene.regions].find(item => item.id === scene.selectedId)
     ?? (selectedAnnotation ? annotationBounds(annotationLive?.id === selectedAnnotation.id ? annotationLive : selectedAnnotation) : undefined)
   let toolbarAt: { left: number; top: number } | null = null
-  if (selectedBox && selectedOnLayer && selectionTools && !moving && !draft && !annotationDraft && !annotationLive && !panMode && !disabled && !cropEdit) {
+  if (selectedBox && selectedOnLayer && selectionTools && !moving && !draft && !annotationDraft && !annotationLive && !panMode && !disabled && !cropEdit && !showingOriginal) {
     const angle = selectedBox.rotation * Math.PI / 180, cos = Math.abs(Math.cos(angle)), sin = Math.abs(Math.sin(angle))
     const halfH = (selectedBox.width * sin + selectedBox.height * cos) / 2
     const cx = (selectedBox.x - frame.x + mat.photoX) * scale + position.x, top = (selectedBox.y - halfH - frame.y + mat.photoY) * scale + position.y, bottom = (selectedBox.y + halfH - frame.y + mat.photoY) * scale + position.y
@@ -415,11 +456,23 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   const regionsInteractive = !disabled && !panMode && drawMode
   const annotationsInteractive = !disabled && !panMode && !drawMode && !eraserMode && !cropEdit
   const hoverCursor = (cursor: string) => (event: Konva.KonvaEventObject<MouseEvent>) => { const container = event.target.getStage()?.container(); if (container) container.style.cursor = cursor }
+  const applyDragSnap = (id: string, width: number, height: number, rotation: number, event: Konva.KonvaEventObject<DragEvent>) => {
+    if (event.evt?.altKey) {
+      setSnapGuides(current => current.length ? [] : current)
+      return
+    }
+    const snapped = computeSnap({ id, x: event.target.x(), y: event.target.y(), width, height, rotation }, snapPeers, frame, 6 / scale)
+    if (snapped.x !== event.target.x() || snapped.y !== event.target.y()) {
+      event.target.position({ x: snapped.x, y: snapped.y })
+    }
+    setSnapGuides(snapped.guides)
+  }
   const transformEnd = (id: string) => {
     const node = images.current.get(id)!
     const next = { x: node.x(), y: node.y(), width: node.width() * node.scaleX(), height: node.height() * node.scaleY(), rotation: node.rotation() }
     node.scale({ x: 1, y: 1 })
     setMoving(null)
+    setSnapGuides([])
     onChange(id, next)
   }
   const regionNode = (region: BlurRegion) => {
@@ -451,7 +504,8 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     onMouseEnter={hoverCursor('move')} onMouseLeave={hoverCursor('')}
     onMouseDown={() => onSelect(item.id)} onTouchStart={() => onSelect(item.id)}
     onDragStart={() => { onSelect(item.id); setMoving(item.id) }} onTransformStart={() => setMoving(item.id)}
-    onDragEnd={event => { setMoving(null); onChange(item.id, { ...item, x: event.target.x(), y: event.target.y() }) }}
+    onDragMove={event => applyDragSnap(item.id, item.width, item.height, item.rotation, event)}
+    onDragEnd={event => { setMoving(null); setSnapGuides([]); onChange(item.id, { ...item, x: event.target.x(), y: event.target.y() }) }}
     onTransformEnd={() => transformEnd(item.id)} />
   const textNode = (item: TextItem) => <Shape key={item.id} name="text-item"
     ref={node => { if (node) images.current.set(item.id, node); else images.current.delete(item.id) }}
@@ -465,7 +519,8 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     onMouseEnter={hoverCursor('move')} onMouseLeave={hoverCursor('')}
     onMouseDown={() => onSelect(item.id)} onTouchStart={() => onSelect(item.id)}
     onDragStart={() => { onSelect(item.id); setMoving(item.id) }} onTransformStart={() => setMoving(item.id)}
-    onDragEnd={event => { setMoving(null); onChange(item.id, { ...item, x: event.target.x(), y: event.target.y() }) }}
+    onDragMove={event => applyDragSnap(item.id, item.width, item.height, item.rotation, event)}
+    onDragEnd={event => { setMoving(null); setSnapGuides([]); onChange(item.id, { ...item, x: event.target.x(), y: event.target.y() }) }}
     onTransformEnd={() => transformEnd(item.id)} />
   const photoSize = { width: photo.width, height: photo.height }
   const orderedAnnotations = useMemo(() => sortedAnnotations(annotations), [annotations])
@@ -522,7 +577,8 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
           onMouseEnter={hoverCursor('move')} onMouseLeave={hoverCursor('')}
           onMouseDown={() => onSelect(item.id)} onTouchStart={() => onSelect(item.id)}
           onDragStart={() => { onSelect(item.id); setMoving(item.id) }} onTransformStart={() => setMoving(item.id)}
-          onDragEnd={event => { setMoving(null); onChange(item.id, { x: event.target.x(), y: event.target.y(), width: item.width, height: item.height, rotation: item.rotation }) }}
+          onDragMove={event => applyDragSnap(item.id, item.width, item.height, item.rotation, event)}
+          onDragEnd={event => { setMoving(null); setSnapGuides([]); onChange(item.id, { x: event.target.x(), y: event.target.y(), width: item.width, height: item.height, rotation: item.rotation }) }}
           onTransformEnd={() => transformEnd(item.id)} />
       case 'badge':
         return <Shape key={item.id} name="annotation-badge" x={item.x} y={item.y}
@@ -662,7 +718,8 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
       else if (eraserMode) startEraserDraft(event.nativeEvent)
       else if (annotationMode && (annotationTool?.tool === 'arrow' || annotationTool?.tool === 'callout')) startAnnotationDraft(event.nativeEvent)
     }}>
-    <div className={`canvas-frame${cropEdit ? ' cropping' : ''}`} data-testid="canvas-frame" data-scale={scale} data-pan-x={position.x} data-pan-y={position.y} data-frame={frameKey} data-slot-hints={slotHints?.length ?? 0} style={{ cursor: panMode ? 'grab' : (drawMode || annotationMode || eraserMode) ? 'crosshair' : undefined }}>
+    <div className={`canvas-frame${cropEdit ? ' cropping' : ''}`} data-testid="canvas-frame" data-scale={scale} data-pan-x={position.x} data-pan-y={position.y} data-frame={frameKey} data-slot-hints={slotHints?.length ?? 0} data-comparing={showingOriginal ? '1' : '0'} style={{ cursor: panMode ? 'grab' : (drawMode || annotationMode || eraserMode) ? 'crosshair' : undefined }}>
+      {showingOriginal && <div className="compare-badge" data-testid="original-badge" aria-live="polite">원본</div>}
       {toolbarAt && <div className="selection-bar" role="toolbar" aria-label="선택 항목 도구" style={{ left: toolbarAt.left, top: toolbarAt.top }}
         onMouseDown={event => event.stopPropagation()}>{selectionTools}</div>}
       <Stage ref={stage} width={viewport.width} height={viewport.height} x={position.x + pad} y={position.y + pad} scaleX={scale} scaleY={scale}
@@ -680,9 +737,9 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
         }}
         onTouchStart={deselect}>
         <Layer ref={layer => { layer?.getNativeCanvasElement().setAttribute('data-testid', 'photo-content') }}>
-          {activeFrame && <Shape listening={false} sceneFunc={context => drawFrameBackdrop(context._context, mat, activeFrame, activeFrame.radius)} />}
-          <Group x={mat.photoX - frame.x} y={mat.photoY - frame.y} clipFunc={context => roundedRectPath(context, frame.x, frame.y, frame.width, frame.height, activeFrame ? activeFrame.radius : 0)}>
-            {scene.bgRemoval?.mode === 'transparent' && (
+          {activeFrame && !showingOriginal && <Shape listening={false} sceneFunc={context => drawFrameBackdrop(context._context, mat, activeFrame, activeFrame.radius)} />}
+          <Group x={mat.photoX - frame.x} y={mat.photoY - frame.y} clipFunc={context => roundedRectPath(context, frame.x, frame.y, frame.width, frame.height, activeFrame && !showingOriginal ? activeFrame.radius : 0)}>
+            {!showingOriginal && scene.bgRemoval?.mode === 'transparent' && (
               <Shape listening={false} sceneFunc={context => {
                 const ctx = context._context
                 const step = Math.max(8, Math.round(14 / Math.max(0.1, scale)))
@@ -696,8 +753,8 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
                 }
               }} />
             )}
-            <CanvasImage image={adjusted?.canvas ?? photo.bitmap} width={photo.width} height={photo.height} listening={false} />
-            {scene.regions.map(region => {
+            <CanvasImage image={showingOriginal ? photo.bitmap : (adjusted?.canvas ?? photo.bitmap)} width={photo.width} height={photo.height} listening={false} />
+            {!showingOriginal && scene.regions.map(region => {
               if (moving === region.id) return null
               if (isColorRegionStyle(region.style)) return <Shape key={region.id} listening={false} sceneFunc={context => drawColorRegion(context._context, region)} />
               const patch = patches.get(region.id)?.patch
@@ -705,9 +762,9 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
                 <CanvasImage image={patch.canvas} x={patch.bounds.x} y={patch.bounds.y} />
               </Group> : null
             })}
-            {scene.regions.map(regionNode)}
-            {scene.shapes.map(shapeNode)}
-            {scene.stickers.map(placement => [placement.effect && <Shape key={`${placement.id}-effect`} listening={false} sceneFunc={context => stickerEffect(context._context, placement)} />,
+            {!showingOriginal && scene.regions.map(regionNode)}
+            {!showingOriginal && scene.shapes.map(shapeNode)}
+            {!showingOriginal && scene.stickers.map(placement => [placement.effect && <Shape key={`${placement.id}-effect`} listening={false} sceneFunc={context => stickerEffect(context._context, placement)} />,
               <CanvasImage key={placement.id}
               ref={node => { if (node) images.current.set(placement.id, node); else images.current.delete(placement.id) }}
               image={assets.get(placement.assetId)?.bitmap}
@@ -716,20 +773,21 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
               draggable={interactive} listening={interactive}
               onMouseDown={() => onSelect(placement.id)} onTouchStart={() => onSelect(placement.id)}
               onDragStart={() => { onSelect(placement.id); setMoving(placement.id) }} onTransformStart={() => setMoving(placement.id)}
-              onDragEnd={event => { setMoving(null); onChange(placement.id, { ...placement, x: event.target.x(), y: event.target.y() }) }}
+              onDragMove={event => applyDragSnap(placement.id, placement.width, placement.height, placement.rotation, event)}
+              onDragEnd={event => { setMoving(null); setSnapGuides([]); onChange(placement.id, { ...placement, x: event.target.x(), y: event.target.y() }) }}
               onTransformEnd={() => transformEnd(placement.id)} />])}
-            {orderedAnnotations.map(annotationNode)}
-            {scene.texts.map(textNode)}
-            {draft?.moved && (() => {
+            {!showingOriginal && orderedAnnotations.map(annotationNode)}
+            {!showingOriginal && scene.texts.map(textNode)}
+            {!showingOriginal && draft?.moved && (() => {
               const value = draftPlacement(draft), look = { fill: 'rgba(91,69,201,0.2)', stroke: '#ffffff', strokeWidth: 1.5, dash: [6, 4], strokeScaleEnabled: false, listening: false }
               return drawShape === 'rect' ? <Rect x={value.x - value.width / 2} y={value.y - value.height / 2} width={value.width} height={value.height} {...look} />
                 : <Ellipse x={value.x} y={value.y} radiusX={value.width / 2} radiusY={value.height / 2} {...look} />
             })()}
-            {annotationDraft && annotationTool && annotationDraft.moved && (() => {
+            {!showingOriginal && annotationDraft && annotationTool && annotationDraft.moved && (() => {
               const preview = buildDraftAnnotation(annotationDraft, annotationTool, annotations, frame, 'draft')
               return preview ? <Shape listening={false} opacity={0.85} sceneFunc={context => drawAnnotation(context._context, preview, loupeSource, photoSize)} /> : null
             })()}
-            {(eraserStrokes.length > 0 || eraserDraft) && (
+            {!showingOriginal && (eraserStrokes.length > 0 || eraserDraft) && (
               <Shape listening={false} sceneFunc={context => {
                 const ctx = context._context
                 const all = eraserDraft ? [...eraserStrokes, eraserDraft] : eraserStrokes
@@ -756,18 +814,36 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
               }} />
             )}
           </Group>
-          {watermark?.enabled && !cropEdit && <Shape name="watermark-preview" x={mat.photoX} y={mat.photoY} listening={false} sceneFunc={context => {
+          {!showingOriginal && watermark?.enabled && !cropEdit && <Shape name="watermark-preview" x={mat.photoX} y={mat.photoY} listening={false} sceneFunc={context => {
             const sticker = watermarkBitmap ?? (watermark.kind === 'sticker' && watermark.stickerId ? assets.get(watermark.stickerId)?.bitmap ?? null : null)
             drawWatermark(context._context, frame.width, frame.height, watermark, sticker)
           }} />}
-          {activeFrame && (activeFrame.style === 'polaroid' || activeFrame.style === 'exif') && (
+          {!showingOriginal && activeFrame && (activeFrame.style === 'polaroid' || activeFrame.style === 'exif') && (
             <Shape listening={false} sceneFunc={context => drawFrameText(context._context, mat, activeFrame, exif)} />
           )}
         </Layer>
         <Layer ref={layer => { layer?.getNativeCanvasElement().setAttribute('data-testid', 'editor-overlay') }}>
-          {!cropEdit && slotHints?.map(slotHint)}
+          {!cropEdit && !showingOriginal && slotHints?.map(slotHint)}
+          {!cropEdit && !showingOriginal && snapGuides.length > 0 && (
+            <Group x={mat.photoX - frame.x} y={mat.photoY - frame.y} listening={false}>
+              {snapGuides.map((guide, index) => (
+                <Line
+                  key={`${guide.orientation}-${guide.position}-${index}`}
+                  name="snap-guide"
+                  points={guide.orientation === 'vertical'
+                    ? [guide.position, guide.start, guide.position, guide.end]
+                    : [guide.start, guide.position, guide.end, guide.position]}
+                  stroke={guide.center ? '#e11d74' : '#7c3aed'}
+                  strokeWidth={1.2}
+                  dash={guide.center ? undefined : [5, 4]}
+                  strokeScaleEnabled={false}
+                  listening={false}
+                />
+              ))}
+            </Group>
+          )}
           {cropEdit && cropOverlay(cropEdit)}
-          {annotationOverlay()}
+          {!showingOriginal && annotationOverlay()}
           <Transformer ref={transformer} enabledAnchors={selectedRegion || selectedShape || selectedCallout ? ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'] : ['top-left', 'top-right', 'bottom-left', 'bottom-right']}
             rotateAnchorCursor={rotationCursor}
             keepRatio={!selectedRegion && !selectedShape && !selectedCallout} flipEnabled={false} rotateEnabled={!disabled} resizeEnabled={!disabled}
@@ -794,6 +870,25 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
       <button disabled={disabled} onClick={() => changeZoom(scale * 1.25)} aria-label="확대">+</button>
       <button disabled={disabled} onClick={() => changeZoom(1)}>100%</button>
       <button className="icon" disabled={disabled} aria-label="화면 이동" title="화면 이동 — 켜면 드래그로 확대한 사진을 움직입니다" aria-pressed={panMode} onClick={() => setPanMode(!panMode)}><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 1.5v13M1.5 8h13M8 1.5 6 3.5M8 1.5l2 2M8 14.5l-2-2M8 14.5l2-2M1.5 8l2-2M1.5 8l2 2M14.5 8l-2-2M14.5 8l-2 2"/></svg></button>
+      {allowCompare && (
+        <button
+          type="button"
+          className="compare-btn"
+          data-testid="compare-original"
+          disabled={disabled || !!cropEdit || !hasEdits}
+          aria-pressed={showingOriginal}
+          title="누르고 있는 동안 원본 사진과 비교합니다 (단축키: \)"
+          onPointerDown={e => { if (e.button === 0) { e.currentTarget.setPointerCapture?.(e.pointerId); setComparing(true) } }}
+          onPointerUp={() => setComparing(false)}
+          onPointerCancel={() => setComparing(false)}
+          onLostPointerCapture={() => setComparing(false)}
+          onKeyDown={e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); setComparing(true) } }}
+          onKeyUp={e => { if (e.key === ' ' || e.key === 'Enter') setComparing(false) }}
+          onBlur={() => setComparing(false)}>
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 2v12M5 4H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2M11 4h2a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1h-2"/></svg>
+          <span>원본 비교</span>
+        </button>
+      )}
       <span className="canvas-info">{info}</span>
     </div>
   </section>

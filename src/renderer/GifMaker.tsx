@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type ComponentProps, type Key
 import { loadPref, savePref } from './remember'
 import { DEFAULT_GIF, GIF_FPS, GIF_MAX_SIZES, GIF_WIDTHS, MAX_GIF_SECONDS, gifFrameCount, validGifOptions, type GifReceipt, type ToolStatus, type VideoCrop, type VideoRef } from '../shared/gif'
 import { DEFAULT_MP4, MAX_MP4_SECONDS, MP4_WIDTHS, mp4Width, validMp4Options } from '../shared/video'
+import { MAX_SPEED_SEGMENTS, MIN_SPEED_SEGMENT_SECONDS, hasSpeedChange, normalizeSpeedSegments, speedAtTime, speedOutputDuration, type SpeedSegment, type VideoSpeed } from '../shared/video-speed'
+import { VideoSpeedPanel } from './VideoSpeedPanel'
 import { CROP_LABELS, aspectRatio, centeredCrop, type CropRect } from '../shared/crop'
 import type { VideoColor } from '../shared/hdr'
 import { VideoCropBox } from './VideoCropBox'
@@ -16,7 +18,7 @@ import { detectFaces } from './face-detect'
 import { drawOverlayPreview, overlayRequest, sceneForFrame } from './video-overlay'
 
 interface Loaded { id: string; name: string; duration: number; width: number; height: number; hasAudio: boolean; color: VideoColor; previewFps: number; urls: string[]; blobs: Blob[]; frame: { width: number; height: number } }
-type Panel = 'save' | 'hide' | 'sticker'
+type Panel = 'save' | 'speed' | 'hide' | 'sticker'
 interface RegionEffect { shape: RegionShape; style: RegionStyle; strength: number }
 const DEFAULT_EFFECT: RegionEffect = { shape: 'ellipse', style: 'mosaic', strength: 50 }
 const validEffect = (value: unknown): value is RegionEffect => !!value && typeof value === 'object' && ['ellipse', 'rect'].includes((value as RegionEffect).shape)
@@ -82,6 +84,8 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   const [audio, setAudio] = useState<boolean>(() => loadPref('pk.videoAudio', DEFAULT_MP4.audio, (v): v is boolean => typeof v === 'boolean'))
   const [aspect, setAspect] = useState<VideoAspect>('none')
   const [crop, setCrop] = useState<CropRect | null>(null)
+  const [baseSpeed, setBaseSpeed] = useState<VideoSpeed>(1)
+  const [speedSegments, setSpeedSegments] = useState<SpeedSegment[]>([])
   const [progress, setProgress] = useState(0)
   // 가리기·스티커: the same Scene model as a photo, in preview-frame pixels (see video-overlay.ts).
   const [panel, setPanel] = useState<Panel>('save')
@@ -121,7 +125,7 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   // Moving items are shown, and edited, at the time of the frame on screen.
   const frameTime = video ? frameIndex / video.previewFps : 0
   const shown = sceneForFrame(scene, frameTime)
-  const needFrame = !!video && (panel !== 'save' || placed > 0)
+  const needFrame = !!video && ((panel !== 'save' && panel !== 'speed') || placed > 0)
   useEffect(() => {
     if (!needFrame || !video) { setFrameBitmap(null); return }
     let cancelled = false
@@ -132,7 +136,7 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   useEffect(() => () => frameBitmap?.close(), [frameBitmap])
   useEffect(() => {
     const canvas = previewCanvas.current
-    if (canvas && frameBitmap && panel === 'save') drawOverlayPreview(canvas, frameBitmap, sceneForFrame(scene, frameTime), assets.current)
+    if (canvas && frameBitmap && (panel === 'save' || panel === 'speed')) drawOverlayPreview(canvas, frameBitmap, sceneForFrame(scene, frameTime), assets.current)
   }, [frameBitmap, scene, panel, frameTime])
 
   const load = useCallback((ref: VideoRef) => act('load', async () => {
@@ -148,7 +152,7 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
     // A GIF is usually a short moment; an MP4 is usually the whole clip minus the edges.
     const end = round(Math.min(info.duration, format === 'gif' ? 3 : MAX_MP4_SECONDS))
     setRange({ start: 0, end }); setPlayhead(0)
-    setAspect('none'); setCrop(null)
+    setAspect('none'); setCrop(null); setBaseSpeed(1); setSpeedSegments([])
     onStatus(`${info.name} · ${info.duration.toFixed(1)}초 · 사용할 구간을 [ ] 로 고른 뒤 저장하세요.`)
     root.current?.focus({ preventScroll: true })
   }), [act, api, onStatus, format])
@@ -157,13 +161,21 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
     setPending(null); void load(pending)
   }, [pending, tool, busy, load])
 
-  // Loop playback inside the selected range.
+  const activeSegments = normalizeSpeedSegments(speedSegments, range.start, range.end)
+  const activeSpeedRef = useRef({ baseSpeed, activeSegments })
+  activeSpeedRef.current = { baseSpeed, activeSegments }
+
+  // Loop playback inside the selected range, reflecting base speed and partial speed segments live.
   useEffect(() => {
     if (!playing || !video) return
     let frame = 0, last = performance.now()
     const step = (now: number) => {
       const delta = (now - last) / 1000; last = now
-      setPlayhead(current => { const next = current + delta; return next >= range.end || next < range.start ? range.start : next })
+      setPlayhead(current => {
+        const rate = speedAtTime(current, activeSpeedRef.current.baseSpeed, activeSpeedRef.current.activeSegments)
+        const next = current + delta * rate
+        return next >= range.end || next < range.start ? range.start : next
+      })
       frame = requestAnimationFrame(step)
     }
     frame = requestAnimationFrame(step)
@@ -199,18 +211,61 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   </div> }
 
   const span = range.end - range.start
-  const limit = LIMIT[format]
-  const frames = gifFrameCount({ ...range, fps })
+  const speedActive = hasSpeedChange(baseSpeed, activeSegments)
+  const outputSpan = speedOutputDuration(range.start, range.end, baseSpeed, activeSegments)
+  const currentRate = speedAtTime(playhead, baseSpeed, activeSegments)
+  const limit = format === 'gif' && baseSpeed > 1 ? Math.min(video.duration, MAX_GIF_SECONDS * baseSpeed) : LIMIT[format]
+  const speedExtras = {
+    ...(baseSpeed !== 1 ? { speed: baseSpeed } : {}),
+    ...(activeSegments.length ? { speedSegments: activeSegments } : {})
+  }
+  const frames = gifFrameCount({ ...range, fps, ...speedExtras })
   // Only send a crop that actually cuts something.
   const cut: VideoCrop | undefined = crop && (crop.width < video.width || crop.height < video.height) ? { x: crop.x, y: crop.y, width: crop.width, height: crop.height } : undefined
   const area = cut ? { width: even(cut.width), height: even(cut.height) } : video
   const times = { start: round(range.start), end: round(range.end) }
-  const gifOptions = { ...times, width, fps, ...(cut ? { crop: cut } : {}), ...(maxSizeMB ? { maxSizeMB } : {}) }
+  const gifOptions = { ...times, width, fps, ...(cut ? { crop: cut } : {}), ...(maxSizeMB ? { maxSizeMB } : {}), ...speedExtras }
   const sizes = MP4_WIDTHS.filter(item => !item || item < area.width)
-  const mp4Options = { ...times, width: sizes.includes(mp4Size as never) ? mp4Size : 0, audio: audio && video.hasAudio, ...(cut ? { crop: cut } : {}) }
+  const mp4Options = { ...times, width: sizes.includes(mp4Size as never) ? mp4Size : 0, audio: audio && video.hasAudio && !speedActive, ...(cut ? { crop: cut } : {}), ...speedExtras }
   const outWidth = format === 'gif' ? Math.min(width, area.width) : mp4Width(mp4Options, video.width)
   const outHeight = format === 'gif' ? Math.max(1, Math.round(area.height * outWidth / area.width)) : Math.round(area.height * outWidth / area.width / 2) * 2
   const valid = format === 'gif' ? validGifOptions(gifOptions, video.duration) : validMp4Options(mp4Options, video.duration)
+  function addSpeedSegment() {
+    if (activeSegments.length >= MAX_SPEED_SEGMENTS) return
+    const round1 = (v: number) => Math.round(v * 10) / 10
+    const gaps: Array<{ start: number; end: number }> = []
+    let cursor = range.start
+    for (const seg of activeSegments) {
+      if (seg.start - cursor >= MIN_SPEED_SEGMENT_SECONDS) gaps.push({ start: cursor, end: seg.start })
+      cursor = seg.end
+    }
+    if (range.end - cursor >= MIN_SPEED_SEGMENT_SECONDS) gaps.push({ start: cursor, end: range.end })
+    if (!gaps.length) { onStatus('빈 구간이 없습니다. 기존 부분 배속 구간의 범위를 줄여 보세요.'); return }
+    const clampedHead = Math.min(range.end, Math.max(range.start, playhead))
+    const chosen = gaps.find(g => clampedHead >= g.start && clampedHead < g.end - MIN_SPEED_SEGMENT_SECONDS)
+      ?? gaps.reduce((best, g) => (g.end - g.start > best.end - best.start ? g : best), gaps[0])
+    const desired = Math.min(2, Math.max(MIN_SPEED_SEGMENT_SECONDS, (chosen.end - chosen.start) / 2))
+    const segStart = clampedHead >= chosen.start && clampedHead <= chosen.end - MIN_SPEED_SEGMENT_SECONDS ? round1(clampedHead) : round1(chosen.start)
+    const segEnd = round1(Math.min(chosen.end, segStart + desired))
+    const finalStart = segEnd - segStart >= MIN_SPEED_SEGMENT_SECONDS ? segStart : round1(chosen.start)
+    const finalEnd = segEnd - finalStart >= MIN_SPEED_SEGMENT_SECONDS ? segEnd : round1(chosen.end)
+    const next = normalizeSpeedSegments([...activeSegments, { start: finalStart, end: finalEnd, speed: baseSpeed === 2 ? 3 : 2 }], range.start, range.end)
+    setSpeedSegments(next)
+    onStatus(`부분 배속 구간(${finalStart.toFixed(1)}~${finalEnd.toFixed(1)}초)을 추가했습니다.`)
+  }
+  function updateSpeedSegment(index: number, nextSeg: SpeedSegment) {
+    const prev = activeSegments[index - 1]
+    const next = activeSegments[index + 1]
+    const minStart = prev ? prev.end : range.start
+    const maxEnd = next ? next.start : range.end
+    const clampedStart = round(Math.max(minStart, Math.min(maxEnd - MIN_SPEED_SEGMENT_SECONDS, nextSeg.start)))
+    const clampedEnd = round(Math.max(clampedStart + MIN_SPEED_SEGMENT_SECONDS, Math.min(maxEnd, nextSeg.end)))
+    const updated = activeSegments.map((item, i) => i === index ? { start: clampedStart, end: clampedEnd, speed: nextSeg.speed } : item)
+    setSpeedSegments(normalizeSpeedSegments(updated, range.start, range.end))
+  }
+  function removeSpeedSegment(index: number) {
+    setSpeedSegments(activeSegments.filter((_, i) => i !== index))
+  }
   const ratio = aspect === 'none' ? null : aspectRatio(aspect, video)
   function chooseAspect(next: VideoAspect) {
     setAspect(next)
@@ -254,14 +309,14 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   function handleKey(event: KeyboardEvent<HTMLDivElement>) {
     const target = event.target as HTMLElement
     if (busy || event.altKey || target.closest('input, select, textarea')) return
-    if (panel !== 'save' && (event.ctrlKey || event.metaKey)) {
+    if (panel !== 'save' && panel !== 'speed' && (event.ctrlKey || event.metaKey)) {
       const key = event.key.toLowerCase()
       if (key === 'z' || key === 'y') { event.preventDefault(); if (key === 'y' || event.shiftKey) redo(); else undo() }
       return
     }
     if (event.ctrlKey || event.metaKey) return
-    if (panel !== 'save' && (event.key === 'Delete' || event.key === 'Backspace') && scene.selectedId) { event.preventDefault(); remove(); return }
-    if (panel !== 'save' && event.key === 'Escape' && scene.selectedId) { event.preventDefault(); select(null); return }
+    if (panel !== 'save' && panel !== 'speed' && (event.key === 'Delete' || event.key === 'Backspace') && scene.selectedId) { event.preventDefault(); remove(); return }
+    if (panel !== 'save' && panel !== 'speed' && event.key === 'Escape' && scene.selectedId) { event.preventDefault(); select(null); return }
     const step = event.shiftKey ? 1 : 1 / video!.previewFps
     const actions: Record<string, () => void> = {
       '[': () => setBoundary('start', playhead), ']': () => setBoundary('end', playhead),
@@ -401,7 +456,7 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
 
   return <div className="gif-workspace" ref={root} tabIndex={-1} onKeyDown={handleKey} aria-label="동영상 편집">
     <div className="gif-main">
-      {panel === 'save' ? <div className="gif-preview">
+      {panel === 'save' || panel === 'speed' ? <div className="gif-preview">
         <VideoCropBox video={video} crop={crop} ratio={ratio} disabled={busy} onChange={setCrop}>
           <img src={video.urls[frameIndex]} alt={`${video.name} 미리보기`} data-testid="gif-frame" data-index={frameIndex} />
           {placed > 0 && <canvas ref={previewCanvas} className="video-overlay-preview" data-testid="video-overlay-preview" aria-hidden="true" />}
@@ -426,15 +481,25 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
           <div className="gif-dim" style={{ left: 0, width: percent(range.start) }} />
           <div className="gif-dim" style={{ left: percent(range.end), right: 0 }} />
           <div className="gif-range" style={{ left: percent(range.start), width: percent(span) }} />
+          {activeSegments.map((seg, index) => (
+            <div
+              key={`${seg.start}-${seg.end}-${index}`}
+              className="speed-span"
+              data-testid="speed-span"
+              aria-hidden="true"
+              style={{ left: percent(seg.start), width: percent(seg.end - seg.start) }}>
+              <span>{seg.speed}×</span>
+            </div>
+          ))}
           <button className="gif-handle start" aria-label="시작 핸들" title="[ 키로 현재 위치를 시작으로" style={{ left: percent(range.start) }} onPointerDown={dragHandle('start')} disabled={busy}>[</button>
           <button className="gif-handle end" aria-label="끝 핸들" title="] 키로 현재 위치를 끝으로" style={{ left: percent(range.end) }} onPointerDown={dragHandle('end')} disabled={busy}>]</button>
-          {selectedItem?.motion && panel !== 'save' && <>
+          {selectedItem?.motion && panel !== 'save' && panel !== 'speed' && <>
             <div className="motion-span" data-testid="motion-span" aria-hidden="true" style={{ left: percent(selectedItem.motion.from), width: percent(selectedItem.motion.to - selectedItem.motion.from) }} />
             {selectedItem.motion.keys.length <= 60 && selectedItem.motion.keys.map(key => <span key={key.t} className="motion-key" aria-hidden="true" style={{ left: percent(key.t) }} />)}
           </>}
           <div className="gif-playhead" style={{ left: percent(playhead) }} />
         </div>
-        <span className="gif-time" data-testid="gif-playhead">{playhead.toFixed(1)}s</span>
+        <span className="gif-time" data-testid="gif-playhead">{playhead.toFixed(1)}s{currentRate !== 1 ? ` · ${currentRate}×` : ''}</span>
       </div>
       <p className="gif-keys">드래그로 구간 조절 · <kbd>[</kbd> 시작 지정 · <kbd>]</kbd> 끝 지정 · <kbd>Space</kbd> 재생 · <kbd>←</kbd><kbd>→</kbd> 이동(Shift 1초)</p>
     </div>
@@ -443,9 +508,26 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
       <p className="hint">{video.duration.toFixed(1)}초 · {video.width} × {video.height}{video.color !== 'sdr' ? ' · HDR' : ''}{video.hasAudio ? '' : ' · 소리 없음'}</p>
       <div className="side-tabs" role="tablist" aria-label="동영상 패널">
         <button role="tab" aria-selected={panel === 'save'} disabled={busy} onClick={() => { setPanel('save'); select(null) }}>저장</button>
+        <button role="tab" aria-selected={panel === 'speed'} disabled={busy} onClick={() => { setPanel('speed'); select(null) }}>배속{speedActive && <span className="tab-dot" aria-label="(적용됨)" />}</button>
         <button role="tab" aria-selected={panel === 'hide'} disabled={busy} onClick={() => { setPanel('hide'); select(null) }}>가리기{!!scene.regions.length && <span className="tab-count">{scene.regions.length}</span>}</button>
         <button role="tab" aria-selected={panel === 'sticker'} disabled={busy} onClick={() => { setPanel('sticker'); select(null) }}>스티커{!!scene.stickers.length && <span className="tab-count">{scene.stickers.length}</span>}</button>
       </div>
+      {panel === 'speed' && <VideoSpeedPanel
+        baseSpeed={baseSpeed}
+        segments={activeSegments}
+        rangeStart={range.start}
+        rangeEnd={range.end}
+        playhead={playhead}
+        rawSpan={span}
+        outputSpan={outputSpan}
+        busy={busy}
+        onChangeBaseSpeed={setBaseSpeed}
+        onAddSegment={addSpeedSegment}
+        onUpdateSegment={updateSpeedSegment}
+        onRemoveSegment={removeSpeedSegment}
+        onClearSegments={() => setSpeedSegments([])}
+        onJumpTo={time => { setPlaying(false); setPlayhead(time) }}
+      />}
       {panel === 'hide' && <section className="region-panel video-region-panel" aria-label="동영상 가리기">
         <div className="region-fields" role="group" aria-label="가림 효과">
           <div className="field-row"><span>모양</span><div className="segmented" role="radiogroup" aria-label="가림 모양">
@@ -500,18 +582,18 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
         </> : <>
           <label>너비<select aria-label="MP4 너비" disabled={busy} value={mp4Options.width} onChange={e => { const v = Number(e.target.value); setMp4Size(v); savePref('pk.mp4Width', v) }}>
             {sizes.map(item => <option key={item} value={item}>{item ? `${item}px` : '원본 크기'}</option>)}</select></label>
-          <label className="check"><input type="checkbox" aria-label="소리 포함" disabled={busy || !video.hasAudio} checked={audio && video.hasAudio}
-            onChange={e => { setAudio(e.target.checked); savePref('pk.videoAudio', e.target.checked) }} />소리 포함</label>
+          <label className="check"><input type="checkbox" aria-label="소리 포함" disabled={busy || !video.hasAudio || speedActive} checked={audio && video.hasAudio && !speedActive}
+            onChange={e => { setAudio(e.target.checked); savePref('pk.videoAudio', e.target.checked) }} />{speedActive ? '무음 (배속)' : '소리 포함'}</label>
         </>}
       </div>
       <dl className="gif-summary">
-        <div><dt>길이</dt><dd data-testid="gif-span">{span.toFixed(1)}초</dd></div>
-        {format === 'gif' ? <div><dt>프레임</dt><dd>{frames}개</dd></div> : <div><dt>소리</dt><dd data-testid="video-audio">{mp4Options.audio ? '포함' : '없음'}</dd></div>}
+        <div><dt>길이</dt><dd data-testid="gif-span">{speedActive ? `${span.toFixed(1)}초 → ${outputSpan.toFixed(1)}초` : `${span.toFixed(1)}초`}</dd></div>
+        {format === 'gif' ? <div><dt>프레임</dt><dd>{frames}개</dd></div> : <div><dt>소리</dt><dd data-testid="video-audio">{speedActive ? '무음 (배속)' : mp4Options.audio ? '포함' : '없음'}</dd></div>}
         <div><dt>결과 크기</dt><dd data-testid="gif-size">{outWidth} × {outHeight}</dd></div>
       </dl>
-      {format === 'gif' && span > 10 && <p className="hint">10초가 넘으면 GIF 용량이 커집니다. 너비나 FPS를 낮춰 보세요.</p>}
+      {format === 'gif' && outputSpan > 10 && <p className="hint">10초가 넘으면 GIF 용량이 커집니다. 너비나 FPS를 낮춰 보세요.</p>}
       {video.color !== 'sdr' && <p className="hint">HDR 영상입니다. 색이 바래지 않도록 일반 화면 색(SDR)으로 바꿔 저장합니다.</p>}
-      {!valid && <p role="alert">{format === 'gif' ? `구간은 0.1~${MAX_GIF_SECONDS}초, 프레임은 600개 이하여야 합니다.` : `구간은 0.1초~${formatSeconds(MAX_MP4_SECONDS)}여야 합니다.`}</p>}
+      {!valid && <p role="alert">{format === 'gif' ? `출력 길이는 0.1~${MAX_GIF_SECONDS}초, 프레임은 600개 이하여야 합니다.` : `구간은 0.1초~${formatSeconds(MAX_MP4_SECONDS)}여야 합니다.`}</p>}
       </>}
       <div className="gif-footer">
       <div className="gif-output">

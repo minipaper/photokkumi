@@ -1,11 +1,12 @@
 /** GIF export options and ffmpeg argument building. Times are seconds in the source video. */
 import { parseColor, toneMapFilter, type VideoColor } from './hdr'
 import { overlayGraph, overlayInputs, type OverlayFiles } from './video-overlay'
+import { buildSpeedPieces, speedFilterGraph, speedOutputDuration, validSpeedSegments, validVideoSpeed, type SpeedSegment, type VideoSpeed } from './video-speed'
 /** Part of the video to keep, in display pixels (rotation applied); see video.ts. */
 export interface VideoCrop { x: number; y: number; width: number; height: number }
 export const GIF_MAX_SIZES = [5, 10, 20] as const
 export type GifMaxSizeMB = typeof GIF_MAX_SIZES[number]
-export interface GifOptions { start: number; end: number; width: number; fps: number; crop?: VideoCrop; maxSizeMB?: number }
+export interface GifOptions { start: number; end: number; width: number; fps: number; crop?: VideoCrop; maxSizeMB?: number; speed?: VideoSpeed; speedSegments?: SpeedSegment[] }
 export interface GifCapAttempt { width: number; fps: number; maxColors: number }
 export interface GifAdjusted { width: number; fps: number; maxColors: number; bytes: number; withinLimit: boolean }
 export interface VideoRef { id: string; name: string }
@@ -22,17 +23,25 @@ export const MAX_FRAME_PIXELS = 16_000_000
 export const MAX_FRAME_SIDE = 8192
 export const VIDEO_EXTENSIONS = ['.mov', '.mp4', '.m4v']
 
-export function gifFrameCount(options: Pick<GifOptions, 'start' | 'end' | 'fps'>) { return Math.max(1, Math.ceil((options.end - options.start) * options.fps - 1e-9)) }
+export function gifFrameCount(options: Pick<GifOptions, 'start' | 'end' | 'fps' | 'speed' | 'speedSegments'>) {
+  const outDuration = speedOutputDuration(options.start, options.end, options.speed, options.speedSegments)
+  return Math.max(1, Math.ceil(outDuration * options.fps - 1e-9))
+}
 export function validGifOptions(value: unknown, duration = Infinity): value is GifOptions {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const item = value as Record<string, unknown>
   const keys = Object.keys(item)
-  if (!keys.every(key => key === 'start' || key === 'end' || key === 'width' || key === 'fps' || key === 'crop' || key === 'maxSizeMB')) return false
+  if (!keys.every(key => key === 'start' || key === 'end' || key === 'width' || key === 'fps' || key === 'crop' || key === 'maxSizeMB' || key === 'speed' || key === 'speedSegments')) return false
   if ('crop' in item && !validCropShape(item.crop)) return false
   if ('maxSizeMB' in item && item.maxSizeMB !== undefined && !(typeof item.maxSizeMB === 'number' && (GIF_MAX_SIZES as readonly number[]).includes(item.maxSizeMB))) return false
+  if ('speed' in item && item.speed !== undefined && !validVideoSpeed(item.speed)) return false
   if (![item.start, item.end, item.width, item.fps].every(v => typeof v === 'number' && Number.isFinite(v))) return false
   const options = item as unknown as GifOptions
-  return options.start >= 0 && options.end <= duration + 0.05 && options.end - options.start >= 0.1 && options.end - options.start <= MAX_GIF_SECONDS
+  if ('speedSegments' in item && item.speedSegments !== undefined && !validSpeedSegments(item.speedSegments, options.start, options.end)) return false
+  const rawSpan = options.end - options.start
+  const outSpan = speedOutputDuration(options.start, options.end, options.speed, options.speedSegments)
+  return options.start >= 0 && options.end <= duration + 0.05 && rawSpan >= 0.1 && rawSpan <= MAX_GIF_SECONDS * 4
+    && outSpan >= 0.1 - 1e-6 && outSpan <= MAX_GIF_SECONDS + 1e-6
     && (GIF_WIDTHS as readonly number[]).includes(options.width) && (GIF_FPS as readonly number[]).includes(options.fps)
     && gifFrameCount(options) <= MAX_GIF_FRAMES
 }
@@ -112,12 +121,29 @@ export function frameGraph(source: VideoSource, crop: VideoCrop | undefined, rat
     inputs: inputs.args
   }
 }
-export function gifFilterGraph(source: VideoSource, options: Pick<GifOptions, 'width' | 'fps' | 'crop'>, overlays?: OverlayFiles, maxColors = 256): { graph: string; inputs: string[] } {
+export function gifFilterGraph(
+  source: VideoSource,
+  options: Pick<GifOptions, 'width' | 'fps' | 'crop' | 'speed' | 'speedSegments'> & Partial<Pick<GifOptions, 'start' | 'end'>>,
+  overlays?: OverlayFiles,
+  maxColors = 256
+): { graph: string; inputs: string[] } {
   const colors = Math.min(256, Math.max(32, Math.round(Number.isFinite(maxColors) ? maxColors : 256)))
   const width = Math.min(options.width, croppedWidth(options.crop, source.width))
+  const pieces = options.start !== undefined && options.end !== undefined
+    ? buildSpeedPieces(options.start, options.end, options.speed, options.speedSegments)
+    : options.speed && options.speed !== 1 ? [{ from: 0, to: 1, speed: options.speed }] : []
+  const speedGraph = speedFilterGraph('sp_in', 'sp_out', pieces)
+  const palette = colors < 256 ? `palettegen=max_colors=${colors}:stats_mode=diff` : 'palettegen=stats_mode=diff'
+  if (speedGraph) {
+    // Apply speed ramp BEFORE target fps sampling so output GIF keeps exact requested fps and frame count.
+    const frames = frameGraph(source, options.crop, [], `scale=${width}:-1:flags=lanczos`, [], overlays)
+    return {
+      graph: `${frames.graph}[sp_in];${speedGraph};[sp_out]fps=${options.fps},format=rgb24,split[a][b];[a]${palette}[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`,
+      inputs: frames.inputs
+    }
+  }
   // Two-pass palette in one graph keeps colours far better than ffmpeg's default GIF palette.
   const frames = frameGraph(source, options.crop, [`fps=${options.fps}`], `scale=${width}:-1:flags=lanczos`, ['format=rgb24'], overlays)
-  const palette = colors < 256 ? `palettegen=max_colors=${colors}:stats_mode=diff` : 'palettegen=stats_mode=diff'
   return {
     graph: `${frames.graph},split[a][b];[a]${palette}[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`,
     inputs: frames.inputs

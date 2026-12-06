@@ -339,4 +339,48 @@ describe.skipIf(!ffmpeg)('실제 ffmpeg로 동영상 색·자르기·소리 확�
       expect(distance([decodedHdr.data[at], decodedHdr.data[at + 1], decodedHdr.data[at + 2]], COLOURS[0])).toBeLessThanOrEqual(6)
     } finally { await rm(dir, { recursive: true, force: true }) }
   }, 60_000)
+
+  it('동영상 배속(전체 배속·부분 배속)은 MP4(자동 무음)와 GIF의 출력 길이를 정확히 맞춘다', async () => {
+    const encoder = pickH264Encoder(spawnSync(ffmpeg!, ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout)
+    if (!encoder) return
+    const dir = await mkdtemp(join(tmpdir(), 'pk-speed-'))
+    try {
+      const clip = join(dir, 'src.mp4')
+      // 4s video with audio track so we can verify audio is stripped when speed changes.
+      run(['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=20:duration=4', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', '-y', clip])
+      const source = { width: 320, height: 240, color: 'sdr' as const }
+
+      // 1) Whole-clip 2x MP4: 4s -> ~2s, muted despite audio: true.
+      const fastMp4 = join(dir, 'fast2x.mp4')
+      exec(mp4Args(clip, fastMp4, { start: 0, end: 4, width: 0, audio: true, speed: 2 }, source, encoder))
+      const fastInfo = parseProbe(probe(fastMp4))
+      expect(fastInfo.duration).toBeGreaterThan(1.7)
+      expect(fastInfo.duration).toBeLessThan(2.3)
+      expect(fastInfo.hasAudio).toBe(false)
+
+      // 2) Partial speed ramp MP4: 0..1s (1x=1s) + 1..3s (4x=0.5s) + 3..4s (1x=1s) -> ~2.5s, muted.
+      const rampMp4 = join(dir, 'ramp.mp4')
+      exec(mp4Args(clip, rampMp4, { start: 0, end: 4, width: 0, audio: true, speed: 1, speedSegments: [{ start: 1, end: 3, speed: 4 }] }, source, encoder))
+      const rampInfo = parseProbe(probe(rampMp4))
+      expect(rampInfo.duration).toBeGreaterThan(2.2)
+      expect(rampInfo.duration).toBeLessThan(2.8)
+      expect(rampInfo.hasAudio).toBe(false)
+
+      // 3) Partial speed ramp GIF: valid GIF89a with ~2.5s output duration.
+      const rampGif = await encodeGifWithCap(
+        ffmpeg!,
+        clip,
+        { start: 0, end: 4, width: 320, fps: 10, speed: 1, speedSegments: [{ start: 1, end: 3, speed: 4 }] },
+        source,
+        { tempDir: dir }
+      )
+      expect(rampGif.bytes.subarray(0, 6).toString('latin1')).toBe('GIF89a')
+      const gifPath = join(dir, 'ramp.gif')
+      await writeFile(gifPath, rampGif.bytes)
+      const gifInfo = parseProbe(probe(gifPath))
+      expect(gifInfo.duration).toBeGreaterThan(2.1)
+      expect(gifInfo.duration).toBeLessThan(2.9)
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  }, 60_000)
 })

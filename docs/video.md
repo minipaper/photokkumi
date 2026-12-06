@@ -196,3 +196,19 @@ GIF 만들기([gif.md](./gif.md))를 `동영상` 모드로 넓혔다. ffmpeg는 
   - 실제 휴대폰 영상: 옆얼굴·작은 얼굴·빠른 움직임·사람 여러 명
   - 4K·긴 구간의 처리 시간
   - ffmpeg 5·6의 `-filter_complex_script` 경로
+
+## 동영상 배속 (전체 배속 · 부분 배속, 2026-12-06)
+
+- **지원 방식** (`src/shared/video-speed.ts`, `src/renderer/VideoSpeedPanel.tsx`, `src/renderer/GifMaker.tsx`)
+  - 동영상 패널에 `배속` 탭을 추가해 **전체 배속**(`1× · 1.5× · 2× · 3× · 4×`)과 **부분 배속 구간**(최대 5개, `1.5× · 2× · 3× · 4×`, 겹침 자동 방지)을 모두 지원합니다.
+  - 부분 배속 구간은 타임라인에 주황색 바·배속 배지로 표시되며, `Space` 미리보기 재생 시 해당 구간에서 실제로 빨라져 보입니다.
+- **ffmpeg 처리 및 소리 정책** (`src/shared/gif.ts`, `src/shared/video.ts`, `src/main/ffmpeg.ts`, `src/main/index.ts`)
+  - 단일 배속(`> 1×`)은 `setpts=(PTS-STARTPTS)/<배속>`, 부분 배속은 `split` → 구간별 `trim` + `setpts` → `concat=n=K:v=1:a=0`으로 처리합니다.
+  - 가리기·스티커·얼굴 따라가기 오버레이를 배속 전에 적용하므로 움직이는 항목의 시각 동기화가 유지됩니다.
+  - GIF는 배속 이후 목표 FPS로 샘플링해 출력 길이와 프레임 수 한도(출력 30초·600프레임)를 맞춥니다.
+  - 배속이 적용된 MP4는 사용자 결정에 따라 소리를 **자동 제거(무음, `-an`)**합니다.
+- **검증 (macOS arm64)**
+  - 단위 테스트 `tests/video-speed.test.ts` 4건: 허용 배속·구간 겹침/범위/개수 검증, 정규화·조각 분할·출력 길이, 필터 그래프, MP4 자동 무음.
+  - 실제 ffmpeg 통합 `tests/video-ffmpeg.test.ts`: 4초 유성 영상의 전체 2× MP4(~2.0초·무음), 부분 4× MP4(~2.5초·무음), 부분 4× GIF(~2.5초·GIF89a) 확인.
+  - E2E `tests/e2e/video-extra.spec.ts`: 전체 2×·부분 4× 구간 추가·타임라인 배지·`무음 (배속)` 표시·760×580 배속 탭 레이아웃·저장 MP4 probe 검증·잘못된 배속 IPC 거부·원본 SHA-256 불변 확인.
+  - Windows 실기 확인은 대기 상태입니다.

@@ -277,6 +277,38 @@ dialog.emoticon-edit-dialog { width: min(320px, 90vw); padding: 14px; border: 1p
   .gif-footer > .hint { display: none; }
 }
 /* 동영상 가리기·스티커: the read-only preview canvas sits on the frame; editing uses the photo editor's canvas. */
+.speed-span {
+  position: absolute; top: 3px; bottom: 3px; z-index: 2; pointer-events: none;
+  background: rgba(234, 88, 12, 0.34); border: 1.5px solid #ea580c; border-radius: 4px;
+  display: flex; align-items: flex-start; justify-content: center; overflow: hidden;
+}
+.speed-span span {
+  margin-top: 2px; padding: 0 4px; border-radius: 3px; background: #ea580c; color: #fff;
+  font-size: 10px; font-weight: 700; line-height: 14px; white-space: nowrap;
+}
+.video-speed-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; overflow-x: hidden; }
+.video-speed-panel > * { flex: none; }
+.speed-base-block { display: grid; gap: 6px; }
+.speed-segments-head button.small { height: 24px; padding: 0 8px; font-size: 11.5px; }
+.speed-segment-list { display: grid; gap: 8px; }
+.speed-segment-card {
+  display: grid; gap: 6px; padding: 8px; border-radius: var(--radius);
+  background: var(--surface-2); border: 1px solid var(--line);
+}
+.speed-segment-top { display: flex; align-items: center; gap: 4px; }
+.speed-segment-jump { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.speed-segment-rates { margin-left: auto; display: inline-flex; gap: 2px; }
+.speed-segment-rates button { height: 22px; padding: 0 5px; font-size: 11px; white-space: nowrap; }
+.speed-segment-rates button[aria-checked=true] { background: #fff0e6; border-color: #ea580c; color: #c2410c; font-weight: 700; }
+.speed-segment-del { width: 22px; height: 22px; padding: 0; font-size: 14px; color: var(--muted); }
+.speed-segment-del:hover:not(:disabled) { color: var(--danger); }
+.speed-segment-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.speed-segment-times label { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); min-width: 0; }
+.speed-segment-times label span { flex: none; white-space: nowrap; }
+.speed-segment-times input { flex: 1; min-width: 0; width: 0; height: 24px; padding: 0 4px; font-size: 12px; }
+.speed-mark-btn { flex: none; height: 24px; padding: 0 5px; font-size: 10.5px; white-space: nowrap; }
+.speed-summary-note { display: grid; gap: 4px; padding: 8px 10px; border-radius: var(--radius); background: var(--surface-2); font-size: 12px; }
+.speed-summary-note strong { font-variant-numeric: tabular-nums; }
 .gif-frame-box .video-overlay-preview { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .gif-main > .canvas-editor { flex: 1; min-height: 0; }
 .gif-side .video-library { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }

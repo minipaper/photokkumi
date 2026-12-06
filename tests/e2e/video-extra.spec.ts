@@ -199,3 +199,90 @@ test('동영상 현재 장면 사진 추출, 목표 용량 5MB 이하 GIF 저장
   await page.getByRole('radio', { name: 'GIF · 움짤' }).click()
   await expect(page.getByRole('combobox', { name: '목표 용량' })).toHaveValue('5')
 })
+
+test('동영상 배속: 전체 배속(2×)·부분 배속 구간 추가·MP4 자동 무음 저장·타임라인 배지·760×580 레이아웃·잘못된 IPC 거부', async () => {
+  const ffmpeg = findFfmpeg()
+  test.skip(!ffmpeg, 'ffmpeg가 설치되지 않은 환경')
+  test.skip(!/^\s*V\S*\s+(libx264|h264_mf|h264_videotoolbox)\s/m.test(spawnSync(ffmpeg!, ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout), 'H.264 인코더가 없는 ffmpeg')
+
+  // 4s video with audio track so we can verify speed mutes audio automatically.
+  const clip = join(directory, '배속 테스트.mp4')
+  expect(spawnSync(ffmpeg!, [
+    '-hide_banner', '-loglevel', 'error',
+    '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=20:duration=4',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', clip
+  ]).status).toBe(0)
+  const originalHash = createHash('sha256').update(await readFile(clip)).digest('hex')
+
+  await page.getByRole('tab', { name: '동영상' }).click()
+  await drop([clip])
+  await expect(page.getByTestId('gif-frame')).toBeVisible({ timeout: 20_000 })
+
+  // Switch to MP4 so full 4.0s clip is selected and audio checkbox starts enabled.
+  await page.getByRole('radio', { name: 'MP4 · 동영상' }).click()
+  await page.getByRole('spinbutton', { name: '끝 시간' }).fill('4')
+  await expect(page.getByTestId('video-audio')).toHaveText('포함')
+
+  // Open 배속 tab: choose whole 2× speed first, verify output length halves (4.0초 → 2.0초) and audio becomes muted.
+  await page.getByRole('tab', { name: '배속' }).click()
+  await page.getByRole('radiogroup', { name: '기본 배속' }).getByRole('radio', { name: '2×' }).click()
+  await expect(page.getByTestId('speed-output-span')).toContainText('4.0초 → 2.0초')
+
+  // Reset to 1× and add a partial speed segment (1.0~3.0s at 4× -> output 2.5s).
+  await page.getByRole('radiogroup', { name: '기본 배속' }).getByRole('radio', { name: '1×' }).click()
+  await page.getByRole('button', { name: '+ 구간 추가' }).click()
+  await expect(page.getByTestId('speed-segment-count')).toHaveText('1')
+  await expect(page.getByTestId('speed-span')).toHaveCount(1)
+
+  const segCard = page.getByTestId('speed-segment-0')
+  await segCard.getByRole('spinbutton', { name: '구간 1 시작' }).fill('1')
+  await segCard.getByRole('spinbutton', { name: '구간 1 끝' }).fill('3')
+  await segCard.getByRole('radiogroup', { name: '구간 1 배속' }).getByRole('radio', { name: '4×' }).click()
+  await expect(page.getByTestId('speed-output-span')).toContainText('4.0초 → 2.5초')
+  await expect(page.getByTestId('speed-span')).toContainText('4×')
+
+  // Check 760×580 minimum window layout on the speed tab (no horizontal overflow).
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(760, 580))
+  await expect.poll(() => page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }))).toEqual({ w: 760, h: 580 })
+  const speedLayout = await page.evaluate(() => {
+    const side = document.querySelector('.gif-side')!
+    const panel = document.querySelector('.video-speed-panel')!
+    return {
+      pageX: document.documentElement.scrollWidth > window.innerWidth + 1,
+      sideX: side.scrollWidth > side.clientWidth + 1,
+      panelX: panel.scrollWidth > panel.clientWidth + 1
+    }
+  })
+  expect(speedLayout).toEqual({ pageX: false, sideX: false, panelX: false })
+
+  // Switch back to 저장 tab: verify muted status and save MP4.
+  await page.getByRole('tab', { name: '저장' }).click()
+  await expect(page.getByTestId('gif-span')).toContainText('4.0초 → 2.5초')
+  await expect(page.getByTestId('video-audio')).toHaveText('무음 (배속)')
+  await expect(page.getByRole('checkbox', { name: '소리 포함' })).toBeDisabled()
+
+  await select(directory)
+  await page.getByRole('button', { name: 'MP4로 저장' }).click()
+  await expect(page.getByRole('status')).toContainText('MP4 저장 완료 · 배속 테스트_kkumi.mp4', { timeout: 30_000 })
+
+  // Probe the saved MP4: duration ~2.5s and no audio stream.
+  const outMp4 = join(directory, '배속 테스트_kkumi.mp4')
+  const probeStderr = spawnSync(ffmpeg!, ['-hide_banner', '-i', outMp4], { encoding: 'utf8' }).stderr
+  const durMatch = /Duration:\s*00:00:(\d+(?:\.\d+)?)/.exec(probeStderr)
+  expect(durMatch).toBeTruthy()
+  const outDuration = Number(durMatch![1])
+  expect(outDuration).toBeGreaterThan(2.1)
+  expect(outDuration).toBeLessThan(2.9)
+  expect(/Stream #[^\n]*Audio:/.test(probeStderr)).toBe(false)
+
+  // Invalid speed IPC values are rejected by main.
+  await select(clip)
+  const opened = await page.evaluate(() => window.photokkumi.openVideo())
+  const videoId = opened.ok && opened.value ? opened.value.id : ''
+  expect((await page.evaluate(id => window.photokkumi.exportMp4(id, { start: 0, end: 4, width: 0, audio: false, speed: 99 as never }, null), videoId)).ok).toBe(false)
+  expect((await page.evaluate(id => window.photokkumi.exportMp4(id, { start: 0, end: 4, width: 0, audio: false, speedSegments: [{ start: 3, end: 1, speed: 2 }] }, null), videoId)).ok).toBe(false)
+
+  // Original video SHA-256 unchanged.
+  expect(createHash('sha256').update(await readFile(clip)).digest('hex')).toBe(originalHash)
+})

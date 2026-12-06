@@ -26,6 +26,7 @@ import { ffmpegMajor, graphFromFile, hasMotion, maskSize, pngSize, validOverlayR
 import { motionImageSize } from '../shared/motion'
 import { trackFps } from '../shared/face-track'
 import { isMp4, mp4Args, pickH264Encoder, validMp4Options, type H264Encoder, type Mp4Options } from '../shared/video'
+import { hasSpeedChange, speedOutputDuration } from '../shared/video-speed'
 import type { ChildProcess } from 'node:child_process'
 import { autoUpdater } from 'electron-updater'
 import { UpdateController } from './updater'
@@ -300,8 +301,9 @@ async function exportMp4(id: string, options: Mp4Options, overlays: VideoOverlay
   const extra = await overlayFiles(record, overlays, options.start)
   gifJob = job
   try {
-    const length = options.end - options.start
-    const args = await withGraphFile(mp4Args(record.path, temporary, { ...options, audio: options.audio && !!record.hasAudio }, { width: record.width, height: record.height, color: record.color ?? 'sdr' }, encoder, extra.files), extra)
+    const length = Math.max(0.1, speedOutputDuration(options.start, options.end, options.speed, options.speedSegments))
+    const keepAudio = options.audio && !!record.hasAudio && !hasSpeedChange(options.speed, options.speedSegments)
+    const args = await withGraphFile(mp4Args(record.path, temporary, { ...options, audio: keepAudio }, { width: record.width, height: record.height, color: record.color ?? 'sdr' }, encoder, extra.files), extra)
     const result = await runTool(ffmpeg, args, {
       timeoutMs: 30 * 60_000, maxStdout: 16 << 20, signal: job,
       onStdout: chunk => { const time = parseProgress(chunk.toString('utf8')); if (time !== null) win?.webContents.send('gif:progress', Math.min(1, time / length)) }

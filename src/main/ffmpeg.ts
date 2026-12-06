@@ -10,6 +10,7 @@ import {
 } from '../shared/gif'
 import type { VideoColor } from '../shared/hdr'
 import type { OverlayFiles } from '../shared/video-overlay'
+import { speedOutputDuration } from '../shared/video-speed'
 
 /**
  * ffmpeg is NOT bundled. The user installs it; we only find and launch it as a separate process,
@@ -164,7 +165,7 @@ export async function encodeGifWithCap(
   const effectiveCap = options.maxSizeMB ?? (params.limitBytes !== undefined && Number.isFinite(params.limitBytes) ? 5 : undefined)
   const attempts = gifCapAttempts(startWidth, options.fps, effectiveCap)
   const limitBytes = params.limitBytes ?? (options.maxSizeMB ? options.maxSizeMB * 1024 * 1024 : Infinity)
-  const length = Math.max(0.1, options.end - options.start)
+  const length = Math.max(0.1, speedOutputDuration(options.start, options.end, options.speed, options.speedSegments))
   let best: { bytes: Buffer; attempt: GifCapAttempt; index: number } | null = null
 
   for (let index = 0; index < attempts.length; index++) {

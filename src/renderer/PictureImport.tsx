@@ -18,8 +18,10 @@ export interface OpenedPicture { name: string; bitmap: ImageBitmap }
 export async function openPicture(): Promise<OpenedPicture | null> {
   const result = await window.photokkumi.choosePicture()
   if (!result.ok) throw new Error(result.error)
-  if (!result.value) return null
-  const file: PictureFile = result.value
+  return result.value ? decodePicture(result.value) : null
+}
+
+export async function decodePicture(file: PictureFile): Promise<OpenedPicture> {
   try {
     const bitmap = await createImageBitmap(new Blob([new Uint8Array(file.bytes)], { type: file.mime }), { imageOrientation: 'from-image' })
     return { name: file.name, bitmap }

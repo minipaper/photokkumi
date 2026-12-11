@@ -49,8 +49,8 @@ export function paintRgba(canvas: HTMLCanvasElement, image: Rgba) {
   canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(image.data), image.width, image.height), 0, 0)
 }
 
-export async function rgbaBitmap(image: Rgba): Promise<ImageBitmap> {
-  return createImageBitmap(new ImageData(new Uint8ClampedArray(image.data), image.width, image.height), { premultiplyAlpha: 'none' })
+export async function rgbaBitmap(image: Rgba, premultiplyAlpha: PremultiplyAlpha = 'none'): Promise<ImageBitmap> {
+  return createImageBitmap(new ImageData(new Uint8ClampedArray(image.data), image.width, image.height), { premultiplyAlpha })
 }
 
 /** PNG bytes of a session cutout bitmap (for 라이브러리에 저장). */

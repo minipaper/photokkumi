@@ -38,7 +38,9 @@ export function StatusBar({
             ? 'Ctrl+S PNG로 저장 · Ctrl+Shift+C 복사 · 내용 길이에 맞춰 카드 높이가 자동으로 늘어납니다 · ? 단축키'
             : mode === 'collage'
               ? 'Ctrl+S 합친 사진 저장 · Ctrl+Shift+C 복사 · 칸 끌기 위치 · 휠 확대 · 방향키 이동 · +/− 확대 · ? 단축키'
-              : ''
+              : mode === 'illust'
+                ? 'Ctrl+S 저장 · Ctrl+Shift+C 이미지 복사 · 변환 화면에서 Ctrl+V 결과 붙여넣기'
+                : ''
 
   return (
     <footer className="statusbar">

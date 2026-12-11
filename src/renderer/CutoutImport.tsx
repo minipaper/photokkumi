@@ -4,13 +4,15 @@ import { formatModelBytes, type AiModelInfo, type AiModelProgress } from '../sha
 import type { PhotoInfo } from '../shared/model'
 import type { Rgba } from '../shared/picture-import'
 import { stopAiWorker } from './ai-engine'
+import { IllustMaskEditor } from './IllustMaskEditor'
 import { finishCutout, paintRgba, runCutoutMatte, type RawCutout } from './cutout'
 
-/** A finished cutout handed to the thumbnail (trimmed, edge refined). */
+/** A trimmed cutout with refined edges, ready to place. */
 export interface CutoutItem { photoName: string; image: Rgba }
 interface Props {
   photos: PhotoInfo[]
   disabled: boolean
+  destination?: 'thumb' | 'illust'
   /** Decodes a photo from the photo list (EXIF applied); the dialog closes the bitmap. */
   readPhoto(id: string): Promise<ImageBitmap>
   /** Opens photos with the usual dialog; returns the ids that were chosen (already open ones included). */
@@ -24,7 +26,8 @@ const boxKey = (box: CutoutBox | undefined) => box ? [box.x, box.y, box.width, b
 type Outcome = { key: string; raw: RawCutout } | { key: string; empty: true } | { key: string; error: string }
 
 /** 사진 누끼 넣기: pick photos, optionally box the subject, run ORMBG one photo at a time, tune the edge, insert as stickers. */
-export function CutoutImport({ photos, disabled, readPhoto, openPhotos, onInsert, onClose }: Props) {
+export function CutoutImport({ photos, disabled, destination = 'thumb', readPhoto, openPhotos, onInsert, onClose }: Props) {
+  const [editingMask, setEditingMask] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
   const [active, setActive] = useState<string | null>(null)
   const [boxes, setBoxes] = useState<Record<string, CutoutBox | undefined>>({})
@@ -47,6 +50,8 @@ export function CutoutImport({ photos, disabled, readPhoto, openPhotos, onInsert
   const [resultState, setResultState] = useState<'none' | 'ready' | 'empty'>('none')
   const working = !!progress || inserting
   const off = disabled || working
+  const illust = destination === 'illust'
+  const insertLabel = illust ? '콜라주에 넣기' : '썸네일에 넣기'
 
   useEffect(() => {
     let alive = true
@@ -72,7 +77,7 @@ export function CutoutImport({ photos, disabled, readPhoto, openPhotos, onInsert
   // The active photo drawn small for drawing the target box (request id so a slow decode cannot overwrite a newer one).
   useEffect(() => {
     setStageReady(null)
-    if (!active) return
+    if (!active || editingMask) return
     let alive = true
     void readPhoto(active).then(bitmap => {
       try {
@@ -87,10 +92,11 @@ export function CutoutImport({ photos, disabled, readPhoto, openPhotos, onInsert
       } finally { bitmap.close() }
     }).catch(value => { if (alive) setError(value instanceof Error ? value.message : '사진을 읽을 수 없습니다.') })
     return () => { alive = false }
-  }, [active])
+  }, [active, editingMask])
   // Result preview with the current edge level (debounced: refine runs on the full cutout).
   const activeOutcome = active ? outcomeOf(active) : undefined
   useEffect(() => {
+    if (editingMask) return
     if (!activeOutcome || !('raw' in activeOutcome)) { setResultState(activeOutcome && 'empty' in activeOutcome ? 'empty' : 'none'); return }
     const timer = setTimeout(() => {
       const image = finishCutout(activeOutcome.raw, level)
@@ -99,7 +105,7 @@ export function CutoutImport({ photos, disabled, readPhoto, openPhotos, onInsert
       setResultState('ready')
     }, 120)
     return () => clearTimeout(timer)
-  }, [activeOutcome, level, version])
+  }, [activeOutcome, level, version, editingMask])
 
   function pick(id: string) {
     setError('')
@@ -109,6 +115,7 @@ export function CutoutImport({ photos, disabled, readPhoto, openPhotos, onInsert
     }
     if (active !== id) { setActive(id); return }
     const rest = selected.filter(item => item !== id)
+    if (illust) outcomes.current.delete(id)
     setSelected(rest); setActive(rest.at(-1) ?? null)
   }
   const openMore = async () => {
@@ -161,7 +168,7 @@ export function CutoutImport({ photos, disabled, readPhoto, openPhotos, onInsert
           if (!gate.current.isCurrent(token)) return
           const raw = await runCutoutMatte(bitmap, box ?? null)
           if (!gate.current.isCurrent(token)) return
-          outcomes.current.set(id, raw.alpha.some(value => value > 20) ? { key, raw } : { key, empty: true })
+          outcomes.current.set(id, illust || raw.alpha.some(value => value > 20) ? { key, raw } : { key, empty: true })
         } catch (value) {
           if (!gate.current.isCurrent(token)) return
           const message = value instanceof Error ? value.message : 'AI 배경 제거에 실패했습니다.'
@@ -206,6 +213,13 @@ export function CutoutImport({ photos, disabled, readPhoto, openPhotos, onInsert
   const installed = !!model?.installed
   const percent = (value: number) => `${(value * 100).toFixed(2)}%`
   const emptyActive = resultState === 'empty'
+  if (editingMask && active && activeOutcome && 'raw' in activeOutcome) {
+    return <IllustMaskEditor raw={activeOutcome.raw} onCancel={() => setEditingMask(false)} onApply={alpha => {
+      outcomes.current.set(active, { ...activeOutcome, raw: { ...activeOutcome.raw, alpha } })
+      setVersion(value => value + 1)
+      setEditingMask(false)
+    }} />
+  }
   return <div className="cutout-import" data-version={version}>
     <div className="cutout-head">
       <h2 id="cutout-title">사진 누끼 넣기</h2>
@@ -247,6 +261,8 @@ export function CutoutImport({ photos, disabled, readPhoto, openPhotos, onInsert
     </div>
     <div className="cutout-controls">
       <button disabled={off || !active || !boxes[active]} onClick={clearBox} title="대상 영역을 지우고 사진 전체를 씁니다">영역 지우기</button>
+      {illust && <button disabled={off || !activeOutcome || !('raw' in activeOutcome)}
+        onClick={() => setEditingMask(true)}>마스크 보정</button>}
       <label className="cutout-edge" title="가장자리를 안쪽으로 조금 깎고 부드럽게 해 배경색 테두리를 없앱니다">가장자리 다듬기
         <input type="range" aria-label="가장자리 다듬기" min={EDGE_RANGE.min} max={EDGE_RANGE.max} step={1} value={level} disabled={inserting} onChange={event => setLevel(event.target.valueAsNumber)} />
         <span className="slider-value">{level}</span>
@@ -266,7 +282,7 @@ export function CutoutImport({ photos, disabled, readPhoto, openPhotos, onInsert
       <div className="ai-progress-row"><span>누끼 만드는 중… {progress.done}/{progress.total}</span><button onClick={cancel}>취소</button></div>
     </div> : <div className="cutout-actions">
       <button disabled={off || !pending.length} onClick={() => void run()}>{pending.length ? `누끼 만들기 (${pending.length}장)` : '누끼 만들기'}</button>
-      <button className="primary" disabled={off || !ready.length} onClick={() => void insert()}>{ready.length ? `썸네일에 넣기 (${ready.length}개)` : '썸네일에 넣기'}</button>
+      <button className="primary" disabled={off || !ready.length} onClick={() => void insert()}>{ready.length ? `${insertLabel} (${ready.length}개)` : insertLabel}</button>
     </div>}
     {error && <p className="cutout-error" role="alert">{error}</p>}
   </div>

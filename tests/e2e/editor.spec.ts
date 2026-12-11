@@ -215,7 +215,7 @@ test('안전한 창 설정·IPC 거부·잘못된 이미지 거부', async () =>
     return { sandbox: p.sandbox, contextIsolation: p.contextIsolation, nodeIntegration: p.nodeIntegration }
   })
   expect(prefs).toEqual({ sandbox: true, contextIsolation: true, nodeIntegration: false })
-  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addEmoticons', 'addMakerStickers', 'aiModelStatus', 'backupLibrary', 'cancelAiModelDownload', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'choosePicture', 'copyImage', 'createGif', 'deleteAiModel', 'deleteEmoticon', 'deleteSticker', 'downloadAiModel', 'downloadUpdate', 'exportMp4', 'extractVideoFrame', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listEmoticons', 'listStickers', 'loadVideo', 'locateGifTool', 'onAiModelProgress', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'pastePhoto', 'prefetchPhotos', 'readEmoticon', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveImage', 'saveInfoCard', 'saveMakerStickers', 'savePhotoGif', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateEmoticon', 'updateOutputSettings', 'updateSticker', 'useSticker'])
+  expect(await page.evaluate(() => Object.keys(window.photokkumi).sort())).toEqual(['addEmoticons', 'addMakerStickers', 'aiModelStatus', 'backupLibrary', 'cancelAiModelDownload', 'cancelGif', 'checkForUpdate', 'chooseGifTool', 'chooseOutputFolder', 'choosePhotoFolder', 'choosePhotos', 'choosePicture', 'copyIllustPrompt', 'copyImage', 'createGif', 'deleteAiModel', 'deleteEmoticon', 'deleteSticker', 'downloadAiModel', 'downloadUpdate', 'exportMp4', 'extractVideoFrame', 'getOutputFolder', 'getOutputSettings', 'getUpdateState', 'gifToolStatus', 'importDroppedFiles', 'importDroppedStickers', 'importStickers', 'installUpdate', 'listEmoticons', 'listStickers', 'loadVideo', 'locateGifTool', 'onAiModelProgress', 'onCloseRequested', 'onGifProgress', 'onPhotoProgress', 'onUpdateState', 'openVideo', 'pasteIllustResult', 'pastePhoto', 'prefetchPhotos', 'readEmoticon', 'readPhoto', 'removePhoto', 'resolveClose', 'restoreLibrary', 'saveCollage', 'saveIllust', 'saveImage', 'saveInfoCard', 'saveMakerStickers', 'savePhotoGif', 'saveThumbnail', 'setStickerReferences', 'trackFrames', 'updateEmoticon', 'updateOutputSettings', 'updateSticker', 'useSticker'])
   expect(await page.evaluate(() => typeof (window as unknown as { require?: unknown }).require)).toBe('undefined')
   const invalid = await page.evaluate(() => window.photokkumi.saveImage({ photoId: '../../anything', png: new Uint8Array(), output: { format: 'png', resizeEnabled: false, resizeBasis: 'width', landscapeSize: 1600, portraitSize: 900, preventUpscale: true, quality: 100 } }))
   expect(invalid.ok).toBe(false)
@@ -223,6 +223,21 @@ test('안전한 창 설정·IPC 거부·잘못된 이미지 거부', async () =>
   expect((await page.evaluate(() => window.photokkumi.importDroppedFiles([new File(['x'], '/etc/passwd')]))).ok).toBe(false)
   expect((await page.evaluate(() => window.photokkumi.importDroppedStickers([new File(['x'], '/etc/passwd')]))).ok).toBe(false)
   expect((await page.evaluate(() => window.photokkumi.removePhoto('../../anything'))).ok).toBe(false)
+  expect(await page.evaluate(() => window.photokkumi.copyIllustPrompt({ styleId: 'invalid' as never, additional: '' })))
+    .toEqual({ ok: false, error: '유효하지 않은 프롬프트 요청입니다.' })
+  // Illustration output accepts only a filename and a decoded PNG of the canvas size.
+  const smallPng = await page.evaluate(() => {
+    const canvas = document.createElement('canvas')
+    canvas.width = 1; canvas.height = 1
+    return Array.from(atob(canvas.toDataURL('image/png').split(',')[1]), char => char.charCodeAt(0))
+  })
+  expect(await page.evaluate(png => window.photokkumi.saveIllust({ sourceName: '../photo.png', png: new Uint8Array(png) }), smallPng))
+    .toEqual({ ok: false, error: '유효하지 않은 저장 요청입니다.' })
+  expect(await page.evaluate(png => window.photokkumi.saveIllust({ sourceName: 'photo.png', png: new Uint8Array(png) }), smallPng))
+    .toEqual({ ok: false, error: '일러스트 콜라주 크기는 1200 × 1600, 1600 × 1600, 1600 × 1200 중 하나여야 합니다.' })
+  expect(await page.evaluate(png => window.photokkumi.saveIllust({
+    sourceName: 'photo.png', kind: 'title', format: 'webp' as never, png: new Uint8Array(png)
+  }), smallPng)).toEqual({ ok: false, error: '유효하지 않은 저장 요청입니다.' })
   // Sticker maker: malformed requests and non-PNG bytes are refused before any dialog or file write.
   expect((await page.evaluate(() => window.photokkumi.saveMakerStickers({ items: [{ name: '../x', png: [1, 2] as unknown as Uint8Array }], category: '' }))).ok).toBe(false)
   expect((await page.evaluate(() => window.photokkumi.addMakerStickers({ items: [{ name: 'x', png: new TextEncoder().encode('<svg/>') }], category: '공정위' }))).ok).toBe(false)
@@ -2752,7 +2767,7 @@ test('이모티콘 만들기: 기본 프리셋·문구·PNG 저장·클립보드
 })
 
 test('왼쪽 모드 레일 탐색(위·아래 키)과 760×580·1024×768·1180×820 전 모드 툴바 여유 공간을 유지한다', async () => {
-  const modes = ['사진 편집', '사진 합치기', '동영상', '썸네일 만들기', '스티커 만들기', '이모티콘 만들기', '요약 카드 만들기'] as const
+  const modes = ['사진 편집', '사진 합치기', '동영상', '썸네일 만들기', '스티커 만들기', '이모티콘 만들기', '요약 카드 만들기', '일러스트 만들기'] as const
   const rail = page.getByRole('tablist', { name: '작업 모드' })
   await expect(rail).toHaveAttribute('aria-orientation', 'vertical')
   const railWidth = await rail.evaluate(node => Math.round(node.getBoundingClientRect().width))

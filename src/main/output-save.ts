@@ -15,6 +15,7 @@ import { COLLAGE_JPEG_QUALITY, validCollageSaveRequest, type CollageSaveRequest 
 import { safeInfoCardName, validInfoCardSaveRequest, type InfoCardSaveRequest } from '../shared/info-card'
 import type { MakerRequest, MakerSaveReceipt } from '../shared/sticker-maker'
 import type { PhotoStore } from './photos'
+import { validIllustOutputSize, type IllustSaveRequest } from '../shared/illust-compose'
 
 export interface OutputSaveContext {
   photos: PhotoStore
@@ -118,6 +119,33 @@ export async function saveCollageOutput(ctx: OutputSaveContext, request: Collage
   } catch (error) {
     if (error instanceof SaveCleanupError) throw error
     throw new Error('저장하지 못했습니다. 폴더 권한·여유 공간을 확인하세요. 합친 사진 설정은 유지됩니다.', { cause: error })
+  }
+}
+
+export async function saveIllustOutput(ctx: OutputSaveContext, request: IllustSaveRequest): Promise<SaveReceipt | null> {
+  const info = inspectImage(request.png, 'photo', true)
+  if (!validIllustOutputSize(info.width, info.height)) {
+    throw new Error('일러스트 콜라주 크기는 1200 × 1600, 1600 × 1600, 1600 × 1200 중 하나여야 합니다.')
+  }
+  const decoded = nativeImage.createFromBuffer(Buffer.from(request.png))
+  const size = decoded.getSize()
+  if (decoded.isEmpty() || size.width !== info.width || size.height !== info.height) throw new Error('일러스트 이미지가 손상되었습니다.')
+  const extension = request.format === 'jpg' ? '.jpg' : '.png'
+  const encoded = extension === '.jpg' ? decoded.toJPEG(100) : decoded.toPNG()
+  if (!encoded.length || encoded.length > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
+  const directory = await resolveTargetDirectory(ctx, '일러스트 콜라주를 저장할 폴더')
+  if (!directory) return null
+  try {
+    const target = await realpath(directory)
+    const suffix = request.kind === 'result-title' ? '_illust_result_title'
+      : request.kind === 'title' ? '_illust_title'
+        : request.kind === 'result' ? '_illust_result' : '_illust'
+    const name = basename(await saveUnique(target, request.sourceName, encoded, extension, suffix))
+    ctx.setOutputDirectory(target)
+    return { name, folderLabel: target }
+  } catch (error) {
+    if (error instanceof SaveCleanupError) throw error
+    throw new Error('일러스트 콜라주를 저장하지 못했습니다. 폴더 권한·여유 공간을 확인하세요.', { cause: error })
   }
 }
 

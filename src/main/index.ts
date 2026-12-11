@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, nativeImage, protocol, screen, session } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, protocol, screen, session } from 'electron'
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { chmod, mkdtemp, open, readFile, realpath, rm, stat, lstat, unlink, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path'
@@ -34,12 +34,14 @@ import { PrefsStore, type WindowBounds } from './prefs'
 import { MAX_BACKUP_BYTES, validAssetId, validMetadata } from '../shared/library'
 import { validMakerLibraryRequest, validMakerRequest, type MakerRequest } from '../shared/sticker-maker'
 import { validCollageSaveRequest } from '../shared/collage'
+import { validIllustSaveRequest } from '../shared/illust-compose'
+import { buildIllustPrompt, validIllustPromptRequest, type IllustPromptRequest } from '../shared/illust-prompts'
 import { photoGifArgs, validPhotoGifRequest, type PhotoGifSaveRequest } from '../shared/photo-gif'
 import { validInfoCardSaveRequest } from '../shared/info-card'
 import { validAiModelId, type AiModelId } from '../shared/ai-models'
 import { AiModelStore, type AiModelSpecOverrides } from './ai-models'
 import { convertHeic, copyImageToClipboard, downscalePhoto, inspectHeicPhoto, normalizePng, readClipboardPhotoBytes, thumbnailFromBytes } from './image-pipeline'
-import { encodeMakerItems, saveCollageOutput, saveInfoCardOutput, saveMakerStickersOutput, savePhotoOutput, saveThumbnailOutput, type OutputSaveContext } from './output-save'
+import { encodeMakerItems, saveCollageOutput, saveIllustOutput, saveInfoCardOutput, saveMakerStickersOutput, savePhotoOutput, saveThumbnailOutput, type OutputSaveContext } from './output-save'
 
 const profile = app.commandLine.getSwitchValue('user-data-dir')
 if (profile) { mkdirSync(resolve(profile), { recursive: true }); app.setPath('userData', resolve(profile)) }
@@ -358,6 +360,16 @@ const saveThumbnail = (request: Parameters<typeof saveThumbnailOutput>[1]) => sa
 const saveCollage = (request: Parameters<typeof saveCollageOutput>[1]) => saveCollageOutput(outputSaveContext, request)
 const saveMakerStickers = (request: MakerRequest) => saveMakerStickersOutput(outputSaveContext, request)
 const saveInfoCard = (request: Parameters<typeof saveInfoCardOutput>[1]) => saveInfoCardOutput(outputSaveContext, request)
+const saveIllust = (request: Parameters<typeof saveIllustOutput>[1]) => saveIllustOutput(outputSaveContext, request)
+async function pasteIllustResult(): Promise<PictureFile> {
+  const { name, bytes } = await readClipboardPhotoBytes(true)
+  const { width, height, mime } = inspectImage(bytes, 'photo')
+  return { name, width, height, mime, bytes }
+}
+function copyIllustPrompt(request: IllustPromptRequest) {
+  clipboard.writeText(buildIllustPrompt(request))
+  return null
+}
 const copyImage = copyImageToClipboard
 
 /** 사진 합치기 → 움짤 GIF: writes verified PNG frames to a private temp dir, encodes with user-installed ffmpeg (shell: false), and saves uniquely. */
@@ -534,17 +546,19 @@ app.whenReady().then(() => {
     !!win && webContents?.id === win.webContents.id && allowedPermission(permission, origin, pageUrl))
   for (const [channel, action] of [
     ['photo:choose', choosePhotos], ['photo:folder', choosePhotoFolder], ['photo:paste', pastePhoto], ['output:folder', chooseOutputFolder], ['photo:save', save], ['photo:read', (id: string) => photos.read(id)],
-    ['photo:drop', dropFiles], ['photo:remove', removePhoto], ['thumb:save', saveThumbnail], ['collage:save', saveCollage], ['card:save', saveInfoCard], ['clipboard:copy-image', copyImage]
+    ['photo:drop', dropFiles], ['photo:remove', removePhoto], ['thumb:save', saveThumbnail], ['collage:save', saveCollage], ['illust:save', saveIllust], ['illust:paste', pasteIllustResult], ['illust:copy-prompt', copyIllustPrompt], ['card:save', saveInfoCard], ['clipboard:copy-image', copyImage]
   ] as const) {
     ipcMain.handle(channel, async (event, ...args: unknown[]): Promise<Result<unknown>> => {
       if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) {
         return { ok: false, error: '허용되지 않은 요청입니다.' }
       }
       if (busy) return { ok: false, error: '현재 작업이 끝난 뒤 다시 시도하세요.' }
-      if (!['photo:save', 'photo:read', 'photo:drop', 'photo:remove', 'thumb:save', 'collage:save', 'card:save', 'clipboard:copy-image'].includes(channel) && args.length) return { ok: false, error: '유효하지 않은 요청입니다.' }
+      if (!['photo:save', 'photo:read', 'photo:drop', 'photo:remove', 'thumb:save', 'collage:save', 'illust:save', 'illust:copy-prompt', 'card:save', 'clipboard:copy-image'].includes(channel) && args.length) return { ok: false, error: '유효하지 않은 요청입니다.' }
       if (channel === 'clipboard:copy-image' && (args.length !== 1 || !validCopyImageRequest(args[0]))) return { ok: false, error: '유효하지 않은 클립보드 이미지입니다.' }
       if (channel === 'thumb:save' && (args.length !== 1 || !validThumbSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }
       if (channel === 'collage:save' && (args.length !== 1 || !validCollageSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }
+      if (channel === 'illust:copy-prompt' && (args.length !== 1 || !validIllustPromptRequest(args[0]))) return { ok: false, error: '유효하지 않은 프롬프트 요청입니다.' }
+      if (channel === 'illust:save' && (args.length !== 1 || !validIllustSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }
       if (channel === 'card:save' && (args.length !== 1 || !validInfoCardSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 요약 카드 저장 요청입니다.' }
       if (channel === 'photo:save' && (args.length !== 1 || !validSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }
       if (channel === 'photo:drop' && (args.length !== 1 || !validDroppedPaths(args[0]))) return { ok: false, error: '끌어 놓은 항목을 확인할 수 없습니다.' }
@@ -651,7 +665,7 @@ app.whenReady().then(() => {
     },
     // 그림 가져오기: the chosen JPG/PNG goes to the renderer as bytes only (no path), after the photo input checks.
     'library:picture': async () => {
-      const selected = await dialog.showOpenDialog(win!, { title: '그림 가져오기 (흰 배경 JPG·PNG)', properties: ['openFile'], filters: [{ name: 'JPG·PNG', extensions: ['jpg', 'jpeg', 'png'] }] })
+      const selected = await dialog.showOpenDialog(win!, { title: '이미지 파일 열기 (JPG·PNG)', properties: ['openFile'], filters: [{ name: 'JPG·PNG', extensions: ['jpg', 'jpeg', 'png'] }] })
       if (selected.canceled || !selected.filePaths[0]) return null
       const path = selected.filePaths[0]
       if (!['.jpg', '.jpeg', '.png'].includes(extname(path).toLowerCase())) throw new Error('JPG 또는 PNG 그림만 가져올 수 있습니다.')

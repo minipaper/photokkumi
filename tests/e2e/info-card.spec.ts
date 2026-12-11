@@ -217,7 +217,7 @@ test('요약 카드 만들기: 4종 전환·편집·PNG 저장 픽셀·클립보
   await expect(reopened.getByRole('textbox', { name: '카드 제목', exact: true })).toHaveValue('을지로 브런치 카페')
 })
 
-test('요약 카드 IPC 보안 거부(경로 탐색·비-PNG·초과 크기)와 760·1024·1180 7개 모드 레일·툴바 48px 레이아웃', async () => {
+test('요약 카드 IPC 보안 거부(경로 탐색·비-PNG·초과 크기)와 760·1024·1180 8개 모드 레일·툴바 48px 레이아웃', async () => {
   // Malformed saveInfoCard IPC requests must be rejected before any dialog or file write.
   const validPng = new Uint8Array(PNG.sync.write(new PNG({ width: 4, height: 4 })))
   const rejections = await page.evaluate(async (pngBytes) => {
@@ -248,8 +248,8 @@ test('요약 카드 IPC 보안 거부(경로 탐색·비-PNG·초과 크기)와 
     extraKey: false
   })
 
-  // Verify 7 modes in left rail & toolbar height 48px without overflow at 760x580, 1024x768, 1180x820
-  const modes = ['사진 편집', '사진 합치기', '동영상', '썸네일 만들기', '스티커 만들기', '이모티콘 만들기', '요약 카드 만들기'] as const
+  // Verify eight modes in left rail & toolbar height 48px without overflow at 760x580, 1024x768, 1180x820
+  const modes = ['사진 편집', '사진 합치기', '동영상', '썸네일 만들기', '스티커 만들기', '이모티콘 만들기', '요약 카드 만들기', '일러스트 만들기'] as const
   for (const [w, h] of [[760, 580], [1024, 768], [1180, 820]] as const) {
     await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0].setContentSize(width, height), [w, h])
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
@@ -272,7 +272,7 @@ test('요약 카드 IPC 보안 거부(경로 탐색·비-PNG·초과 크기)와 
         barHeight: 48,
         barOverflow: false,
         clippedButton: false,
-        railCount: 7,
+        railCount: modes.length,
         railOverflow: false,
         pageOverflowX: false
       })

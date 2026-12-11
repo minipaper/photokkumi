@@ -11,6 +11,8 @@ import type { PhotoFrame } from './frame'
 import type { MakerItem, MakerRequest, MakerSaveReceipt } from './sticker-maker'
 import type { EmoticonTheme, UserEmoticon, UserEmoticonAddResult, UserEmoticonCharacter, UserEmoticonMetadata } from './emoticon'
 import type { CollageSaveRequest } from './collage'
+import type { IllustSaveRequest } from './illust-compose'
+import type { IllustPromptRequest } from './illust-prompts'
 import type { PhotoGifSaveRequest } from './photo-gif'
 import type { InfoCardSaveRequest } from './info-card'
 import type { Motion } from './motion'
@@ -140,6 +142,9 @@ export interface PhotoApi {
   saveThumbnail(request: ThumbSaveRequest): Promise<Result<SaveReceipt | null>>
   /** 사진 합치기: saves the collage as <first photo>_collage.jpg/png in the output folder (null when the folder choice is cancelled). */
   saveCollage(request: CollageSaveRequest): Promise<Result<SaveReceipt | null>>
+  saveIllust(request: IllustSaveRequest): Promise<Result<SaveReceipt | null>>
+  copyIllustPrompt(request: IllustPromptRequest): Promise<Result<null>>
+  pasteIllustResult(): Promise<Result<PictureFile>>
   /** 사진 합치기 움짤 GIF: encodes stopmotion/wipe PNG frames into a GIF via user-installed ffmpeg (<first photo>_motion.gif or _compare.gif). */
   savePhotoGif(request: PhotoGifSaveRequest): Promise<Result<GifReceipt | null>>
   /** Sticker maker: saves each PNG as <name>.png in the output folder (null when the folder choice is cancelled). */

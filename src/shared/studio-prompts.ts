@@ -82,6 +82,8 @@ const SKETCH = 'Turn the rough background sketch into'
 /** For scenes whose sketch is only a plain gray backdrop. */
 const PLAIN = 'Replace the plain gray background with'
 const PODIUM_LIGHT = 'the wall becomes a warm beige seamless backdrop with soft window light and gentle leaf shadows.'
+const counter = (set: string, subject: string, surface: string, wall: string) =>
+  `${SKETCH} ${set}: the flat lower area under the ${subject} becomes ${surface} with its far edge in the same place, the wall becomes ${wall}.`
 const flatLay = (subject: string, surface: string, props: string) =>
   `Straight top-down flat lay photo: the ${subject} lies flat on ${surface}. Around the edges of the frame place ${props}, not touching the ${subject}. Soft daylight and a realistic soft shadow around the ${subject}.`
 /** `subject` is how the prompt names what stands in the scene. */
@@ -110,11 +112,11 @@ const SCENE_PRESETS: Record<StudioSceneId, { label: string; topDown?: boolean; t
   },
   wood_table: {
     label: '카페 테이블',
-    text: subject => `${PLAIN} a cozy cafe set: only the ${subject} on a warm wooden tabletop, a softly blurred cafe interior with warm lamps far behind, golden afternoon light.`
+    text: subject => counter('a cozy cafe set', subject, 'a warm wooden tabletop', 'a softly blurred cafe interior with warm lamps far behind, golden afternoon light')
   },
   kitchen: {
     label: '주방',
-    text: subject => `${PLAIN} a bright kitchen set: the ${subject} on a pale stone countertop, softly blurred white cabinets and a small green herb pot far behind, clean morning light.`
+    text: subject => counter('a bright kitchen set', subject, 'a pale stone countertop', 'softly blurred white cabinets with a small green herb pot far behind, clean morning light')
   },
   concrete: {
     label: '콘크리트',
@@ -151,6 +153,10 @@ const SCENE_PRESETS: Record<StudioSceneId, { label: string; topDown?: boolean; t
   linen_flatlay: {
     label: '린넨 플랫레이', topDown: true,
     text: subject => flatLay(subject, 'softly wrinkled natural linen fabric', 'a cup of coffee, reading glasses and small dried flowers')
+  },
+  linen_plain: {
+    label: '기본 린넨', topDown: true,
+    text: subject => `Straight top-down flat lay photo: the ${subject} lies flat on softly wrinkled natural linen fabric that fills the whole frame. Only the ${subject} and the empty linen fabric, nothing else beside it. Soft daylight and a realistic soft shadow around the ${subject}.`
   },
   marble_flatlay: {
     label: '대리석 플랫레이', topDown: true,

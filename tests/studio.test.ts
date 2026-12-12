@@ -4,7 +4,7 @@ import { flattenQuad, flattenedSize, insetQuad, project, quadHomography, scaleQu
 import { ILLUST_SIZES, spreadIllustPlacements, validIllustSaveRequest } from '../src/shared/illust-compose'
 import type { Rgba } from '../src/shared/picture-import'
 import { CENTER_CROP, STUDIO_RATIOS, cropWindow, moveCrop, nearestRatio } from '../src/shared/studio-crop'
-import { EDGE_TOLERANCE, OBJECT_MATCH_MIN, blendProduct, edgeShifts, flatGuides, objectMatch, productInPlace, productMask, relightGains, softBlur, solidProduct } from '../src/shared/studio-harmony'
+import { EDGE_TOLERANCE, OBJECT_FOUND, blendProduct, closeGaps, edgeShifts, findObject, flatGuides, objectGuides, objectMatch, productMask, relightGains, softBlur, solidProduct } from '../src/shared/studio-harmony'
 import { applyTone, blendChanges, changeMask, matchTone } from '../src/shared/studio-patch'
 import { STUDIO_SCENES } from '../src/shared/studio-prompts'
 import { SCENE_BASE, podiumFor, productRect, scenesFirstFor } from '../src/shared/studio-scene'
@@ -123,7 +123,7 @@ describe('장면 배치', () => {
     expect(lying.y + lying.height / 2).toBeCloseTo(canvas.height / 2)
   })
   it('책·상자에는 눕힌 배경을 먼저 보여준다', () => {
-    expect(scenesFirstFor('flat', STUDIO_SCENES).slice(0, 4).map(item => item.id)).toEqual(['linen_flatlay', 'marble_flatlay', 'wood_flatlay', 'leaf_flatlay'])
+    expect(scenesFirstFor('flat', STUDIO_SCENES).slice(0, 5).map(item => item.id)).toEqual(['linen_flatlay', 'linen_plain', 'marble_flatlay', 'wood_flatlay', 'leaf_flatlay'])
     expect(scenesFirstFor('flat', STUDIO_SCENES)).toHaveLength(STUDIO_SCENES.length)
     expect(scenesFirstFor('object', STUDIO_SCENES)[0].id).toBe('stone_podium')
   })
@@ -178,17 +178,32 @@ describe('원본 제품 되돌리기', () => {
     expect(at(out, 100, 120)).toEqual(at(product, 100, 120))
     expect(at(out, 10, 10)).toEqual([120, 110, 100, 255])
   })
-  it('물건은 무늬가 제자리일 때만 통과한다', () => {
-    expect(objectMatch(scene(0, [0.9, 0.85, 0.8]), product)).toBeGreaterThan(OBJECT_MATCH_MIN)
-    expect(objectMatch(scene(4), product)).toBeLessThan(OBJECT_MATCH_MIN)
-    expect(productInPlace(scene(), product, rect)).toBe(true)
-    expect(productInPlace(scene(4), product, rect)).toBe(false)
+  it('물건은 조금 밀리거나 커져도 찾아서 되돌리고, 다른 물건이면 거절한다', () => {
+    const still = objectGuides(scene(0, [0.9, 0.85, 0.8]), product, rect)!
+    expect(still.x.from.map(Math.round)).toEqual(still.x.to)
+    const moved = objectGuides(scene(4), product, rect)!
+    expect(moved.x.to).toEqual([0, 50, 150, W])
+    expect(Math.abs(moved.x.from[1] - 54)).toBeLessThan(1.5); expect(Math.abs(moved.x.from[2] - 154)).toBeLessThan(1.5)
+    // Drawn longer: the top fits but the lower label sits further down, so it would show twice.
+    const longer = image(W, H, (x, y) => inside(x, Math.min(y, 170)) ? (y < 120 ? label(x, y) : y < 136 ? [210, 190, 160] : label(x, y - 16)) : [120, 110, 100])
+    expect(findObject(longer, product, rect).stretch).toBeGreaterThan(0.25)
+    expect(objectGuides(longer, product, rect)).toBeNull()
+    const other = image(W, H, (x, y) => inside(x, y) ? [(x * 37 + y * 91) % 200, (x * 53 + y * 17) % 200, 90, 255] : [120, 110, 100, 255])
+    expect(findObject(other, product, rect).score).toBeLessThan(OBJECT_FOUND)
+    expect(objectGuides(other, product, rect)).toBeNull()
   })
   it('무늬 없는 물건은 윤곽으로 판단한다', () => {
     const plain = image(W, H, (x, y) => inside(x, y) ? [220, 220, 220, 255] : [0, 0, 0, 0])
     expect(objectMatch(scene(0, [1, 1, 1], true), plain)).toBeNull()
-    expect(productInPlace(scene(0, [1, 1, 1], true), plain, rect)).toBe(true)
-    expect(productInPlace(scene(5, [1, 1, 1], true), plain, rect)).toBe(false)
+    expect(objectGuides(scene(0, [1, 1, 1], true), plain, rect)).not.toBeNull()
+    expect(objectGuides(scene(5, [1, 1, 1], true), plain, rect)).toBeNull()
+  })
+  it('누끼 안쪽이 반투명하게 빈 곳은 메우고, 손잡이처럼 뚫린 곳은 남긴다', () => {
+    const size = 100, alpha = new Uint8ClampedArray(size * size)
+    for (let y = 10; y < 90; y++) for (let x = 10; x < 90; x++) alpha[y * size + x] = x >= 20 && x < 45 && y >= 30 && y < 60 ? 70 : x >= 60 && x < 80 && y >= 30 && y < 60 ? 0 : x === 10 ? 140 : 230
+    const closed = closeGaps(alpha, size, size), value = (x: number, y: number) => closed[y * size + x]
+    expect(value(30, 45)).toBe(255); expect(value(50, 75)).toBe(255)
+    expect(value(70, 45)).toBe(0); expect(value(5, 5)).toBe(0); expect(value(10, 50)).toBe(140)
   })
   it('책·상자는 안쪽 글자가 사라져도 네 변으로 맞추고, 밀린 만큼 되돌리며, 변이 없으면 거절한다', () => {
     const guides = flatGuides(scene(0, [1, 1, 1], true), product, rect)!
@@ -206,8 +221,17 @@ describe('원본 제품 되돌리기', () => {
     const framed = image(W, H, (x, y) => inside(x, y) ? [...cover(x, y), 255] : [0, 0, 0, 0])
     const drawn = (dx: number) => image(W, H, (x, y) => inside(x - dx, y) ? cover(x - dx, y) : [120, 110, 100])
     expect(flatGuides(drawn(0), framed, rect)!.x.from).toEqual([0, 50, 150, W])
-    // Moved by exactly the width of that margin it cannot be told apart, so it is drawn again instead.
-    expect(flatGuides(drawn(5), framed, rect)).toBeNull()
+    // Moved by exactly the width of that margin its edges alone cannot tell, but its print does.
+    const moved = flatGuides(drawn(5), framed, rect)!
+    expect(Math.abs(moved.x.from[1] - 55)).toBeLessThan(1.5); expect(Math.abs(moved.x.from[2] - 155)).toBeLessThan(1.5)
+  })
+  it('표지가 크게 그려져도 안쪽 글자를 변으로 착각하지 않는다', () => {
+    // A title line, a sun and a dark band with a thin line of small print near the bottom edge.
+    const art = (x: number, y: number) => y > 150 ? (y > 168 && y < 171 && x > 60 && x < 100 ? [230, 230, 220] : [25, 50, 55]) : y > 75 && y < 84 && x > 60 && x < 120 ? [240, 235, 215] : Math.hypot(x - 105, y - 118) < 20 ? [240, 190, 90] : [40, 90, 85]
+    const cover = image(W, H, (x, y) => inside(x, y) ? [...art(x, y), 255] : [0, 0, 0, 0])
+    const grown = image(W, H, (x, y) => { const px = 100 + (x - 100) / 1.06, py = 120 + (y - 130) / 1.06; return inside(px, py) ? art(px, py) : [200, 195, 190] })
+    const guides = flatGuides(grown, cover, rect)!
+    ;[[guides.x.from[1], 47], [guides.x.from[2], 153], [guides.y.from[1], 66.4], [guides.y.from[2], 193.6]].forEach(([found, real]) => expect(Math.abs(found - real)).toBeLessThan(2.5))
   })
 })
 

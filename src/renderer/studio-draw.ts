@@ -2,7 +2,7 @@ import type { StudioColor, StudioSceneId } from '../shared/ai-studio'
 import { flattenedSize, type Quad } from '../shared/homography'
 import type { IllustSize } from '../shared/illust-compose'
 import { cropWindow, type StudioCrop } from '../shared/studio-crop'
-import { SCENE_BASE, SKETCH, backdrop, hasPodium, podiumFor, productRect, type StudioSubject } from '../shared/studio-scene'
+import { COUNTERS, COUNTER_LINE, SCENE_BASE, SKETCH, backdrop, hasPodium, podiumFor, productRect, type StudioSubject } from '../shared/studio-scene'
 import type { StudioWorkerReply, StudioWorkerRequest } from './studio-worker'
 
 /** Photos are used at canvas size (1600 px) at most, so a large photo is kept smaller to save memory. */
@@ -45,6 +45,11 @@ export function drawProduct(context: Context, product: ImageBitmap, { sceneId, s
   const { width, height } = size, rect = productRect(product, size, sceneId, subject, scale)
   context.fillStyle = backdrop(sceneId)
   context.fillRect(0, 0, width, height)
+  const counter = COUNTERS[sceneId]
+  if (counter) {
+    context.fillStyle = counter.top
+    context.fillRect(0, height * COUNTER_LINE, width, height * (1 - COUNTER_LINE))
+  }
   if (hasPodium(sceneId)) {
     const floor = height * (SCENE_BASE + SKETCH.floorLine), { cx, top, rx, ry, depth } = podiumFor(rect, size)
     const ellipse = (y: number) => { context.beginPath(); context.ellipse(cx, y, rx, ry, 0, 0, Math.PI * 2); context.fill() }

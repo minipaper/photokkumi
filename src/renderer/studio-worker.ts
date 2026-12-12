@@ -2,7 +2,7 @@
 import type { Rgba } from '../shared/picture-import'
 import { flattenQuad, scaleQuad, type Quad } from '../shared/homography'
 import type { SceneRect, StudioSubject } from '../shared/studio-scene'
-import { blendProduct, flatGuides, productInPlace, productMask, relightGains } from '../shared/studio-harmony'
+import { blendProduct, flatGuides, objectGuides, productMask, relightGains } from '../shared/studio-harmony'
 import { applyTone, blendChanges, changeMask, matchTone } from '../shared/studio-patch'
 
 export type StudioWorkerRequest =
@@ -49,14 +49,11 @@ function compose({ scene, product, rect, subject, size }: Extract<StudioWorkerRe
   let generated = pixels(scene.width, scene.height, context => context.drawImage(scene, 0, 0))
   const placed = pixels(scene.width, scene.height, place(1))
   const scale = size.width / scene.width
-  let source: ImageBitmap | OffscreenCanvas = scene
-  if (subject === 'flat') {
-    // Covers may lose their small print in the AI picture, so only the four sides count. A small slip is undone by sliding the scene under the cover.
-    const guides = flatGuides(generated, placed, rect)
-    if (!guides) return null
-    source = slide(scene, guides)
-    generated = pixels(scene.width, scene.height, context => context.drawImage(source, 0, 0))
-  } else if (!productInPlace(generated, placed, rect)) return null
+  // A small slip or growth of the product is undone by sliding the scene under it. Covers may lose their small print, so only their four sides count.
+  const guides = (subject === 'flat' ? flatGuides : objectGuides)(generated, placed, rect)
+  if (!guides) return null
+  const source = slide(scene, guides)
+  generated = pixels(scene.width, scene.height, context => context.drawImage(source, 0, 0))
   const final = pixels(size.width, size.height, context => context.drawImage(source, 0, 0, size.width, size.height))
   const original = pixels(size.width, size.height, place(scale))
   blendProduct(final, original, productMask(original, scale), relightGains(generated, placed, subject), scene.width, scene.height)

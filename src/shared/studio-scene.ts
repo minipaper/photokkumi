@@ -14,8 +14,14 @@ const MARGIN = 0.04
 
 /** Flat lays start from the colour of what the product lies on. */
 const FLAT_LAYS: Partial<Record<StudioSceneId, string>> = {
-  linen_flatlay: 'rgb(232,224,210)', marble_flatlay: 'rgb(232,232,232)', wood_flatlay: 'rgb(205,170,128)', leaf_flatlay: 'rgb(206,216,198)'
+  linen_flatlay: 'rgb(232,224,210)', linen_plain: 'rgb(232,224,210)', marble_flatlay: 'rgb(232,232,232)', wood_flatlay: 'rgb(205,170,128)', leaf_flatlay: 'rgb(206,216,198)'
 }
+/** Tables and worktops are drawn in roughly; without them the AI often moves or stretches the product to fit a table of its own. */
+export const COUNTERS: Partial<Record<StudioSceneId, { wall: string; top: string }>> = {
+  kitchen: { wall: 'rgb(222,222,218)', top: 'rgb(200,196,188)' }, wood_table: { wall: 'rgb(196,176,150)', top: 'rgb(170,130,92)' }
+}
+/** Far edge of the table, as a share of the canvas height. */
+export const COUNTER_LINE = 0.62
 /** Seen from straight above, so the product lies in the middle instead of standing on the surface. */
 export const isFlatLay = (scene: StudioSceneId) => scene in FLAT_LAYS
 /** Books and boxes lie better than they stand, so their list starts with the flat lays. */
@@ -42,7 +48,7 @@ export function podiumFor(product: SceneRect, canvas: Size): Podium {
   return { cx: canvas.width / 2, top: canvas.height * SCENE_BASE - ry * 0.29, rx, ry, depth: canvas.height * 0.117 }
 }
 
-export const backdrop = (scene: StudioSceneId) => hasPodium(scene) ? SKETCH.wall : FLAT_LAYS[scene] ?? SKETCH.plain
+export const backdrop = (scene: StudioSceneId) => hasPodium(scene) ? SKETCH.wall : FLAT_LAYS[scene] ?? COUNTERS[scene]?.wall ?? SKETCH.plain
 export const SKETCH = {
   /** White, dark, colour and water sets start from plain grey: the AI replaces it without inventing a surface. */
   plain: 'rgb(205,205,205)',

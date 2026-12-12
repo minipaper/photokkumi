@@ -13,8 +13,6 @@ const RELIGHT_STRENGTH = 0.75
 const RELIGHT_MIN = 0.55, RELIGHT_MAX = 1.7
 const FEATHER_SIGMA = 0.7
 
-/** Objects: correlation of fine detail between the original product and the AI's copy of it. */
-export const OBJECT_MATCH_MIN = 0.65
 /** Outlines: how far (share of the product's long side) an edge may be searched for, and how far it may have moved. */
 export const EDGE_SEARCH = 0.06
 export const EDGE_TOLERANCE = 0.012
@@ -55,10 +53,41 @@ export function softBlur(input: Float32Array, width: number, height: number, cha
 
 export const alphaPlane = ({ data }: Rgba) => { const alpha = new Uint8ClampedArray(data.length / 4); for (let i = 0; i < alpha.length; i++) alpha[i] = data[i * 4 + 3]; return alpha }
 
+/** A real opening (a mug handle) is clearly empty; the inside of a pale product that the cutout model missed is half there. */
+const OPENING_MAX = 24
+/** Soft edge kept around the filled product, as a share of its long side. */
+const SOFT_EDGE = 0.004
+/** Opacity with the gaps inside the product closed, so nothing the AI draws there (a second label) shows through. Openings stay open. */
+export function closeGaps(alpha: Uint8ClampedArray, width: number, height: number): Uint8ClampedArray {
+  const solid = new Uint8ClampedArray(alpha.length), seen = new Uint8Array(alpha.length), stack = new Int32Array(alpha.length)
+  for (let i = 0; i < alpha.length; i++) solid[i] = alpha[i] < 128 ? 0 : 255
+  for (let first = 0; first < alpha.length; first++) {
+    if (solid[first] || seen[first]) continue
+    let top = 0, count = 0, sum = 0, outside = false
+    stack[top++] = first; seen[first] = 1
+    const visit = (i: number) => { if (!seen[i] && alpha[i] < 128) { seen[i] = 1; stack[top++] = i } }
+    const region: number[] = []
+    while (top) {
+      const i = stack[--top], x = i % width, y = (i - x) / width
+      count++; sum += alpha[i]
+      if (!x || !y || x === width - 1 || y === height - 1) outside = true
+      if (outside) region.length = 0; else region.push(i)
+      if (x) visit(i - 1)
+      if (x < width - 1) visit(i + 1)
+      if (y) visit(i - width)
+      if (y < height - 1) visit(i + width)
+    }
+    if (!outside && sum / count > OPENING_MAX) for (const i of region) solid[i] = 255
+  }
+  const core = erodeAlpha(solid, width, height, Math.max(2, Math.round(Math.max(width, height) * SOFT_EDGE)))
+  return alpha.map((value, i) => core[i] ? 255 : value)
+}
+
 const HAZE = 48
-/** The product without the faint haze a cutout can leave around it, trimmed to what is really there, so it stands on the surface and not on the haze. */
+/** The product without gaps inside and without the faint haze a cutout can leave around it, trimmed to what is really there, so it stands on the surface and not on the haze. */
 export function solidProduct({ data, width, height }: Rgba): Rgba | null {
-  const alpha = (i: number) => Math.max(0, (data[i * 4 + 3] - HAZE) * 255 / (255 - HAZE))
+  const closed = closeGaps(alphaPlane({ data, width, height }), width, height)
+  const alpha = (i: number) => Math.max(0, (closed[i] - HAZE) * 255 / (255 - HAZE))
   let left = width, right = -1, top = height, bottom = -1
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (alpha(y * width + x) > 127) {
     left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y)
@@ -204,16 +233,34 @@ export function edgeShifts(scene: Rgba, product: Rgba, rect: SceneRect) {
   }
 }
 
+/** A cover whose print is clearly found this far from its place is brought near first, so that its own print is not taken for its edges. */
+const COVER_FOUND = 0.65
+/** The scene moved and resized about the middle of `rect`, so that what was found by `findObject` stands in its place. */
+function undoMove(scene: Rgba, rect: SceneRect, { dx, dy, scale }: { dx: number; dy: number; scale: number }): Rgba {
+  const { width, height, data } = scene, out = new Uint8ClampedArray(data.length), cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const from = (clampIndex(Math.round(cy + (y - cy) * scale + dy), height) * width + clampIndex(Math.round(cx + (x - cx) * scale + dx), width)) * 4, to = (y * width + x) * 4
+    for (let c = 0; c < 4; c++) out[to + c] = data[from + c]
+  }
+  return { data: out, width, height }
+}
+
 /** Canvas lines that bring the AI's copy of a flat product back to its place: `from` in the scene lands on `to`. null when a side was not found. */
 export function flatGuides(scene: Rgba, product: Rgba, rect: SceneRect): { x: GuideLines; y: GuideLines } | null {
-  const { left, right, top, bottom } = edgeShifts(scene, product, rect), long = Math.max(rect.width, rect.height)
+  const long = Math.max(rect.width, rect.height), print = findObject(scene, product, rect)
+  const slip = Math.max(Math.abs(print.dx), Math.abs(print.dy)) + Math.abs(print.scale - 1) * long / 2
+  const moved = print.score >= COVER_FOUND && slip > long * EDGE_TOLERANCE ? print : { dx: 0, dy: 0, scale: 1 }
+  const { left, right, top, bottom } = edgeShifts(moved === print ? undoMove(scene, rect, print) : scene, product, rect)
   if (![left, right, top, bottom].every(Number.isFinite)) return null
-  const guide = (size: number, start: number, end: number, first: number, last: number): GuideLines => {
-    const to = [0, Math.round(start), Math.round(end), size]
-    return { to, from: [0, start + first * long, end + last * long, size] }
+  const guide = (size: number, start: number, length: number, first: number, last: number, move: number): GuideLines => {
+    const end = start + length, middle = start + length / 2, line = (at: number) => middle + (at - middle) * moved.scale + move
+    return { to: [0, Math.round(start), Math.round(end), size], from: [0, line(start + first * long), line(end + last * long), size] }
   }
-  return { x: guide(scene.width, rect.x, rect.x + rect.width, left, right), y: guide(scene.height, rect.y, rect.y + rect.height, top, bottom) }
+  const x = guide(scene.width, rect.x, rect.width, left, right, moved.dx), y = guide(scene.height, rect.y, rect.height, top, bottom, moved.dy)
+  return inOrder(x) && inOrder(y) ? { x, y } : null
 }
+/** Guide lines must stay in order inside the canvas, whatever was found. */
+const inOrder = ({ from }: GuideLines) => from.every((line, i) => !i || line > from[i - 1])
 export interface GuideLines { from: number[]; to: number[] }
 
 /** Distance (share of the product's long side) by which a plain product's outline has to slide to fit the scene best. */
@@ -236,8 +283,71 @@ export function outlineShift(scene: Rgba, product: Rgba, rect: SceneRect): numbe
   return shift
 }
 
-/** Whether the AI kept the product where it was, so the original pixels can be laid over it without a double edge. */
-export function productInPlace(scene: Rgba, product: Rgba, rect: SceneRect): boolean {
-  const match = objectMatch(scene, product)
-  return match === null ? outlineShift(scene, product, rect) <= EDGE_TOLERANCE : match >= OBJECT_MATCH_MIN
+/** How far an object may have slid (share of the canvas' long side) and grown or shrunk before another picture is made. */
+const OBJECT_REACH = 0.05
+/** How far one half of a stretched product is looked for. */
+const STRETCH_REACH = 0.08
+const OBJECT_SCALES = [0.94, 0.96, 0.98, 1, 1.02, 1.04, 1.06, 1.08]
+
+/**
+ * Where the AI's copy of an object stands: the best match of softened detail over small moves and sizes. Glass changes with the light of
+ * its set, so the place is found first and the likeness judged there. The outline is left out: against an empty layer it always looks strong. `score` is a correlation (-1~1).
+ * `stretch`: how much better the upper or lower half alone matches somewhere else, which tells a product drawn longer or shorter.
+ */
+export function findObject(scene: Rgba, product: Rgba, rect: SceneRect): { score: number; dx: number; dy: number; scale: number; stretch: number } {
+  const { width, height } = product, long = Math.max(width, height), alpha = erodeAlpha(alphaPlane(product), width, height, 4)
+  const cx = rect.x + rect.width / 2, cy = rect.y + rect.height / 2
+  const planes = (blur: number) => [softBlur(detail(scene), width, height, 1, blur), softBlur(detail(product), width, height, 1, blur)]
+  const search = ([drawn, own]: Float32Array[], step: number, at: { dx: number; dy: number }, reach: number, scales: number[], from = rect.y, to = rect.y + rect.height) => {
+    const every = Math.max(1, Math.round(Math.sqrt(rect.width * rect.height / 6000))), points: number[] = []
+    for (let y = Math.max(0, Math.round(from)); y < Math.min(height, to); y += every) for (let x = Math.max(0, Math.round(rect.x)); x < Math.min(width, rect.x + rect.width); x += every) {
+      if (alpha[y * width + x] > 250) points.push(x, y)
+    }
+    let best = { score: -1, dx: 0, dy: 0, scale: 1 }
+    const count = points.length / 2
+    if (count < 64) return best
+    for (const scale of scales) for (let dy = at.dy - reach; dy <= at.dy + reach; dy += step) for (let dx = at.dx - reach; dx <= at.dx + reach; dx += step) {
+      let a = 0, b = 0, aa = 0, bb = 0, ab = 0
+      for (let i = 0; i < points.length; i += 2) {
+        const x = clampIndex(Math.round(cx + (points[i] - cx) * scale + dx), width), y = clampIndex(Math.round(cy + (points[i + 1] - cy) * scale + dy), height)
+        const p = drawn[y * width + x], q = own[points[i + 1] * width + points[i]]
+        a += p; b += q; aa += p * p; bb += q * q; ab += p * q
+      }
+      const spread = (aa - a * a / count) * (bb - b * b / count), score = spread > 0 ? (ab - a * b / count) / Math.sqrt(spread) : 0
+      // Ties go to the smaller move.
+      if (score > best.score + 1e-6) best = { score, dx, dy, scale }
+    }
+    return best
+  }
+  const step = Math.max(1, Math.round(long / 256)), reach = Math.ceil(long * OBJECT_REACH / step) * step
+  const soft = planes(long * 5 / 1024), rough = search(soft, step, { dx: 0, dy: 0 }, reach, OBJECT_SCALES)
+  const fine = search(planes(Math.max(1, long * 2 / 1024)), 1, rough, step, [-0.01, -0.005, 0, 0.005, 0.01].map(value => rough.scale + value))
+  const far = Math.ceil(long * STRETCH_REACH / step) * step
+  const gain = (from: number, to: number) => search(soft, step, rough, far, [rough.scale], from, to).score - search(soft, step, rough, 0, [rough.scale], from, to).score
+  return { ...fine, score: rough.score, stretch: Math.max(gain(rect.y, cy), gain(cy, rect.y + rect.height)) }
+}
+
+/** Scores of real engine pictures: the right product 0.64 and up (glass lying flat is lowest), another product 0.48 and only at the edge of the reach. */
+export const OBJECT_FOUND = 0.55
+/** A larger move needs clearer proof. */
+const OBJECT_FOUND_MOVED = 0.65
+/** Real engine pictures: products kept in shape stay under 0.15, stretched ones reach 0.37 and up. */
+const STRETCH_MAX = 0.25
+const SMALL_MOVE = 0.012, SMALL_GROWTH = 0.02
+
+/** Canvas lines that bring the AI's copy of an object back to its place, as for flat products; null when it was redrawn or went too far. */
+export function objectGuides(scene: Rgba, product: Rgba, rect: SceneRect): { x: GuideLines; y: GuideLines } | null {
+  const { width, height } = scene, long = Math.max(width, height)
+  const guide = (size: number, start: number, length: number, move: number, scale: number): GuideLines => {
+    const middle = start + length / 2, to = [0, Math.round(start), Math.round(start + length), size]
+    return { to, from: to.map((line, i) => i % 3 ? middle + (line - middle) * scale + move : line) }
+  }
+  const lines = (dx: number, dy: number, scale: number) => ({ x: guide(width, rect.x, rect.width, dx, scale), y: guide(height, rect.y, rect.height, dy, scale) })
+  // Too plain to compare by detail: only its outline tells.
+  if (objectMatch(scene, product) === null) return outlineShift(scene, product, rect) <= EDGE_TOLERANCE ? lines(0, 0, 1) : null
+  const { score, dx, dy, scale, stretch } = findObject(scene, product, rect), move = Math.max(Math.abs(dx), Math.abs(dy)) / long
+  const small = move <= SMALL_MOVE && Math.abs(scale - 1) <= SMALL_GROWTH
+  if (score < (small ? OBJECT_FOUND : OBJECT_FOUND_MOVED) || move >= OBJECT_REACH || stretch > STRETCH_MAX) return null
+  const found = lines(dx, dy, scale)
+  return inOrder(found.x) && inOrder(found.y) ? found : null
 }

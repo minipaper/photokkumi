@@ -11,7 +11,7 @@ export type StudioStyleId = (typeof STUDIO_STYLE_IDS)[number]
 export const STUDIO_SCENE_IDS = [
   'stone_podium', 'oak_podium', 'white_studio', 'dark_gloss', 'solid_color', 'water',
   'marble_bath', 'wood_table', 'kitchen', 'concrete', 'pastel_arch', 'silk', 'flowers', 'forest', 'beach', 'neon', 'winter',
-  'linen_flatlay', 'marble_flatlay', 'wood_flatlay', 'leaf_flatlay'
+  'linen_flatlay', 'linen_plain', 'marble_flatlay', 'wood_flatlay', 'leaf_flatlay'
 ] as const
 export type StudioSceneId = (typeof STUDIO_SCENE_IDS)[number]
 export const STUDIO_COLORS = ['coral', 'sky', 'yellow', 'sage'] as const

@@ -79,6 +79,8 @@ const COLOR_PRESETS: Record<StudioColor, { label: string; name: string }> = {
   sage: { label: '세이지', name: 'sage green' }
 }
 const SKETCH = 'Turn the rough background sketch into'
+/** For scenes whose sketch is only a plain gray backdrop. */
+const PLAIN = 'Replace the plain gray background with'
 const PODIUM_LIGHT = 'the wall becomes a warm beige seamless backdrop with soft window light and gentle leaf shadows.'
 /** `subject` is how the prompt names what stands in the scene. */
 const SCENE_PRESETS: Record<StudioSceneId, { label: string; topDown?: boolean; text(subject: string, color: string): string }> = {
@@ -90,15 +92,15 @@ const SCENE_PRESETS: Record<StudioSceneId, { label: string; topDown?: boolean; t
     label: '나무 받침대',
     text: subject => `${SKETCH} a photorealistic minimal set: the flat disc under the ${subject} becomes a round light oak wood podium in the same place, ${PODIUM_LIGHT}`
   },
-  white_studio: { label: '흰 스튜디오', text: () => `${SKETCH} a clean seamless white studio sweep, soft diffused softbox light and a soft natural shadow.` },
+  white_studio: { label: '흰 스튜디오', text: () => `${PLAIN} a clean seamless white studio sweep, soft diffused softbox light and a soft natural shadow.` },
   dark_gloss: {
     label: '검은 유광',
-    text: subject => `${SKETCH} a luxury dark charcoal studio set: glossy black reflective surface mirroring the ${subject}, warm golden rim light and a soft glow behind.`
+    text: subject => `${PLAIN} a luxury dark charcoal studio set: glossy black reflective surface mirroring the ${subject}, warm golden rim light and a soft glow behind.`
   },
-  solid_color: { label: '단색', text: (_subject, color) => `${SKETCH} a bold ${color} seamless studio backdrop and surface, crisp hard sunlight and a long graphic shadow.` },
+  solid_color: { label: '단색', text: (_subject, color) => `${PLAIN} a bold ${color} seamless studio backdrop and surface, crisp hard sunlight and a long graphic shadow.` },
   water: {
     label: '물결',
-    text: () => `${SKETCH} a fresh advertising set: shallow clear rippling water around the base, pale blue seamless backdrop, water droplets and bright sunlight caustics.`
+    text: () => `${PLAIN} a fresh advertising set: shallow clear rippling water around the base, pale blue seamless backdrop, water droplets and bright sunlight caustics.`
   },
   linen_flatlay: {
     label: '린넨 플랫레이', topDown: true,

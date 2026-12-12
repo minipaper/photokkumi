@@ -358,8 +358,8 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
           {input === 'photo' && photo && <div className="studio-source"><span title={photo.name}>{photo.name}</span><button onClick={() => choosePhoto('photo')}>바꾸기</button></div>}
           {input === 'collage' && (layers.length > 0 || history.past.length + history.future.length > 0) && <div className="studio-source">
             <button onClick={() => { onError(''); setDialog('cutout') }}>사진 누끼 넣기</button>
-            <button className="icon" aria-label="실행 취소" title="실행 취소 (Ctrl+Z)" disabled={!history.past.length} onClick={() => step(-1)}>↶</button>
-            <button className="icon" aria-label="다시 실행" title="다시 실행 (Ctrl+Shift+Z)" disabled={!history.future.length} onClick={() => step(1)}>↷</button>
+            <button className="icon" aria-label="실행 취소" title="실행 취소 (Ctrl+Z)" disabled={!history.past.length} onClick={() => step(-1)}><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M5.5 3.5 2.5 6.5l3 3"/><path d="M2.5 6.5h7a4 4 0 0 1 0 8H7"/></svg></button>
+            <button className="icon" aria-label="다시 실행" title="다시 실행 (Ctrl+Shift+Z)" disabled={!history.future.length} onClick={() => step(1)}><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="m10.5 3.5 3 3-3 3"/><path d="M13.5 6.5h-7a4 4 0 0 0 0 8H9"/></svg></button>
           </div>}
         </> : <>
           <Segmented label="제품 종류" items={SUBJECTS} value={subject} onChange={value => { setSubject(value); edited() }} />

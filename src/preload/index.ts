@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { PhotoApi } from '../shared/model'
 import { validUpdateState } from '../shared/update'
 import { validAiModelProgress } from '../shared/ai-models'
+import { validStudioDownloadProgress, validStudioRunProgress } from '../shared/ai-studio'
 let closeCallback: ((requestId: string) => void) | null = null
 let queuedClose: string | null = null
 ipcRenderer.on('window:close-requested', (_event, requestId: unknown) => {
@@ -101,6 +102,25 @@ const api: PhotoApi = {
     const listener = (_event: unknown, progress: unknown) => { if (validAiModelProgress(progress)) callback(progress) }
     ipcRenderer.on('ai:model-progress', listener)
     return () => { ipcRenderer.removeListener('ai:model-progress', listener) }
-  }
+  },
+  studioStatus: () => ipcRenderer.invoke('studio:status'),
+  downloadStudio: () => ipcRenderer.invoke('studio:download'),
+  cancelStudioDownload: () => ipcRenderer.invoke('studio:download-cancel'),
+  deleteStudio: () => ipcRenderer.invoke('studio:delete'),
+  onStudioDownloadProgress: callback => {
+    const listener = (_event: unknown, progress: unknown) => { if (validStudioDownloadProgress(progress)) callback(progress) }
+    ipcRenderer.on('studio:download-progress', listener)
+    return () => { ipcRenderer.removeListener('studio:download-progress', listener) }
+  },
+  runStudio: request => ipcRenderer.invoke('studio:run', request),
+  cancelStudioRun: () => ipcRenderer.invoke('studio:run-cancel'),
+  onStudioRunProgress: callback => {
+    const listener = (_event: unknown, progress: unknown) => { if (validStudioRunProgress(progress)) callback(progress) }
+    ipcRenderer.on('studio:run-progress', listener)
+    return () => { ipcRenderer.removeListener('studio:run-progress', listener) }
+  },
+  loadStudioDraft: () => ipcRenderer.invoke('studio:draft-load'),
+  saveStudioDraft: draft => ipcRenderer.invoke('studio:draft-save', draft),
+  clearStudioDraft: () => ipcRenderer.invoke('studio:draft-clear')
 }
 contextBridge.exposeInMainWorld('photokkumi', api)

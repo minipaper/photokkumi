@@ -12,6 +12,7 @@ import type { MakerItem, MakerRequest, MakerSaveReceipt } from './sticker-maker'
 import type { EmoticonTheme, UserEmoticon, UserEmoticonAddResult, UserEmoticonCharacter, UserEmoticonMetadata } from './emoticon'
 import type { CollageSaveRequest } from './collage'
 import type { IllustSaveRequest } from './illust-compose'
+import type { StudioDownloadProgress, StudioDraft, StudioRunProgress, StudioRunRequest, StudioRunResult, StudioStatus } from './ai-studio'
 import type { IllustPromptRequest } from './illust-prompts'
 import type { PhotoGifSaveRequest } from './photo-gif'
 import type { InfoCardSaveRequest } from './info-card'
@@ -167,6 +168,19 @@ export interface PhotoApi {
   cancelAiModelDownload(id: AiModelId): Promise<Result<null>>
   deleteAiModel(id: AiModelId): Promise<Result<AiModelInfo[]>>
   onAiModelProgress(callback: (progress: AiModelProgress) => void): () => void
+  /** Local image engine (docs/ai-studio.md). Files download only on request; pictures are made on this PC. */
+  studioStatus(): Promise<Result<StudioStatus>>
+  downloadStudio(): Promise<Result<StudioStatus>>
+  /** Stops the download but keeps partial data so it can resume. */
+  cancelStudioDownload(): Promise<Result<null>>
+  deleteStudio(): Promise<Result<StudioStatus>>
+  onStudioDownloadProgress(callback: (progress: StudioDownloadProgress) => void): () => void
+  runStudio(request: StudioRunRequest): Promise<Result<StudioRunResult>>
+  cancelStudioRun(): Promise<Result<null>>
+  onStudioRunProgress(callback: (progress: StudioRunProgress) => void): () => void
+  loadStudioDraft(): Promise<Result<StudioDraft | null>>
+  saveStudioDraft(draft: StudioDraft): Promise<Result<null>>
+  clearStudioDraft(): Promise<Result<null>>
 }
 export function fitScale(width: number, height: number, availableWidth: number, availableHeight: number): number {
   return Math.min(1, Math.max(1, availableWidth) / width, Math.max(1, availableHeight) / height)

@@ -77,3 +77,17 @@ export const STUDIO_FILES: readonly StudioFileSpec[] = [
   }
 ]
 export const STUDIO_TOTAL_BYTES = STUDIO_FILES.reduce((sum, file) => sum + file.bytes, 0)
+
+const finite = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
+export function validStudioDownloadProgress(value: unknown): value is StudioDownloadProgress {
+  if (!value || typeof value !== 'object') return false
+  const item = value as Record<string, unknown>
+  return finite(item.total, 1, Number.MAX_SAFE_INTEGER) && finite(item.received, 0, item.total)
+    && (item.phase === 'downloading' || item.phase === 'verifying' || item.phase === 'unpacking')
+}
+export function validStudioRunProgress(value: unknown): value is StudioRunProgress {
+  if (!value || typeof value !== 'object') return false
+  const item = value as Record<string, unknown>
+  return finite(item.steps, 1, 50) && finite(item.step, 0, item.steps)
+    && (item.phase === 'loading' || item.phase === 'drawing' || item.phase === 'finishing')
+}

@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { chmod, mkdtemp, open, readFile, realpath, rm, stat, lstat, unlink, writeFile } from 'node:fs/promises'
 import { basename, delimiter, dirname, extname, join, resolve, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { totalmem } from 'node:os'
 import type { ExtractedFrameResult, ImageAsset, PictureFile, Result } from '../shared/model'
 import { inspectImage, MAX_FILE_BYTES } from './images'
 import { HeicWorkerPool } from './heic'
@@ -40,6 +41,10 @@ import { photoGifArgs, validPhotoGifRequest, type PhotoGifSaveRequest } from '..
 import { validInfoCardSaveRequest } from '../shared/info-card'
 import { validAiModelId, type AiModelId } from '../shared/ai-models'
 import { AiModelStore, type AiModelSpecOverrides } from './ai-models'
+import type { StudioHardware, StudioRunRequest, StudioStatus } from '../shared/ai-studio'
+import { StudioStore, parseStudioManifest, type StudioManifest } from './studio-store'
+import { StudioEngine, studioHardware } from './studio-engine'
+import { validStudioRunRequest } from './studio-requests'
 import { convertHeic, copyImageToClipboard, downscalePhoto, inspectHeicPhoto, normalizePng, readClipboardPhotoBytes, thumbnailFromBytes } from './image-pipeline'
 import { encodeMakerItems, saveCollageOutput, saveIllustOutput, saveInfoCardOutput, saveMakerStickersOutput, savePhotoOutput, saveThumbnailOutput, type OutputSaveContext } from './output-save'
 
@@ -82,6 +87,29 @@ const aiModelOverrides: AiModelSpecOverrides | undefined = (() => {
   catch { return undefined }
 })()
 const aiModels = new AiModelStore(app.getPath('userData'), aiModelOverrides ? { overrides: aiModelOverrides, allowLoopback: true } : undefined)
+// AI 변환: a separate program and models in userData/ai-studio, downloaded only on request (docs/ai-studio.md).
+const studioManifestPath = !app.isPackaged ? process.env.PHOTOKKUMI_AI_STUDIO_MANIFEST : undefined
+const studioManifest: StudioManifest | undefined = (() => {
+  if (!studioManifestPath) return undefined
+  try { return parseStudioManifest(JSON.parse(readFileSync(resolve(studioManifestPath), 'utf8'))) }
+  catch (error) { console.error(error); return undefined }
+})()
+const studioSupported = !!studioManifest || (process.platform === 'win32' && process.arch === 'x64')
+const studioStore = new StudioStore(app.getPath('userData'), studioManifest ? { manifest: studioManifest } : {})
+const studioEngine = new StudioEngine(studioStore, normalizePng)
+let studioHardwareHint: StudioHardware | null = null
+/** A result may be unsaved in the window, so closing asks the renderer first even with no photo open. */
+let studioResults = false
+async function studioStatus(): Promise<StudioStatus> {
+  if (studioSupported && (studioHardwareHint === null || studioHardwareHint === 'unknown')) studioHardwareHint = await studioHardware(totalmem(), () => app.getGPUInfo('basic'))
+  return { supported: studioSupported, ...await studioStore.status(), running: studioEngine.running, hardware: studioHardwareHint ?? 'unknown' }
+}
+async function runStudio(request: StudioRunRequest) {
+  const owner = win
+  const result = await studioEngine.run(request, progress => win?.webContents.send('studio:run-progress', progress))
+  if (win === owner) studioResults = true
+  return result
+}
 const videos = new VideoStore()
 let gifJob: { child?: ChildProcess; temporary?: string; cancelled?: boolean } | null = null
 const photoReferences = new Map<string, string[]>()
@@ -440,10 +468,10 @@ function createWindow(saved: WindowBounds | null = null) {
       backgroundThrottling: false }
   })
   if (bounds?.maximized) win.maximize()
-  allowClose = false; pendingClose = null; quitRequested = false
+  allowClose = false; pendingClose = null; quitRequested = false; studioResults = false
   win.on('close', event => {
     if (win && !win.isMinimized()) { const b = win.getNormalBounds(); prefs.updateSync({ window: { x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized() } }) }
-    if (allowClose || (!photos.list().length && !busy && !settingsPending)) return
+    if (allowClose || (!photos.list().length && !busy && !settingsPending && !studioResults)) return
     event.preventDefault()
     if (!pendingClose) {
       pendingClose = randomUUID()
@@ -455,13 +483,14 @@ function createWindow(saved: WindowBounds | null = null) {
   win.webContents.on('will-navigate', event => event.preventDefault())
   win.webContents.on('will-attach-webview', event => event.preventDefault())
   win.on('closed', () => { if (installOnClose) { installOnClose = false; updates.install() }
-    cancelGif(); aiModels.cancelAll(); videos.clear(); win = null; photos.clear(); photoReferences.clear(); pendingClose = null; activeStickerIds.clear(); permittedStickerIds.clear() })
+    cancelGif(); aiModels.cancelAll(); studioStore.cancel(); studioEngine.cancel(); videos.clear(); win = null; photos.clear(); photoReferences.clear(); pendingClose = null; activeStickerIds.clear(); permittedStickerIds.clear() })
   void win.loadURL(pageUrl)
 }
 
 app.whenReady().then(() => {
   if (!primaryInstance) { app.quit(); return }
   clearConverted()
+  void studioEngine.cleanup()
   // Keep a rejected load promise so a damaged manifest can never become an empty overwrite.
   // Default stickers are added once per pack after the library loads; list requests wait for it.
   // A failure here only skips the defaults (retried next start) and never blocks the user's library.
@@ -835,6 +864,38 @@ app.whenReady().then(() => {
       catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'AI 모델 작업에 실패했습니다.' } }
     })
   }
+  // Neither a long download nor a run takes the global busy lock: the rest of the app stays usable meanwhile.
+  const requireStudio = () => { if (!studioSupported) throw new Error('AI 변환은 Windows 64비트 PC에서만 사용할 수 있습니다.') }
+  const studioActions: Record<string, { count: number; valid?(args: unknown[]): boolean; run(...args: unknown[]): Promise<unknown> | unknown }> = {
+    'studio:status': { count: 0, run: studioStatus },
+    'studio:download': {
+      count: 0,
+      run: async () => {
+        requireStudio()
+        await studioStore.download(progress => win?.webContents.send('studio:download-progress', progress))
+        return studioStatus()
+      }
+    },
+    'studio:download-cancel': { count: 0, run: () => { studioStore.cancel(); return null } },
+    'studio:delete': {
+      count: 0,
+      run: async () => {
+        if (studioEngine.running) throw new Error('그림을 만드는 중에는 삭제할 수 없습니다. 먼저 취소하세요.')
+        await studioStore.remove()
+        return studioStatus()
+      }
+    },
+    'studio:run': { count: 1, valid: args => validStudioRunRequest(args[0]), run: request => { requireStudio(); return runStudio(request as StudioRunRequest) } },
+    'studio:run-cancel': { count: 0, run: () => { studioEngine.cancel(); return null } }
+  }
+  for (const [channel, action] of Object.entries(studioActions)) {
+    ipcMain.handle(channel, async (event, ...args: unknown[]): Promise<Result<unknown>> => {
+      if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) return { ok: false, error: '허용되지 않은 요청입니다.' }
+      if (args.length !== action.count || (action.valid && !action.valid(args))) return { ok: false, error: '유효하지 않은 AI 변환 요청입니다.' }
+      try { return { ok: true, value: await action.run(...args) } }
+      catch (error) { return { ok: false, error: error instanceof Error ? error.message : 'AI 변환 작업에 실패했습니다.' } }
+    })
+  }
   // The saved output folder is used again only if it still exists; otherwise the first save asks as before.
   void prefs.get().then(async saved => {
     if (saved.outputFolder && await isDirectory(saved.outputFolder)) outputDirectory = await realpath(saved.outputFolder).catch(() => null)
@@ -848,7 +909,7 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 
 app.on('before-quit', event => {
-  if (win && !allowClose && (photos.list().length || busy || settingsPending)) {
+  if (win && !allowClose && (photos.list().length || busy || settingsPending || studioResults)) {
     event.preventDefault()
     quitRequested = true
     win.close()
@@ -858,7 +919,7 @@ app.on('before-quit', event => {
 function clearConverted() { try { rmSync(convertedDirectory, { recursive: true, force: true }) } catch { /* retried next start */ } }
 app.on('will-quit', () => {
   void heicPool.close()
-  if (primaryInstance) clearConverted()
+  if (primaryInstance) { clearConverted(); studioStore.cancel(); studioEngine.dispose() }
 })
 
 app.on('second-instance', () => { win?.restore(); win?.focus() })

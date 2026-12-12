@@ -47,3 +47,34 @@
 ## 작업 유지와 종료
 
 작업은 앱이 켜져 있는 동안 메모리에만 유지하며, 모드나 탭을 바꿔도 남는다. 디스크에 초안을 남기지 않는다. `새로 만들기`는 작업이 있을 때만 한 번 확인한다. 저장하지 않은 **결과 그림**이 있을 때만 앱 종료 시 기존 저장·버리기·취소를 묻고, 배치만 한 상태는 묻지 않는다.
+
+## main 구현 메모
+
+- `src/main/studio-store.ts`(설치·다운로드·삭제), `studio-engine.ts`(실행), `studio-requests.ts`(IPC 검증), `src/shared/studio-prompts.ts`(라벨·프롬프트).
+- 받는 중인 파일은 `<경로>.part`. 취소·연결 끊김은 남겨 이어받고, 해시 불일치·크기 초과는 지운다. 서버가 잘못된 206이나 416을 주면 한 번 처음부터 다시 받는다.
+- `engine/engine.sha256` 표시 파일이 설치된 엔진 버전이다. 설치됨 = 표시 파일 일치 + 실행 파일 존재 + 모델 크기 일치. 백신이 실행 파일만 지웠다면 다시 받을 때 엔진 ZIP(33MB)만 받는다.
+- 엔진 ZIP 한도는 60항목·해제 300MB다(실제 27항목·96MB).
+- 결과는 다시 디코드해 깨끗한 PNG로 돌려준다. 엔진이 파일에 적는 프롬프트 메타데이터는 남지 않는다.
+- 다운로드와 생성은 앱 전역 `busy` 잠금을 잡지 않는다. 창을 닫으면 둘 다 멈춘다.
+
+## 개발·테스트
+
+`PHOTOKKUMI_AI_STUDIO_MANIFEST`에 아래 JSON 파일 경로를 주면 어느 OS에서든 AI 변환이 켜지고 공식 파일 대신 그 파일을 받는다. 패키징된 앱에서는 무시한다.
+
+```json
+{
+  "files": [
+    { "id": "engine", "url": "http://127.0.0.1:8000/engine.zip", "bytes": 1234, "sha256": "…64자리…", "path": "engine.zip" },
+    { "id": "diffusion", "url": "http://127.0.0.1:8000/d", "bytes": 10, "sha256": "…", "path": "models/d.gguf" },
+    { "id": "llm", "url": "http://127.0.0.1:8000/l", "bytes": 10, "sha256": "…", "path": "models/l.gguf" },
+    { "id": "vae", "url": "http://127.0.0.1:8000/v", "bytes": 10, "sha256": "…", "path": "models/v.safetensors" }
+  ],
+  "engine": "fake-studio-engine.mjs",
+  "runner": "/절대/경로/node"
+}
+```
+
+- `files`에는 네 id가 한 번씩 모두 있어야 하고 `path`는 ASCII 상대 경로다. 이 모드에서만 `http://127.0.0.1`·`localhost` 주소를 허용한다.
+- `engine`은 ZIP 안의 실행 파일 상대 경로다. `runner`가 있으면 `runner <엔진 절대 경로> <인자…>`로, 없으면 엔진을 직접 `shell: false`로 실행한다.
+- `tests/fixtures/fake-studio-engine.mjs`를 ZIP 루트에 넣으면 실제와 같은 인자를 받아 같은 모양의 진행 로그를 내고, 입력과 같은 배치에 따뜻한 색만 입힌 PNG(`출력 = 입력 × 0.7 + (255,176,96) × 0.3`)를 쓴다. 프롬프트에 `SLOWTEST`가 있으면 약 5초 걸린다(취소 시험용, 추가 요청란에 입력).
+- 단위·통합 테스트: `tests/studio-store.test.ts`, `tests/studio-engine.test.ts`, `tests/studio-prompts.test.ts`. 루프백 서버만 쓴다.

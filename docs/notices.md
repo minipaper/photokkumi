@@ -35,6 +35,14 @@ AI 지우개, AI 배경 제거, 모아레 지우기 모델은 앱 설치 파일�
 - **AI 배경 제거 (ORMBG)**: [schirrmacher/ormbg](https://huggingface.co/schirrmacher/ormbg) 기반 [onnx-community/ormbg-ONNX](https://huggingface.co/onnx-community/ormbg-ONNX) (`onnx/model_fp16.onnx`, Apache License 2.0)
 - **모아레 지우기 (ESDNet)**: Yu et al., *Towards Efficient and Scale-Robust Ultra-High-Definition Image Demoiréing* (ECCV 2022, [CVMI-Lab/UHDM](https://github.com/CVMI-Lab/UHDM), 코드 Apache License 2.0) 기반 혼합 학습 가중치([ECCV2022/Screen_Image_Demoireing](https://huggingface.co/spaces/ECCV2022/Screen_Image_Demoireing) `mix.pth` → ONNX 변환본 `esdnet-mix-fp32.onnx`). 가중치 학습 데이터셋(UHDM·FHDMi·TIP2018·LCDMoire)의 이용 조건은 미확인 상태입니다.
 
+## AI 변환: 이미지 생성 엔진과 모델 (MIT · Apache License 2.0)
+
+AI 변환은 아래 실행 파일과 모델을 사용합니다. 앱 설치 파일에는 포함되지 않으며, 사용자가 AI 변환 화면에서 직접 내려받기를 눌렀을 때 각 공식 배포처에서 받아 이 PC에서만 실행합니다([ai-studio.md](./ai-studio.md)).
+
+- **실행 엔진**: [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp)(MIT, leejet) 공식 Windows x64 Vulkan 빌드 `master-1226-8dfbec8`. 함께 들어 있는 ggml·libwebp·libwebm·BoringSSL의 라이선스 원문은 내려받은 `engine` 폴더의 `*.txt`에 있습니다.
+- **이미지 모델**: [FLUX.2 Klein 4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B)(Apache License 2.0, Black Forest Labs)의 VAE와 [GGUF Q4_0 변환본](https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF)
+- **문장 인코더**: [Qwen3-4B](https://huggingface.co/Qwen/Qwen3-4B)(Apache License 2.0, Alibaba Cloud Qwen 팀)의 [GGUF Q4_K_M 변환본](https://huggingface.co/unsloth/Qwen3-4B-GGUF)
+
 ## HEIC 사진 지원 (GNU LGPL 3.0)
 
 - [libheif](https://github.com/strukturag/libheif) · [libde265](https://github.com/strukturag/libde265)(struktur AG)의 WebAssembly 빌드인 [libheif-js](https://github.com/catdad-experiments/libheif-js)를 사용합니다.

@@ -12,7 +12,9 @@ export interface CutoutItem { photoName: string; image: Rgba }
 interface Props {
   photos: PhotoInfo[]
   disabled: boolean
-  destination?: 'thumb' | 'illust'
+  /** `product` takes exactly one photo (제품 스튜디오). */
+  destination?: 'thumb' | 'illust' | 'product'
+  initialPhoto?: string | null
   /** Decodes a photo from the photo list (EXIF applied); the dialog closes the bitmap. */
   readPhoto(id: string): Promise<ImageBitmap>
   /** Opens photos with the usual dialog; returns the ids that were chosen (already open ones included). */
@@ -26,10 +28,10 @@ const boxKey = (box: CutoutBox | undefined) => box ? [box.x, box.y, box.width, b
 type Outcome = { key: string; raw: RawCutout } | { key: string; empty: true } | { key: string; error: string }
 
 /** 사진 누끼 넣기: pick photos, optionally box the subject, run ORMBG one photo at a time, tune the edge, insert as stickers. */
-export function CutoutImport({ photos, disabled, destination = 'thumb', readPhoto, openPhotos, onInsert, onClose }: Props) {
+export function CutoutImport({ photos, disabled, destination = 'thumb', initialPhoto = null, readPhoto, openPhotos, onInsert, onClose }: Props) {
   const [editingMask, setEditingMask] = useState(false)
-  const [selected, setSelected] = useState<string[]>([])
-  const [active, setActive] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string[]>(initialPhoto ? [initialPhoto] : [])
+  const [active, setActive] = useState<string | null>(initialPhoto)
   const [boxes, setBoxes] = useState<Record<string, CutoutBox | undefined>>({})
   const [draft, setDraft] = useState<CutoutBox | null>(null)
   const drag = useRef<{ x: number; y: number } | null>(null)
@@ -50,8 +52,9 @@ export function CutoutImport({ photos, disabled, destination = 'thumb', readPhot
   const [resultState, setResultState] = useState<'none' | 'ready' | 'empty'>('none')
   const working = !!progress || inserting
   const off = disabled || working
-  const illust = destination === 'illust'
-  const insertLabel = illust ? '콜라주에 넣기' : '썸네일에 넣기'
+  const illust = destination !== 'thumb', single = destination === 'product'
+  const insertLabel = single ? '제품으로 쓰기' : illust ? '콜라주에 넣기' : '썸네일에 넣기'
+  const title = single ? '제품 오려내기' : '사진 누끼 넣기'
 
   useEffect(() => {
     let alive = true
@@ -109,6 +112,7 @@ export function CutoutImport({ photos, disabled, destination = 'thumb', readPhot
 
   function pick(id: string) {
     setError('')
+    if (single) { if (selected[0] !== id) { outcomes.current.clear(); setSelected([id]); setActive(id) } return }
     if (!selected.includes(id)) {
       if (selected.length >= CUTOUT_BATCH_MAX) { setError(`한 번에 ${CUTOUT_BATCH_MAX}장까지 고를 수 있습니다.`); return }
       setSelected([...selected, id]); setActive(id); return
@@ -122,6 +126,7 @@ export function CutoutImport({ photos, disabled, destination = 'thumb', readPhot
     setError('')
     try {
       const ids = await openPhotos()
+      if (single) { if (ids[0]) pick(ids[0]); return }
       const next = [...selected, ...ids.filter(id => !selected.includes(id))].slice(0, CUTOUT_BATCH_MAX)
       setSelected(next)
       const first = ids.find(id => next.includes(id))
@@ -222,7 +227,7 @@ export function CutoutImport({ photos, disabled, destination = 'thumb', readPhot
   }
   return <div className="cutout-import" data-version={version}>
     <div className="cutout-head">
-      <h2 id="cutout-title">사진 누끼 넣기</h2>
+      <h2 id="cutout-title">{title}</h2>
       <button disabled={inserting} onClick={() => { if (progress) cancel(); onClose() }}>닫기</button>
     </div>
     <div className="cutout-photos" role="group" aria-label="누끼 만들 사진">
@@ -234,7 +239,7 @@ export function CutoutImport({ photos, disabled, destination = 'thumb', readPhot
           aria-label={`누끼 사진: ${item.name}`} title={index < 0 ? `${item.name} · 눌러서 고르기` : active === item.id ? `${item.name} · 한 번 더 누르면 빼기` : `${item.name} · 눌러서 영역 보기`}
           onClick={() => pick(item.id)}>
           <img src={item.thumbnail} alt="" />
-          {index >= 0 && <span className="order">{index + 1}</span>}
+          {index >= 0 && !single && <span className="order">{index + 1}</span>}
           {badge && <span className={`state ${badge === '완료' ? 'ok' : 'bad'}`}>{badge}</span>}
         </button>
       })}
@@ -247,7 +252,7 @@ export function CutoutImport({ photos, disabled, destination = 'thumb', readPhot
             <canvas ref={stage} />
             {shownBox && <span className="cutout-box" data-testid="cutout-box" style={{ left: percent(shownBox.x), top: percent(shownBox.y), width: percent(shownBox.width), height: percent(shownBox.height) }} />}
           </div>
-          {(!active || stageReady !== active) && <span className="cutout-placeholder">{active ? '사진을 불러오는 중…' : '위 목록에서 사진을 고르세요. 여러 장을 한 번에 고를 수 있습니다.'}</span>}
+          {(!active || stageReady !== active) && <span className="cutout-placeholder">{active ? '사진을 불러오는 중…' : single ? '위 목록에서 제품 사진을 고르세요.' : '위 목록에서 사진을 고르세요. 여러 장을 한 번에 고를 수 있습니다.'}</span>}
         </div>
         <figcaption>{active ? (boxes[active] ? '대상 영역 안만 AI에 보냅니다' : '사진 전체 · 끌어서 대상 영역 지정') : '원본'}</figcaption>
       </figure>
@@ -281,8 +286,8 @@ export function CutoutImport({ photos, disabled, destination = 'thumb', readPhot
       <progress value={progress.done} max={progress.total} aria-label="누끼 만들기 진행률" />
       <div className="ai-progress-row"><span>누끼 만드는 중… {progress.done}/{progress.total}</span><button onClick={cancel}>취소</button></div>
     </div> : <div className="cutout-actions">
-      <button disabled={off || !pending.length} onClick={() => void run()}>{pending.length ? `누끼 만들기 (${pending.length}장)` : '누끼 만들기'}</button>
-      <button className="primary" disabled={off || !ready.length} onClick={() => void insert()}>{ready.length ? `${insertLabel} (${ready.length}개)` : insertLabel}</button>
+      <button disabled={off || !pending.length} onClick={() => void run()}>{pending.length && !single ? `누끼 만들기 (${pending.length}장)` : '누끼 만들기'}</button>
+      <button className="primary" disabled={off || !ready.length} onClick={() => void insert()}>{ready.length && !single ? `${insertLabel} (${ready.length}개)` : insertLabel}</button>
     </div>}
     {error && <p className="cutout-error" role="alert">{error}</p>}
   </div>

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useState } from 'react'
 import { Group, Image, Layer, Stage } from 'react-konva'
 import {
   BADGE_COLORS, BADGE_TEMPLATES, MAX_SCALE, MIN_SCALE, SUBTITLE_MAX, TITLE_MAX,
@@ -6,8 +6,6 @@ import {
 } from '../shared/illust-badge'
 import { BUNDLED_FONTS, CATEGORY_LABELS, type FontCategory, type FontRef } from '../shared/fonts'
 import type { IllustSize } from '../shared/illust-compose'
-import { composeIllustBitmap, type IllustCutout } from './IllustCanvas'
-import type { IllustVersion } from './IllustBridge'
 import { ensureFont, fontCss } from './text'
 
 const FONT_CATEGORIES = Object.keys(CATEGORY_LABELS) as FontCategory[]
@@ -131,118 +129,76 @@ export async function composeIllustTitle(source: ImageBitmap, badge: BadgeConfig
   return canvas.transferToImageBitmap()
 }
 
-interface Props {
-  layers: readonly IllustCutout[]
-  size: IllustSize
-  versions: readonly IllustVersion[]
-  selected: IllustVersion | undefined
+interface CanvasProps {
+  source: ImageBitmap
   badge: BadgeConfig
-  format: 'jpg' | 'png'
+  scale: number
   disabled: boolean
-  onSourceChange(id: string): void
   onChange(badge: BadgeConfig): void
-  onFormatChange(format: 'jpg' | 'png'): void
   onError(message: string): void
 }
 
-export function IllustTitleEditor({ layers, size, versions, selected, badge, format, disabled, onSourceChange, onChange, onFormatChange, onError }: Props) {
-  const [composition, setComposition] = useState<HTMLCanvasElement | null>(null)
-  const source = selected?.after ?? composition
+/** The finished picture with its title; the title moves by dragging or with the arrow keys. */
+export function IllustTitleCanvas({ source, badge, scale, disabled, onChange, onError }: CanvasProps) {
   const [artwork, setArtwork] = useState<BadgeArtwork | null>(null)
   const [readyFont, setReadyFont] = useState<FontRef | null>(null)
-  const font = badge.font
-  const host = useRef<HTMLDivElement>(null)
-  const [available, setAvailable] = useState({ width: 0, height: 0 })
-  const scale = source ? Math.min(available.width / source.width, available.height / source.height) : 0
-
-  useLayoutEffect(() => {
-    if (selected || !layers.length) { setComposition(null); return }
-    const bitmap = composeIllustBitmap(layers, size)
-    try {
-      // A queued Konva draw can still reference the previous source after a source change.
-      const canvas = document.createElement('canvas')
-      canvas.width = bitmap.width
-      canvas.height = bitmap.height
-      canvas.getContext('2d')!.drawImage(bitmap, 0, 0)
-      setComposition(canvas)
-    } finally {
-      bitmap.close()
-    }
-  }, [layers, selected, size])
+  const font = badge.font, titled = hasBadgeText(badge)
 
   useEffect(() => {
+    if (!titled) return
     let live = true
     void ensureFont(font, true).then(() => { if (live) setReadyFont(font) })
       .catch(() => { if (live) onError('타이틀 글꼴을 불러오지 못했습니다.') })
     return () => { live = false }
-  }, [font, onError])
+  }, [font, titled, onError])
+  useLayoutEffect(() => { setArtwork(readyFont === badge.font ? renderBadgeArtwork(badge, source) : null) }, [badge, readyFont, source])
 
-  useLayoutEffect(() => {
-    setArtwork(source && readyFont === badge.font ? renderBadgeArtwork(badge, source) : null)
-  }, [badge, readyFont, source])
-
-  useLayoutEffect(() => {
-    const observer = new ResizeObserver(([{ contentRect }]) => setAvailable({ width: contentRect.width, height: contentRect.height }))
-    observer.observe(host.current!)
-    return () => observer.disconnect()
-  }, [])
-
-  const change = (patch: Partial<BadgeConfig>) => {
-    if (source) onChange(clampBadge({ ...badge, ...patch }, source))
-  }
-
-  return <div className="illust-layout illust-title">
-    <div className="illust-canvas-host" ref={host}>
-      {source && scale > 0 && <div className="illust-canvas" role="group" aria-label="타이틀 미리보기"
-        tabIndex={artwork && !disabled ? 0 : -1} onKeyDown={event => {
-          const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key]
-          if (!artwork || disabled || !direction) return
-          event.preventDefault()
-          const step = event.shiftKey ? 10 : 1
-          onChange(moveBadge(badge, source, direction[0] * step, direction[1] * step))
-        }}>
-        <Stage width={source.width * scale} height={source.height * scale}>
-          <Layer>
-            <Group scaleX={scale} scaleY={scale}>
-              <Image image={source} listening={false} />
-              {artwork && <Image image={artwork.image} x={artwork.cx} y={artwork.cy}
-                offsetX={artwork.width / 2} offsetY={artwork.height / 2}
-                draggable={!disabled} dragBoundFunc={position => {
-                  const bounded = clampBadge({ ...badge, x: position.x / scale / source.width, y: position.y / scale / source.height }, source)
-                  return { x: bounded.x * source.width * scale, y: bounded.y * source.height * scale }
-                }} onDragEnd={event => change({ x: event.target.x() / source.width, y: event.target.y() / source.height })} />}
-            </Group>
-          </Layer>
-        </Stage>
-      </div>}
-    </div>
-    <fieldset className="illust-tools" disabled={disabled || !source}>
-      <label>타이틀 대상 <select value={selected?.id ?? 'composition'} onChange={event => onSourceChange(event.target.value)}>
-        {layers.length > 0 && <option value="composition">현재 합성본</option>}
-        {versions.map(({ id, name }) => <option key={id} value={id}>변환 · {name}</option>)}
-      </select></label>
-      <label>제목 <input maxLength={TITLE_MAX} value={badge.title} onChange={event => change({ title: event.target.value })} /></label>
-      <label>부제 <input maxLength={SUBTITLE_MAX} value={badge.subtitle} onChange={event => change({ subtitle: event.target.value })} /></label>
-      <label>날짜 <input type="date" min="0001-01-01" max="9999-12-31" value={badge.date}
-        onChange={event => change({ date: event.target.value })} /></label>
-      <label>글꼴 <select aria-label="타이틀 글꼴" value={font} onChange={event => change({ font: event.target.value })}>
-        {FONT_CATEGORIES.map(category => <optgroup key={category} label={CATEGORY_LABELS[category]}>
-          {BUNDLED_FONTS.filter(item => item.category === category).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </optgroup>)}
-      </select></label>
-      <div className="illust-title-options">
-        <label>템플릿 <select aria-label="타이틀 템플릿" value={badge.template} onChange={event => change({ template: event.target.value as BadgeConfig['template'] })}>
-          {BADGE_TEMPLATES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
-        </select></label>
-        <label>팔레트 <select aria-label="타이틀 팔레트" value={badge.color} onChange={event => change({ color: event.target.value })}>
-          {BADGE_COLORS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-        </select></label>
-      </div>
-      <label>타이틀 크기 <input type="range" min={MIN_SCALE} max={MAX_SCALE} step={0.05} value={badge.scale}
-        onChange={event => change({ scale: event.target.valueAsNumber })} /></label>
-      <label>최종 형식 <select aria-label="최종 형식" value={format} onChange={event => onFormatChange(event.target.value as 'png' | 'jpg')}>
-        <option value="png">PNG</option><option value="jpg">JPG</option>
-      </select></label>
-    </fieldset>
+  return <div className="illust-canvas" role="group" aria-label={artwork ? '결과 이미지 · 방향키로 타이틀 이동' : '결과 이미지'} data-testid="studio-result"
+    tabIndex={artwork && !disabled ? 0 : -1} onKeyDown={event => {
+      const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key]
+      if (!artwork || disabled || !direction) return
+      event.preventDefault()
+      const step = event.shiftKey ? 10 : 1
+      onChange(moveBadge(badge, source, direction[0] * step, direction[1] * step))
+    }}>
+    <Stage width={source.width * scale} height={source.height * scale}>
+      <Layer>
+        <Group scaleX={scale} scaleY={scale}>
+          <Image image={source} listening={false} />
+          {artwork && <Image image={artwork.image} x={artwork.cx} y={artwork.cy}
+            offsetX={artwork.width / 2} offsetY={artwork.height / 2}
+            draggable={!disabled} dragBoundFunc={position => {
+              const bounded = clampBadge({ ...badge, x: position.x / scale / source.width, y: position.y / scale / source.height }, source)
+              return { x: bounded.x * source.width * scale, y: bounded.y * source.height * scale }
+            }} onDragEnd={event => onChange(clampBadge({ ...badge, x: event.target.x() / source.width, y: event.target.y() / source.height }, source))} />}
+        </Group>
+      </Layer>
+    </Stage>
   </div>
+}
+
+interface FormProps { size: IllustSize; badge: BadgeConfig; onChange(badge: BadgeConfig): void }
+
+export function IllustTitleForm({ size, badge, onChange }: FormProps) {
+  const change = (patch: Partial<BadgeConfig>) => onChange(clampBadge({ ...badge, ...patch }, size))
+  return <>
+    <label className="field-row"><span>제목</span><input aria-label="제목" maxLength={TITLE_MAX} value={badge.title} onChange={event => change({ title: event.target.value })} /></label>
+    <label className="field-row"><span>부제</span><input aria-label="부제" maxLength={SUBTITLE_MAX} value={badge.subtitle} onChange={event => change({ subtitle: event.target.value })} /></label>
+    <label className="field-row"><span>날짜</span><input aria-label="날짜" type="date" min="0001-01-01" max="9999-12-31" value={badge.date}
+      onChange={event => change({ date: event.target.value })} /></label>
+    <label className="field-row"><span>모양</span><select aria-label="타이틀 템플릿" value={badge.template} onChange={event => change({ template: event.target.value as BadgeConfig['template'] })}>
+      {BADGE_TEMPLATES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+    </select></label>
+    <label className="field-row"><span>색</span><select aria-label="타이틀 팔레트" value={badge.color} onChange={event => change({ color: event.target.value })}>
+      {BADGE_COLORS.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+    </select></label>
+    <label className="field-row"><span>글꼴</span><select aria-label="타이틀 글꼴" value={badge.font} onChange={event => change({ font: event.target.value })}>
+      {FONT_CATEGORIES.map(category => <optgroup key={category} label={CATEGORY_LABELS[category]}>
+        {BUNDLED_FONTS.filter(item => item.category === category).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+      </optgroup>)}
+    </select></label>
+    <label className="field-row"><span>크기</span><input aria-label="타이틀 크기" type="range" min={MIN_SCALE} max={MAX_SCALE} step={0.05} value={badge.scale}
+      onChange={event => change({ scale: event.target.valueAsNumber })} /></label>
+    <p className="hint">그림 위의 타이틀은 끌거나 방향키로 옮깁니다.</p>
+  </>
 }

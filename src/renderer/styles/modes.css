@@ -582,13 +582,8 @@ dialog.cutout-dialog { width: min(780px, 94vw); max-width: 94vw; max-height: 94v
   .ai-swatches .swatch { width: 16px; height: 16px; }
 }
 
-.illust-workspace {
-  flex: 1; min-height: 0; display: flex; flex-direction: column;
-  background: var(--bg);
-}
 .illust-canvas-host { flex: 1; min-height: 0; min-width: 0; margin: 16px; display: grid; place-items: center; }
 .illust-canvas { outline: 1px solid var(--line-strong); }
-.illust-details { text-align: center; color: var(--muted); font-size: 12px; padding: 0 12px 12px; }
 
 .illust-mask h2 { margin: 0; }
 .illust-mask-image {
@@ -603,36 +598,3 @@ dialog.cutout-dialog { width: min(780px, 94vw); max-width: 94vw; max-height: 94v
 .illust-mask-controls input[type=range] { width: 82px; accent-color: var(--accent); }
 .illust-mask-controls button[aria-pressed=true] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .illust-mask-actions { justify-content: flex-end; }
-
-.illust-layout { flex: 1; min-height: 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 170px; }
-.illust-tools {
-  align-self: start; display: grid; gap: 10px; min-width: 0; margin: 16px 12px 0 0;
-  border: 1px solid var(--line); border-radius: var(--radius); padding: 12px;
-  background: var(--surface); font-size: 12px;
-}
-.illust-tools label { min-width: 0; display: grid; gap: 4px; }
-.illust-tools select { width: 100%; min-width: 0; }
-.illust-tools .illust-guide { display: flex; align-items: center; gap: 5px; }
-.illust-layer-order { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
-
-.illust-workspace > .illust-bridge-host { display: flex; flex: 1; min-height: 0; }
-.illust-bridge { grid-template-columns: minmax(0, 1fr) 226px; }
-.illust-bridge .illust-tools textarea { width: 100%; min-width: 0; resize: none; }
-.illust-result-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
-.illust-result-tools button { padding-inline: 4px; }
-.illust-compare-host, .illust-compare-empty { min-width: 0; min-height: 0; margin: 16px; display: grid; place-items: center; }
-.illust-compare-empty { color: var(--muted); text-align: center; font-size: 13px; }
-.illust-comparison { position: relative; overflow: hidden; cursor: ew-resize; touch-action: none; outline: 1px solid var(--line-strong); }
-.illust-comparison:focus-within { outline: 2px solid var(--accent); }
-.illust-comparison canvas, .illust-comparison input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; }
-.illust-comparison input { opacity: 0; pointer-events: none; }
-.illust-compare-divider { position: absolute; inset-block: 0; width: 2px; background: #fff; box-shadow: 0 0 3px #2228; pointer-events: none; }
-.illust-compare-labels { position: absolute; inset: 8px 8px auto; display: flex; justify-content: space-between; pointer-events: none; }
-.illust-compare-labels span { padding: 3px 6px; color: #fff; background: #232637c9; border-radius: 3px; font-size: 11px; }
-
-.illust-workspace > .illust-title-host { display: flex; flex: 1; min-height: 0; }
-.illust-title { grid-template-columns: minmax(0, 1fr) 226px; }
-.illust-title-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.illust-title .illust-tools { gap: 8px; }
-.illust-title .illust-tools input { width: 100%; min-width: 0; }
-.illust-title .illust-tools input[type=range] { accent-color: var(--accent); }

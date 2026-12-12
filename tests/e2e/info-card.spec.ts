@@ -249,7 +249,7 @@ test('요약 카드 IPC 보안 거부(경로 탐색·비-PNG·초과 크기)와 
   })
 
   // Verify eight modes in left rail & toolbar height 48px without overflow at 760x580, 1024x768, 1180x820
-  const modes = ['사진 편집', '사진 합치기', '동영상', '썸네일 만들기', '스티커 만들기', '이모티콘 만들기', '요약 카드 만들기', '일러스트 만들기'] as const
+  const modes = ['사진 편집', '사진 합치기', '동영상', '썸네일 만들기', '스티커 만들기', '이모티콘 만들기', '요약 카드 만들기', 'AI 변환'] as const
   for (const [w, h] of [[760, 580], [1024, 768], [1180, 820]] as const) {
     await app.evaluate(({ BrowserWindow }, [width, height]) => BrowserWindow.getAllWindows()[0].setContentSize(width, height), [w, h])
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))

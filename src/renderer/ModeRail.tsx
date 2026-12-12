@@ -18,7 +18,7 @@ export const MODES: readonly ModeItem[] = [
   { id: 'maker', label: '스티커', name: '스티커 만들기', group: 'blog', icon: 'M6 4h12a2 2 0 0 1 2 2v8l-6 6H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M14 20v-4.5a1.5 1.5 0 0 1 1.5-1.5H20' },
   { id: 'emoticon', label: '이모티콘', name: '이모티콘 만들기', group: 'blog', icon: 'M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0z M8.5 14a4 4 0 0 0 7 0 M9 9.8h.01 M15 9.8h.01' },
   { id: 'card', label: '카드', name: '요약 카드 만들기', group: 'blog', icon: 'M4.5 5.5h15a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17V7a1.5 1.5 0 0 1 1.5-1.5z M7 9.5h10 M7 13h6 M7 16h8' },
-  { id: 'illust', label: '일러스트', name: '일러스트 만들기', group: 'blog', icon: 'M5 4.5h14v15H5z M7.5 16l3-4 2 2 3-3.5 2 5.5 M9 8.5h1 M15.5 6.5v3 M14 8h3' }
+  { id: 'illust', label: 'AI 변환', name: 'AI 변환', group: 'blog', icon: 'M5 4.5h14v15H5z M7.5 16l3-4 2 2 3-3.5 2 5.5 M9 8.5h1 M15.5 6.5v3 M14 8h3' }
 ]
 
 interface Props {

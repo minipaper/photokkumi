@@ -39,7 +39,7 @@ export function StatusBar({
             : mode === 'collage'
               ? 'Ctrl+S 합친 사진 저장 · Ctrl+Shift+C 복사 · 칸 끌기 위치 · 휠 확대 · 방향키 이동 · +/− 확대 · ? 단축키'
               : mode === 'illust'
-                ? 'Ctrl+S 저장 · Ctrl+Shift+C 이미지 복사 · 변환 화면에서 Ctrl+V 결과 붙여넣기'
+                ? 'Ctrl+S 결과 저장 · Ctrl+Shift+C 복사 · 사진은 이 PC 밖으로 나가지 않습니다 · ? 단축키'
                 : ''
 
   return (

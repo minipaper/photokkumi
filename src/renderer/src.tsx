@@ -4,7 +4,7 @@ import type { ExtractedFrameResult, ImageAsset, PhotoApi, PhotoInfo, Placement, 
 import { isColorRegionStyle, REGION_COLORS, REGION_STYLE_LABELS, REGION_STYLES, regionColor, validPlacement, validRegionColor } from '../shared/model'
 import type { LibrarySticker, StickerMetadata } from '../shared/library'
 import { LibraryPanel } from './LibraryPanel'
-import { PictureImport, decodePicture, openPicture, type OpenedPicture } from './PictureImport'
+import { PictureImport, openPicture, type OpenedPicture } from './PictureImport'
 import { CutoutImport, type CutoutItem } from './CutoutImport'
 import { bitmapPng, rgbaBitmap } from './cutout'
 import { CUTOUT_ASSET_PREFIX, CUTOUT_SESSION_PIXELS, cutoutName, cutoutPlacements, fitsCutoutBudget, isCutoutAssetId } from '../shared/cutout'
@@ -18,12 +18,7 @@ import {
   clampEmoticonOutputSize, validEmoticonOutputSize
 } from '../shared/emoticon'
 import { CollageMaker } from './CollageMaker'
-import { IllustCanvas, composeIllustBitmap, containIllustResult, featherIllust, type IllustCutout } from './IllustCanvas'
-import { IllustBridge, ILLUST_VERSION_LIMIT, type IllustSnapshot, type IllustVersion } from './IllustBridge'
-import { IllustTitleEditor, composeIllustTitle } from './IllustTitleEditor'
-import { defaultBadge, hasBadgeText, type BadgeConfig } from '../shared/illust-badge'
-import type { IllustStyleId } from '../shared/illust-prompts'
-import { ILLUST_RATIOS, ILLUST_SIZES, initialIllustPlacement, resizeIllustPlacement, type IllustRatio } from '../shared/illust-compose'
+import { AiStudio, type StudioActions } from './AiStudio'
 import { InfoCardMaker, type InfoCardActions, type InfoCardOutputState } from './InfoCardMaker'
 import { DEFAULT_INFO_CARD_WIDTH, INFO_CARD_WIDTHS } from '../shared/info-card'
 import type { VideoRef } from '../shared/gif'
@@ -41,14 +36,6 @@ import { StickerEffectPanel } from './StickerEffectPanel'
 import { DEFAULT_BACKGROUND, SHAPE_STYLE_KEYS, THUMB_SESSION_ID, THUMB_SIZE, palette, validBackground, type ShapeItem, type ShapeStyle, type ThumbBackground } from '../shared/shapes'
 import { ensureFont, ensureTextFonts, listSystemFonts, withMeasuredSize } from './text'
 import { DEFAULT_TEXT, DEFAULT_TEXT_STYLE, MAX_MY_PRESETS, MAX_TEXTS, samePreset, validFontSize, validMyPresets, validRelSize, validTextStyle, type MyPreset, type TextItem, type TextStyle } from '../shared/text'
-interface IllustTitleDraft { badge: BadgeConfig; savedBadge?: BadgeConfig }
-const EMPTY_ILLUST_BADGE = defaultBadge()
-
-function dirtyIllustTitle(draft: IllustTitleDraft | undefined): boolean {
-  if (!draft || draft.badge === draft.savedBadge) return false
-  return hasBadgeText(draft.badge) || !!draft.savedBadge && hasBadgeText(draft.savedBadge)
-}
-
 type RegionEffect = { style: RegionStyle; strength: number; shape: RegionShape; color?: string }
 const validRegionEffect = (value: unknown): value is RegionEffect => {
   const v = value as Record<string, unknown> | null
@@ -68,7 +55,7 @@ import { DEFAULT_OUTPUT, validOutput, outputSize, outputKey, type OutputSettings
 import { BUNDLED_FONTS } from '../shared/fonts'
 import { DEFAULT_WATERMARK, WATERMARK_COLORS, WATERMARK_POSITION_LABELS, WATERMARK_POSITIONS, validWatermark, type WatermarkSettings } from '../shared/watermark'
 import { ensureWatermarkFont } from './watermark'
-import { composeBitmap, composePng, encodePng } from './export'
+import { composeBitmap, composePng } from './export'
 import { thumbCanvasSize, type ThumbRatio } from '../shared/thumb-ratio'
 import { isNeutral, MAX_USER_ADJUST_PRESETS, normalizeAdjustPresetName, sameAdjustments, NEUTRAL_ADJUSTMENTS, validUserAdjustPresets, type AdjustPreset, type Adjustments } from '../shared/filters'
 import { AdjustPanel } from './AdjustPanel'
@@ -316,46 +303,12 @@ function App() {
   const libraryItemsRef = useRef<LibrarySticker[]>([])
   libraryItemsRef.current = libraryItems
   const [dirty, setDirty] = useState(false)
-  const [illustLayers, setIllustLayers] = useState<IllustCutout[]>([])
-  const [illustRatio, setIllustRatio] = useState<IllustRatio>('3:4')
-  const [illustTitleArea, setIllustTitleArea] = useState(false)
-  const [illustSelection, setIllustSelection] = useState<string | null>(null)
-  const [illustName, setIllustName] = useState('')
-  const [illustDirty, setIllustDirty] = useState(false)
-  const [illustStage, setIllustStage] = useState<'layout' | 'bridge' | 'title'>('layout')
-  const illustBridge = illustStage === 'bridge'
-  const illustTitle = illustStage === 'title'
-  const [illustTitles, setIllustTitles] = useState<Record<string, IllustTitleDraft>>({})
-  const [illustTitleSource, setIllustTitleSource] = useState('composition')
-  const [illustFinalFormat, setIllustFinalFormat] = useState<'png' | 'jpg'>('png')
-  const [illustExport, setIllustExport] = useState<IllustSnapshot | null>(null)
-  const [illustVersions, setIllustVersions] = useState<IllustVersion[]>([])
-  const [illustVersionId, setIllustVersionId] = useState<string | null>(null)
-  const illustVersion = illustVersions.find(version => version.id === illustVersionId)
-  const illustTitleVersion = illustVersions.find(version => version.id === illustTitleSource)
-    ?? (illustLayers.length ? undefined : illustVersions.at(-1))
-  const illustTitleKey = illustTitleVersion?.id ?? 'composition'
-  const illustTitleBadge = illustTitles[illustTitleKey]?.badge ?? EMPTY_ILLUST_BADGE
-  const illustHasSource = illustLayers.length > 0 || illustVersions.length > 0
-  const canImportIllust = illustLayers.length > 0 && illustVersions.length < ILLUST_VERSION_LIMIT
-  const illustSize = ILLUST_SIZES[illustRatio]
-  const illustSelected = illustLayers.find(layer => layer.id === illustSelection)
-  const illustBitmaps = useRef(new Set<ImageBitmap>())
-  useEffect(() => {
-    const next = new Set<ImageBitmap>()
-    for (const { bitmap, feathered } of illustLayers) {
-      next.add(bitmap)
-      if (feathered) next.add(feathered)
-    }
-    if (illustExport) next.add(illustExport.bitmap)
-    for (const version of illustVersions) { next.add(version.before.bitmap); next.add(version.after) }
-    for (const bitmap of illustBitmaps.current) if (!next.has(bitmap)) bitmap.close()
-    illustBitmaps.current = next
-  }, [illustLayers, illustExport, illustVersions])
-  useEffect(() => () => { for (const bitmap of illustBitmaps.current) bitmap.close() }, [])
+  const [studioToolbar, setStudioToolbar] = useState<HTMLElement | null>(null)
+  const [studioUnsaved, setStudioUnsaved] = useState(false)
+  const studioActions = useRef<StudioActions>({ save: () => {}, copy: () => {}, saveUnsaved: async () => true })
   // Edits can wait in both the thumbnail and the editor's photo (switching tabs does not ask to save).
   const cropPending = !!cropDraft && !!photo && cropDraft.photoId === photo.id && !sameCrop(normalizeCrop(cropDraft.crop, cropDraft), scene.crop)
-  const anyDirty = illustDirty || Object.values(illustTitles).some(dirtyIllustTitle) || illustVersions.some(version => !version.saved) || dirty || cropPending || [...sessions.current.values()].some(session => session.dirty)
+  const anyDirty = studioUnsaved || dirty || cropPending || [...sessions.current.values()].some(session => session.dirty)
   const [closeRequest, setCloseRequest] = useState<string | null>(null)
   const closeDialog = useRef<HTMLDialogElement>(null)
   useEffect(() => window.photokkumi.onCloseRequested(setCloseRequest), [])
@@ -389,7 +342,7 @@ function App() {
     if (cutoutOpen && dialog && !dialog.open) dialog.showModal()
     if (!cutoutOpen && dialog?.open) dialog.close()
   }, [cutoutOpen])
-  useEffect(() => { if (mode !== 'thumb' && mode !== 'illust') setCutoutOpen(false) }, [mode])
+  useEffect(() => { if (mode !== 'thumb') setCutoutOpen(false) }, [mode])
   useEffect(() => () => {
     rawPhoto?.bitmap.close()
     const cached = turnCache.current
@@ -1518,21 +1471,7 @@ function App() {
   /** Close dialog "저장": the thumbnail and the editor's photo, whichever has unsaved edits. */
   async function saveAllDirty(): Promise<boolean> {
     commitCrop()
-    const compositionTitle = illustTitles.composition
-    if (illustDirty || dirtyIllustTitle(compositionTitle)) {
-      const saved = compositionTitle && (hasBadgeText(compositionTitle.badge) || dirtyIllustTitle(compositionTitle))
-        ? await deliverIllustTitle(undefined, compositionTitle.badge, 'save')
-        : await deliverIllustComposition('save')
-      if (!saved) return false
-    }
-    for (const version of illustVersions) {
-      const title = illustTitles[version.id]
-      if (version.saved && !dirtyIllustTitle(title)) continue
-      const saved = title && (hasBadgeText(title.badge) || dirtyIllustTitle(title))
-        ? await deliverIllustTitle(version, title.badge, 'save')
-        : await saveIllustVersion(version)
-      if (!saved) return false
-    }
+    if (studioUnsaved && !await studioActions.current.saveUnsaved()) return false
     if (sessions.current.get(THUMB)?.dirty && !await saveThumbCurrent()) return false
     const photoId = activeId.current === THUMB ? photoModeId.current : activeId.current
     if (!photoId || !sessions.current.get(photoId)?.dirty) return true
@@ -1672,221 +1611,6 @@ function App() {
     await acceptBatch(result.value, [])
     return result.value.filter(item => !before.has(item.id)).map(item => item.id)
   }
-  async function insertIllust(items: CutoutItem[], empty: number) {
-    if (!items.length) return
-    if (illustLayers.length + items.length > 8) throw new Error('콜라주에는 누끼를 최대 8개까지 넣을 수 있습니다.')
-    const used = illustLayers.reduce((sum, { bitmap }) => sum + bitmap.width * bitmap.height, 0)
-    const added = items.reduce((sum, { image }) => sum + image.width * image.height, 0)
-    // Reserve room for a feathered copy of every cutout.
-    if ((used + added) * 2 > CUTOUT_SESSION_PIXELS) {
-      throw new Error('누끼 메모리 한도를 넘었습니다. 대상 영역을 좁히거나 기존 누끼를 줄이세요.')
-    }
-    const created: IllustCutout[] = []
-    let adopted = false
-    try {
-      for (const item of items) {
-        // Preserve the same soft-mask colors in the Konva preview and the export canvas.
-        const bitmap = await rgbaBitmap(item.image, 'premultiply')
-        created.push({
-          id: crypto.randomUUID(), sourceName: item.photoName.replaceAll('\\', '_'), bitmap, feather: 0, flipped: false,
-          placement: initialIllustPlacement(bitmap, illustSize, illustLayers.length + created.length)
-        })
-        if (!cutoutDialog.current?.open) return
-      }
-      if (!illustLayers.length) setIllustName(created[0].sourceName)
-      setIllustLayers(current => [...current, ...created])
-      setIllustSelection(created.at(-1)!.id)
-      setIllustDirty(true)
-      setCutoutOpen(false)
-      setError('')
-      setStatus(`누끼 ${created.length}개를 배치했습니다.${empty ? ` 피사체를 찾지 못한 사진 ${empty}장은 뺐습니다.` : ''}`)
-      adopted = true
-    } finally {
-      if (!adopted) for (const { bitmap } of created) bitmap.close()
-    }
-  }
-
-  function changeIllustLayer(id: string, patch: Partial<Pick<IllustCutout, 'placement' | 'flipped' | 'feather' | 'feathered'>>) {
-    setIllustLayers(current => current.map(layer => layer.id === id ? { ...layer, ...patch } : layer))
-    setIllustDirty(true)
-  }
-
-  function moveIllustLayer(direction: -1 | 1) {
-    const index = illustLayers.findIndex(layer => layer.id === illustSelection)
-    const nextIndex = index + direction
-    if (index < 0 || nextIndex < 0 || nextIndex >= illustLayers.length) return
-    const next = illustLayers.slice()
-    const moved = next[index]
-    next[index] = next[nextIndex]
-    next[nextIndex] = moved
-    setIllustLayers(next)
-    setIllustDirty(true)
-  }
-
-  function removeIllustLayer() {
-    const next = illustLayers.filter(layer => layer.id !== illustSelection)
-    setIllustLayers(next)
-    setIllustSelection(next.at(-1)?.id ?? null)
-    setIllustDirty(next.length > 0)
-    if (!next.length) {
-      setIllustName('')
-      setIllustExport(null)
-      removeIllustTitle('composition')
-    }
-  }
-
-  function changeIllustRatio(ratio: IllustRatio) {
-    setIllustRatio(ratio)
-    setIllustLayers(current => current.map(layer => ({
-      ...layer, placement: resizeIllustPlacement(layer.placement, illustSize, ILLUST_SIZES[ratio])
-    })))
-    if (illustLayers.length) setIllustDirty(true)
-  }
-
-  const changeIllustFeather = (feather: number) => {
-    if (!illustSelected || feather === illustSelected.feather) return
-    const { id, bitmap } = illustSelected
-    void run(async () => changeIllustLayer(id, { feather, feathered: await featherIllust(bitmap, feather) }))
-  }
-
-  async function deliverIllustComposition(action: 'save' | 'copy'): Promise<boolean> {
-    if (!illustLayers.length) return false
-    const snapshot: IllustSnapshot = {
-      bitmap: composeIllustBitmap(illustLayers, illustSize), name: illustName, origin: 'export'
-    }
-    let adopted = false
-    try {
-      const png = await encodePng(await createImageBitmap(snapshot.bitmap))
-      if (action === 'copy') {
-        const result = await window.photokkumi.copyImage(png)
-        if (!result.ok) throw new Error(result.error)
-        setStatus('합성 이미지를 클립보드에 복사했습니다.')
-      } else {
-        const result = await window.photokkumi.saveIllust({ sourceName: snapshot.name, png })
-        if (!result.ok) throw new Error(result.error)
-        if (!result.value) { setStatus('저장을 취소했습니다.'); return false }
-        setOutputFolder(result.value.folderLabel)
-        setIllustDirty(false)
-        setStatus(`일러스트 콜라주 저장 완료 · ${result.value.name}`)
-      }
-      setIllustExport(snapshot)
-      adopted = true
-      return true
-    } finally {
-      if (!adopted) snapshot.bitmap.close()
-    }
-  }
-  const saveIllustFromToolbar = () => run(async () => { await deliverIllustComposition('save') })
-  const copyIllustComposition = () => run(async () => { await deliverIllustComposition('copy') })
-  const copyIllustPrompt = (styleId: IllustStyleId, additional: string) => run(async () => {
-    const result = await window.photokkumi.copyIllustPrompt({ styleId, additional })
-    if (!result.ok) throw new Error(result.error)
-    setStatus('스타일 프롬프트를 복사했습니다.')
-  })
-
-  const importIllustResult = (method: 'file' | 'clipboard') => run(async () => {
-    if (!canImportIllust) return
-    let picture: OpenedPicture | null
-    if (method === 'file') {
-      picture = await openPicture()
-    } else {
-      const result = await window.photokkumi.pasteIllustResult()
-      if (!result.ok) throw new Error(result.error)
-      picture = await decodePicture(result.value)
-    }
-    if (!picture) return
-    let ownedBefore: ImageBitmap | undefined
-    try {
-      let before = illustExport
-      if (!before) {
-        ownedBefore = composeIllustBitmap(illustLayers, illustSize)
-        before = { bitmap: ownedBefore, name: illustName, origin: 'import' }
-      }
-      const after = containIllustResult(picture.bitmap, before.bitmap)
-      const version = { id: crypto.randomUUID(), before, after, name: picture.name, saved: false }
-      setIllustVersions(current => [...current, version])
-      setIllustVersionId(version.id)
-      ownedBefore = undefined
-      setStatus('변환 결과를 불러왔습니다.')
-    } finally {
-      picture.bitmap.close()
-      ownedBefore?.close()
-    }
-  })
-
-  async function saveIllustVersion(version: IllustVersion): Promise<boolean> {
-    const png = await encodePng(await createImageBitmap(version.after))
-    const result = await window.photokkumi.saveIllust({ sourceName: version.before.name, kind: 'result', png })
-    if (!result.ok) throw new Error(result.error)
-    if (!result.value) { setStatus('저장을 취소했습니다.'); return false }
-    setOutputFolder(result.value.folderLabel)
-    setIllustVersions(current => current.map(item => item.id === version.id ? { ...item, saved: true } : item))
-    setStatus(`변환 결과 저장 완료 · ${result.value.name}`)
-    return true
-  }
-
-  const removeIllustVersion = (id: string) => {
-    const remaining = illustVersions.filter(version => version.id !== id)
-    setIllustVersions(remaining)
-    if (illustVersionId === id) setIllustVersionId(remaining.at(-1)?.id ?? null)
-    if (illustTitleSource === id) setIllustTitleSource('composition')
-    removeIllustTitle(id)
-  }
-
-  function removeIllustTitle(key: string) {
-    setIllustTitles(current => {
-      if (!current[key]) return current
-      const next = { ...current }
-      delete next[key]
-      return next
-    })
-  }
-
-  function updateIllustTitle(badge: BadgeConfig) {
-    setIllustTitles(current => ({ ...current, [illustTitleKey]: { ...current[illustTitleKey], badge } }))
-  }
-
-  function openIllustTitle() {
-    if (illustStage === 'bridge' && illustVersion) setIllustTitleSource(illustVersion.id)
-    else if (illustStage === 'layout' && illustLayers.length) setIllustTitleSource('composition')
-    setIllustStage('title')
-  }
-
-  async function deliverIllustTitle(version: IllustVersion | undefined, badge: BadgeConfig, action: 'save' | 'copy'): Promise<boolean> {
-    const ownedSource = !version && illustLayers.length ? composeIllustBitmap(illustLayers, illustSize) : null
-    const source = version?.after ?? ownedSource
-    if (!source) return false
-    try {
-      const png = await encodePng(await composeIllustTitle(source, badge))
-      if (action === 'copy') {
-        const copied = await window.photokkumi.copyImage(png)
-        if (!copied.ok) throw new Error(copied.error)
-        setStatus('타이틀이 적용된 이미지를 클립보드에 복사했습니다.')
-        return true
-      }
-      const result = await window.photokkumi.saveIllust({
-        sourceName: version?.before.name ?? illustName,
-        kind: version ? 'result-title' : 'title',
-        format: illustFinalFormat,
-        png
-      })
-      if (!result.ok) throw new Error(result.error)
-      if (!result.value) { setStatus('저장을 취소했습니다.'); return false }
-      setOutputFolder(result.value.folderLabel)
-      if (version) setIllustVersions(current => current.map(item => item.id === version.id ? { ...item, saved: true } : item))
-      else setIllustDirty(false)
-      const key = version?.id ?? 'composition'
-      setIllustTitles(current => current[key] ? { ...current, [key]: { badge, savedBadge: badge } } : current)
-      setStatus(`최종 이미지 저장 완료 · ${result.value.name}`)
-      return true
-    } finally {
-      ownedSource?.close()
-    }
-  }
-
-  const saveIllustFinal = () => run(async () => { await deliverIllustTitle(illustTitleVersion, illustTitleBadge, 'save') })
-  const copyIllustFinal = () => run(async () => { await deliverIllustTitle(illustTitleVersion, illustTitleBadge, 'copy') })
-
   /** Adds the cutouts as session-only sticker assets and places them in one undo step. */
   async function insertCutouts(items: CutoutItem[], empty: number) {
     if (activeId.current !== THUMB) throw new Error('썸네일 만들기에서만 누끼를 넣을 수 있습니다.')
@@ -2102,10 +1826,7 @@ function App() {
     if (document.querySelector('dialog[open]')) return
     if (mode === 'thumb' && !busy) void saveThumb()
     else if (mode === 'photo' && canSave) void save()
-    else if (mode === 'illust' && !busy) {
-      if (illustTitle && illustHasSource) void saveIllustFinal()
-      else if (illustLayers.length) void saveIllustFromToolbar()
-    }
+    else if (mode === 'illust') studioActions.current.save()
   }
   const copyShortcut = useRef((_repeat: boolean): boolean => false)
   copyShortcut.current = (repeat: boolean) => {
@@ -2117,20 +1838,13 @@ function App() {
       else if (mode === 'maker') makerActions.current.copy()
       else if (mode === 'emoticon') emoticonActions.current.copy()
       else if (mode === 'card') cardActions.current.copy()
-      else if (mode === 'illust' && !busy) {
-        if (illustTitle && illustHasSource) void copyIllustFinal()
-        else if (illustLayers.length) void copyIllustComposition()
-      }
+      else if (mode === 'illust') studioActions.current.copy()
     }
     return true
   }
   const pasteShortcut = useRef((_repeat: boolean): boolean => false)
   pasteShortcut.current = (repeat: boolean) => {
     if (document.querySelector('dialog[open]') || busy || !!pendingPhoto) return false
-    if (mode === 'illust' && illustBridge && canImportIllust) {
-      if (!repeat) void importIllustResult('clipboard')
-      return true
-    }
     if (mode !== 'photo') return false
     if (!repeat) void pastePhotoFromClipboard()
     return true
@@ -2241,7 +1955,7 @@ function App() {
       </>}
     </dialog>
     <dialog ref={cutoutDialog} className="cutout-dialog" aria-labelledby="cutout-title" onCancel={event => { event.preventDefault(); setCutoutOpen(false) }} onClose={() => setCutoutOpen(false)}>
-      {cutoutOpen && <CutoutImport photos={photos} disabled={busy} readPhoto={readCutoutPhoto} openPhotos={openCutoutPhotos} destination={mode === 'illust' ? 'illust' : 'thumb'} onInsert={mode === 'illust' ? insertIllust : insertCutouts} onClose={() => setCutoutOpen(false)} />}
+      {cutoutOpen && <CutoutImport photos={photos} disabled={busy} readPhoto={readCutoutPhoto} openPhotos={openCutoutPhotos} onInsert={insertCutouts} onClose={() => setCutoutOpen(false)} />}
     </dialog>
     <dialog ref={switchDialog} aria-labelledby="switch-title" onCancel={event => { event.preventDefault(); if (!busy) cancelSwitch() }}>
       <h2 id="switch-title">사진을 바꾸기 전 저장</h2>
@@ -2283,22 +1997,7 @@ function App() {
         <button className="toolbar-copy" aria-label={collageOutput.copying ? '복사 중…' : '클립보드 복사'} disabled={!collageOutput.canCopy} onClick={() => collageActions.current.copy()} title={collageOutput.saveLabel === 'GIF로 저장' ? 'GIF는 파일로 저장해 사용하세요' : '합친 사진을 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)'}>{collageOutput.copying ? '복사 중…' : <><span className="label">클립보드 복사</span><span className="label-short">복사</span></>}</button>
         <button className="primary" aria-label={collageOutput.saving ? '저장 중…' : collageOutput.loading ? '사진 준비 중…' : collageOutput.saveLabel} disabled={!collageOutput.canSave} onClick={() => collageActions.current.save()} title="출력 폴더에 저장 (Ctrl+S)">{collageOutput.saving ? '저장 중…' : collageOutput.loading ? '사진 준비 중…' : collageOutput.saveLabel}</button>
       </div>
-      <div className="photo-tools" hidden={mode !== 'illust'}>
-        <button hidden={illustStage !== 'layout'} disabled={busy} onClick={() => setCutoutOpen(true)}>사진 누끼 넣기</button>
-        <div className="toolbar-group" role="group" aria-label="일러스트 작업 단계">
-          <button disabled={busy} aria-pressed={illustStage === 'layout'} onClick={() => setIllustStage('layout')}>배치</button>
-          <button disabled={busy || !illustHasSource} aria-pressed={illustBridge} onClick={() => setIllustStage('bridge')}>변환</button>
-          <button disabled={busy || !illustHasSource} aria-pressed={illustTitle} onClick={openIllustTitle}>타이틀</button>
-        </div>
-        <div className="toolbar-spacer" />
-        {illustTitle ? <>
-          <button className="toolbar-copy" disabled={busy || !illustHasSource} onClick={copyIllustFinal}>클립보드 복사</button>
-          <button className="primary" disabled={busy || !illustHasSource} onClick={saveIllustFinal}>{busy ? '처리 중…' : `최종 ${illustFinalFormat.toUpperCase()} 저장`}</button>
-        </> : <>
-          <button className="toolbar-copy" disabled={busy || !illustLayers.length} onClick={copyIllustComposition}>합성 이미지 복사</button>
-          <button className="primary" disabled={busy || !illustLayers.length} onClick={saveIllustFromToolbar}>{busy ? '처리 중…' : illustBridge ? '합성 PNG 저장' : 'PNG로 저장'}</button>
-        </>}
-      </div>
+      <div className="photo-tools" hidden={mode !== 'illust'} ref={setStudioToolbar} />
       <div className="photo-tools" hidden={mode !== 'maker'}>
         <span className="toolbar-mode">스티커 만들기</span>
         <div className="toolbar-spacer" />
@@ -2543,46 +2242,8 @@ function App() {
       <InfoCardMaker active={mode === 'card'} outputFolder={outputFolder} actionsRef={cardActions} onOutputChange={setCardOutput} onBusyChange={setCardBusy} onSaved={setOutputFolder}
         onStatus={showStatus} onError={showError} />
     </div>
-    <section className="illust-workspace" hidden={mode !== 'illust'} aria-label="일러스트 만들기">
-      <div className="illust-layout" hidden={illustStage !== 'layout'}>
-        <IllustCanvas layers={illustLayers} selectedId={illustSelection} size={illustSize} showTitleArea={illustTitleArea}
-          disabled={busy} onSelect={setIllustSelection} onChange={(id, placement) => changeIllustLayer(id, { placement })} />
-        <fieldset className="illust-tools" disabled={busy}>
-          <label>캔버스 비율 <select value={illustRatio} onChange={event => changeIllustRatio(event.target.value as IllustRatio)}>
-            {ILLUST_RATIOS.map(ratio => <option key={ratio}>{ratio}</option>)}
-          </select></label>
-          <label className="illust-guide"><input type="checkbox" checked={illustTitleArea} onChange={event => setIllustTitleArea(event.target.checked)} /> 타이틀 안전 영역</label>
-          {illustSelected && <>
-            <label>누끼 레이어 <select value={illustSelection ?? ''} onChange={event => setIllustSelection(event.target.value)}>
-              {illustLayers.map(({ id, sourceName }, index) => <option key={id} value={id}>{index + 1}. {sourceName}</option>)}
-            </select></label>
-            <div className="illust-layer-order">
-              <button disabled={illustSelection === illustLayers.at(-1)?.id} onClick={() => moveIllustLayer(1)}>앞으로</button>
-              <button disabled={illustSelection === illustLayers[0]?.id} onClick={() => moveIllustLayer(-1)}>뒤로</button>
-            </div>
-            <button aria-pressed={illustSelected.flipped}
-              onClick={() => changeIllustLayer(illustSelected.id, { flipped: !illustSelected.flipped })}>좌우 반전</button>
-            <label>가장자리 페더링 <select value={illustSelected.feather} onChange={event => changeIllustFeather(Number(event.target.value))}>
-              <option value={0}>없음</option><option value={2}>약하게</option><option value={4}>중간</option><option value={8}>강하게</option>
-            </select></label>
-            <button onClick={removeIllustLayer}>선택 누끼 삭제</button>
-          </>}
-        </fieldset>
-      </div>
-      <div className="illust-bridge-host" hidden={!illustBridge}>
-        <IllustBridge busy={busy} canImport={canImportIllust} versions={illustVersions} selected={illustVersion}
-          onSelect={setIllustVersionId} onCopyPrompt={copyIllustPrompt} onOpen={() => void importIllustResult('file')}
-          onPaste={() => void importIllustResult('clipboard')} onSave={version => void run(async () => { await saveIllustVersion(version) })}
-          onRemove={removeIllustVersion} />
-      </div>
-      {illustTitle && mode === 'illust' && <div className="illust-title-host">
-        <IllustTitleEditor layers={illustLayers} size={illustSize} versions={illustVersions} selected={illustTitleVersion}
-          badge={illustTitleBadge} format={illustFinalFormat} disabled={busy} onSourceChange={setIllustTitleSource}
-          onChange={updateIllustTitle} onFormatChange={setIllustFinalFormat} onError={showError} />
-      </div>}
-      <div className="illust-details" hidden={illustStage !== 'layout'}>{illustRatio} · {illustSize.width} × {illustSize.height} px
-        {illustLayers.length > 0 && (illustDirty ? ' · 수정됨' : ' · 저장됨')}</div>
-    </section>
+    <AiStudio active={mode === 'illust'} toolbar={studioToolbar} photos={photos} readPhoto={readCutoutPhoto} openPhotos={openCutoutPhotos}
+      actionsRef={studioActions} onUnsavedChange={setStudioUnsaved} onSaved={setOutputFolder} onStatus={showStatus} onError={showError} />
     <section className="workspace" hidden={mode === 'gif' || mode === 'maker' || mode === 'emoticon' || mode === 'collage' || mode === 'card' || mode === 'illust'}>
       <div className="canvas-column">
         {mode === 'thumb' ? (photo ? <EditorCanvas key={photo.id} photo={photo} assets={assets.current} scene={scene} disabled={busy} onChange={(id, value) => change(value, id)} selectionTools={editTools}

@@ -30,17 +30,6 @@ function drawIllustBackdrop(context: OffscreenCanvasRenderingContext2D, size: Il
   context.fillRect(0, 0, size.width, size.height)
 }
 
-export function containIllustResult(bitmap: ImageBitmap, size: IllustSize): ImageBitmap {
-  const canvas = new OffscreenCanvas(size.width, size.height)
-  const context = canvas.getContext('2d')!
-  drawIllustBackdrop(context, size)
-  const scale = Math.min(size.width / bitmap.width, size.height / bitmap.height)
-  const width = bitmap.width * scale, height = bitmap.height * scale
-  context.imageSmoothingQuality = 'high'
-  context.drawImage(bitmap, (size.width - width) / 2, (size.height - height) / 2, width, height)
-  return canvas.transferToImageBitmap()
-}
-
 export function composeIllustBitmap(layers: readonly IllustCutout[], size: IllustSize): ImageBitmap {
   const canvas = new OffscreenCanvas(size.width, size.height)
   const context = canvas.getContext('2d')!

@@ -55,7 +55,7 @@ export type IllustSaveRequest = {
   sourceName: string
   png: Uint8Array
 } & (
-  { kind?: 'result'; format?: never }
+  { kind?: 'result'; format?: 'png' | 'jpg' }
   | { kind: 'title' | 'result-title'; format: 'png' | 'jpg' }
 )
 
@@ -63,10 +63,10 @@ export function validIllustSaveRequest(value: unknown): value is IllustSaveReque
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const request = value as Partial<IllustSaveRequest>
   const count = Object.keys(value).length
-  const title = request.kind === 'title' || request.kind === 'result-title'
-  const kindValid = title
-    ? count === 4 && (request.format === 'png' || request.format === 'jpg')
-    : !('format' in request) && ('kind' in request ? request.kind === 'result' && count === 3 : count === 2)
+  const format = request.format === 'png' || request.format === 'jpg'
+  const kindValid = request.kind === 'title' || request.kind === 'result-title' ? count === 4 && format
+    : request.kind === 'result' ? count === 3 && !('format' in request) || count === 4 && format
+      : !('kind' in request) && !('format' in request) && count === 2
   return kindValid && typeof request.sourceName === 'string'
     && request.sourceName.trim().length > 0 && request.sourceName.length <= 512
     && !request.sourceName.includes('/') && !request.sourceName.includes('\\')

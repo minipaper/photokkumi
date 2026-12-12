@@ -1,0 +1,158 @@
+import { describe, expect, it } from 'vitest'
+import { STUDIO_SCENE_IDS, STUDIO_SIZES, STUDIO_STYLE_IDS } from '../src/shared/ai-studio'
+import { flattenQuad, flattenedSize, insetQuad, project, quadHomography, scaleQuad, validQuad, type Quad } from '../src/shared/homography'
+import { validIllustSaveRequest } from '../src/shared/illust-compose'
+import type { Rgba } from '../src/shared/picture-import'
+import { CENTER_CROP, cropWindow, moveCrop, nearestRatio } from '../src/shared/studio-crop'
+import { EDGE_TOLERANCE, OBJECT_MATCH_MIN, blendProduct, edgeShifts, objectMatch, productInPlace, productMask, relightGains, softBlur } from '../src/shared/studio-harmony'
+import { STUDIO_SCENE_LABELS, STUDIO_STYLE_LABELS } from '../src/shared/studio-labels'
+import { SCENE_BASE, podiumFor, productRect } from '../src/shared/studio-scene'
+
+const image = (width: number, height: number, pixel: (x: number, y: number) => readonly number[]): Rgba => {
+  const data = new Uint8ClampedArray(width * height * 4)
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) { const [r, g, b, a = 255] = pixel(x, y); data.set([r, g, b, a], (y * width + x) * 4) }
+  return { data, width, height }
+}
+const at = ({ data, width }: Rgba, x: number, y: number) => [...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 4)]
+
+describe('비율과 자르기', () => {
+  it('가장 적게 잘리는 비율을 고른다', () => {
+    expect(nearestRatio({ width: 3000, height: 4000 })).toBe('3:4')
+    expect(nearestRatio({ width: 1080, height: 1920 })).toBe('3:4')
+    expect(nearestRatio({ width: 1920, height: 1080 })).toBe('4:3')
+    expect(nearestRatio({ width: 1000, height: 1080 })).toBe('1:1')
+  })
+  it('가운데를 자르고 끌면 사진 끝에서 멈춘다', () => {
+    const photo = { width: 2000, height: 1000 }, canvas = { width: 1200, height: 1600 }
+    expect(cropWindow(photo, canvas, CENTER_CROP)).toEqual({ x: 625, y: 0, width: 750, height: 1000 })
+    // 오른쪽으로 끌면 왼쪽이 더 보인다.
+    expect(cropWindow(photo, canvas, moveCrop(photo, canvas, CENTER_CROP, 100, 50)).x).toBeCloseTo(562.5)
+    expect(moveCrop(photo, canvas, CENTER_CROP, 1e5, 0)).toEqual({ x: 0, y: 0.5 })
+  })
+})
+
+describe('모서리 펴기', () => {
+  const quad: Quad = [{ x: 20, y: 10 }, { x: 180, y: 40 }, { x: 170, y: 190 }, { x: 30, y: 150 }]
+  it('단위 사각형의 네 모서리를 정확히 네 점으로 보낸다', () => {
+    const matrix = quadHomography(quad)
+    for (const [[u, v], corner] of [[[0, 0], quad[0]], [[1, 0], quad[1]], [[1, 1], quad[2]], [[0, 1], quad[3]]] as const) {
+      expect(project(matrix, u, v).x).toBeCloseTo(corner.x, 8)
+      expect(project(matrix, u, v).y).toBeCloseTo(corner.y, 8)
+    }
+  })
+  it('원근 변환이라 중심은 대각선의 교점이다(평균 위치가 아니다)', () => {
+    const trapezoid: Quad = [{ x: 40, y: 0 }, { x: 60, y: 0 }, { x: 100, y: 100 }, { x: 0, y: 100 }]
+    const center = project(quadHomography(trapezoid), 0.5, 0.5)
+    expect(center.x).toBeCloseTo(50, 8)
+    expect(center.y).toBeCloseTo(100 / 6, 8)
+  })
+  it('기울어진 면의 네 구역 색이 제자리로 펴진다', () => {
+    const matrix = quadHomography(quad), colors = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]]
+    const photo = image(200, 200, () => [9, 9, 9])
+    for (let v = 0; v < 1; v += 0.002) for (let u = 0; u < 1; u += 0.002) {
+      const p = project(matrix, u, v)
+      photo.data.set(colors[(v < 0.5 ? 0 : 2) + (u < 0.5 ? 0 : 1)], (Math.floor(p.y) * 200 + Math.floor(p.x)) * 4)
+    }
+    const flat = flattenQuad(photo, quad, 100, 100)
+    expect([at(flat, 25, 25), at(flat, 75, 25), at(flat, 25, 75), at(flat, 75, 75)].map(pixel => pixel.slice(0, 3))).toEqual(colors)
+  })
+  it('마주 보는 변의 길이로 비율을 정하고 긴 변을 2000px로 제한한다', () => {
+    expect(flattenedSize([{ x: 0, y: 0 }, { x: 300, y: 0 }, { x: 300, y: 400 }, { x: 0, y: 400 }])).toEqual({ width: 300, height: 400 })
+    expect(flattenedSize(scaleQuad([{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }], 3000, 4000))).toEqual({ width: 1500, height: 2000 })
+  })
+  it('엇갈리거나 한 줄로 선 네 점은 거절한다', () => {
+    expect(insetQuad()[0]).toEqual({ x: 0.12, y: 0.12 })
+    expect(validQuad(insetQuad())).toBe(true)
+    const [a, b, c, d] = insetQuad()
+    expect(validQuad([b, a, c, d])).toBe(false)
+    expect(validQuad([a, a, c, d])).toBe(false)
+    expect(validQuad([a, b, { x: 0.5, y: 0.12 }, d])).toBe(false)
+  })
+})
+
+describe('장면 배치', () => {
+  const canvas = STUDIO_SIZES['3:4'], bottle = { width: 300, height: 900 }
+  it('받침대 장면은 바닥선에 세우고 린넨은 가운데 눕힌다', () => {
+    const standing = productRect(bottle, canvas, 'stone_podium', 'object', 1), lying = productRect(bottle, canvas, 'linen_flatlay', 'flat', 1)
+    expect(standing.y + standing.height).toBeCloseTo(canvas.height * SCENE_BASE)
+    expect(standing.x + standing.width / 2).toBeCloseTo(canvas.width / 2)
+    expect(lying.y + lying.height / 2).toBeCloseTo(canvas.height / 2)
+  })
+  it.each(Object.entries(STUDIO_SIZES))('가장 크게 해도 %s 캔버스 안에 들어온다', (_ratio, size) => {
+    for (const scene of STUDIO_SCENE_IDS) for (const product of [bottle, { width: 900, height: 200 }]) {
+      const rect = productRect(product, size, scene, 'object', 1.4)
+      expect(rect.x).toBeGreaterThanOrEqual(0)
+      expect(rect.y).toBeGreaterThanOrEqual(0)
+      expect(rect.width / rect.height).toBeCloseTo(product.width / product.height)
+    }
+  })
+  it('받침대 너비는 제품 너비를 따라가고 캔버스를 넘지 않는다', () => {
+    const podium = (width: number) => podiumFor({ x: 0, y: 0, width, height: 300 }, canvas)
+    expect(podium(400).rx).toBeGreaterThan(podium(300).rx)
+    expect(podium(300).rx * 2).toBeGreaterThan(300)
+    expect(podium(700).rx * 2).toBeLessThan(canvas.width)
+  })
+})
+
+describe('원본 제품 되돌리기', () => {
+  const W = 200, H = 240, rect = { x: 50, y: 60, width: 100, height: 120 }
+  const inside = (x: number, y: number) => x >= 50 && x < 150 && y >= 60 && y < 180
+  const label = (x: number, y: number) => ((x * 7 + y * 13) % 23 < 9 ? [40, 60, 90] : [210, 190, 160])
+  const product = image(W, H, (x, y) => inside(x, y) ? [...label(x, y), 255] : [0, 0, 0, 0])
+  const scene = (dx = 0, tint = [1, 1, 1], plain = false) => image(W, H, (x, y) => inside(x - dx, y) ? (plain ? [225, 225, 225] : label(x - dx, y)).map((value, c) => value * tint[c]) : [120, 110, 100])
+
+  it('흐리기는 평균 밝기를 지킨다', () => {
+    const flat = softBlur(new Float32Array(400).fill(7), 20, 20, 1, 3)
+    expect(Math.max(...flat)).toBeCloseTo(7)
+    expect(Math.min(...flat)).toBeCloseTo(7)
+  })
+  it('마스크는 가장자리를 안쪽으로 줄이고 부드럽게 한다', () => {
+    const mask = productMask(product), edge = (x: number) => mask[120 * W + x]
+    expect(edge(49)).toBeLessThan(0.1)
+    expect(edge(51)).toBeGreaterThan(edge(50))
+    expect(edge(100)).toBeCloseTo(1)
+  })
+  it('AI의 은은한 빛은 옮기되 변화 폭을 제한하고 무늬는 원본을 지킨다', () => {
+    const gains = relightGains(scene(0, [1, 0.8, 0.6]), product, 'object'), middle = (120 * W + 100) * 3
+    expect(gains[middle]).toBeCloseTo(1, 1)
+    expect(gains[middle + 2]).toBeLessThan(0.75)
+    expect(relightGains(image(W, H, () => [0, 0, 0]), product, 'object').reduce((low, value) => Math.min(low, value))).toBeGreaterThanOrEqual(1 - 0.45 * 0.75 - 1e-6)
+    const out = scene(0, [1, 1, 1], true)
+    blendProduct(out, product, productMask(product), new Float32Array(W * H * 3).fill(1), W, H)
+    expect(at(out, 100, 120)).toEqual(at(product, 100, 120))
+    expect(at(out, 10, 10)).toEqual([120, 110, 100, 255])
+  })
+  it('물건은 무늬가 제자리일 때만 통과한다', () => {
+    expect(objectMatch(scene(0, [0.9, 0.85, 0.8]), product)).toBeGreaterThan(OBJECT_MATCH_MIN)
+    expect(objectMatch(scene(4), product)).toBeLessThan(OBJECT_MATCH_MIN)
+    expect(productInPlace(scene(), product, rect, 'object')).toBe(true)
+    expect(productInPlace(scene(4), product, rect, 'object')).toBe(false)
+  })
+  it('무늬 없는 물건은 윤곽으로 판단한다', () => {
+    const plain = image(W, H, (x, y) => inside(x, y) ? [220, 220, 220, 255] : [0, 0, 0, 0])
+    expect(objectMatch(scene(0, [1, 1, 1], true), plain)).toBeNull()
+    expect(productInPlace(scene(0, [1, 1, 1], true), plain, rect, 'object')).toBe(true)
+    expect(productInPlace(scene(5, [1, 1, 1], true), plain, rect, 'object')).toBe(false)
+  })
+  it('책·상자는 안쪽 글자가 사라져도 네 변이 맞으면 통과하고, 밀리거나 변이 없으면 거절한다', () => {
+    expect(productInPlace(scene(0, [1, 1, 1], true), product, rect, 'flat')).toBe(true)
+    expect(Math.abs(edgeShifts(scene(4, [1, 1, 1], true), rect).left)).toBeGreaterThan(EDGE_TOLERANCE)
+    expect(productInPlace(scene(4, [1, 1, 1], true), product, rect, 'flat')).toBe(false)
+    expect(productInPlace(image(W, H, () => [200, 200, 200]), product, rect, 'flat')).toBe(false)
+  })
+})
+
+describe('이름과 저장 요청', () => {
+  it('화풍·배경마다 서로 다른 한국어 이름이 있다', () => {
+    expect(new Set(STUDIO_STYLE_IDS.map(id => STUDIO_STYLE_LABELS[id])).size).toBe(15)
+    expect(new Set(STUDIO_SCENE_IDS.map(id => STUDIO_SCENE_LABELS[id])).size).toBe(7)
+  })
+  it('타이틀 없는 결과도 PNG·JPG를 고를 수 있고 다른 형식은 거절한다', () => {
+    const request = { sourceName: 'a.jpg', kind: 'result', png: new Uint8Array(1) }
+    expect(validIllustSaveRequest(request)).toBe(true)
+    expect(validIllustSaveRequest({ ...request, format: 'jpg' })).toBe(true)
+    expect(validIllustSaveRequest({ ...request, format: 'webp' })).toBe(false)
+    expect(validIllustSaveRequest({ ...request, kind: 'title' })).toBe(false)
+    expect(validIllustSaveRequest({ sourceName: 'a.jpg', png: new Uint8Array(1), format: 'jpg' })).toBe(false)
+  })
+})

@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -127,7 +128,10 @@ describe('엔진 실행', () => {
   })
   it('explains a blocked program', async () => {
     const engine = await scripted('not a program', false)
-    if (process.platform !== 'win32') await chmod(join(fixture.directory, 'ai-studio', 'engine', 'engine.mjs'), 0o600)
+    const file = join(fixture.directory, 'ai-studio', 'engine', 'engine.mjs')
+    // Windows has no execute bit: deny "execute" to everyone, as a security policy would. (A broken file is another error there.)
+    if (process.platform === 'win32') execFileSync('icacls', [file, '/deny', '*S-1-1-0:(X)'])
+    else await chmod(file, 0o600)
     await expect(engine.run(request())).rejects.toThrow(/Windows 보안/)
   })
 })

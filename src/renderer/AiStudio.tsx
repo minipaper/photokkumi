@@ -6,7 +6,7 @@ import { defaultBadge, hasBadgeText, type BadgeConfig } from '../shared/illust-b
 import { ILLUST_RATIOS, ILLUST_SIZES, initialIllustPlacement, resizeIllustPlacement, spreadIllustPlacements } from '../shared/illust-compose'
 import type { PhotoInfo } from '../shared/model'
 import { CENTER_CROP, nearestRatio, type StudioCrop } from '../shared/studio-crop'
-import { STUDIO_MAX_ATTEMPTS } from '../shared/studio-harmony'
+import { STUDIO_MAX_ATTEMPTS, solidProduct } from '../shared/studio-harmony'
 import { STUDIO_COLOR_OPTIONS, STUDIO_SCENES, STUDIO_STYLES } from '../shared/studio-prompts'
 import { PRODUCT_SCALE, defaultScene, type StudioSubject } from '../shared/studio-scene'
 import { CutoutImport, type CutoutItem } from './CutoutImport'
@@ -24,6 +24,8 @@ type Tab = 'draw' | 'product'
 const RESULT_LIMIT = 8
 const LAYER_LIMIT = 8
 const HISTORY_LIMIT = 40
+/** Merged scenes are sometimes painted with a thin paper edge; this share of each side is cut away. */
+const COLLAGE_TRIM = 0.03
 const TABS = [{ id: 'draw', label: '그림으로 바꾸기' }, { id: 'product', label: '제품 스튜디오' }] as const
 const INPUTS = [{ id: 'photo', label: '사진 한 장' }, { id: 'collage', label: '여러 장' }] as const
 const SUBJECTS = [{ id: 'object', label: '물건' }, { id: 'flat', label: '책·상자' }] as const
@@ -218,7 +220,9 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
   }, [photos, busy])
   async function takeProduct(items: CutoutItem[]) {
     if (!items[0]) return
-    changeSlot({ name: safeName(items[0].photoName), bitmap: await rgbaBitmap(items[0].image, 'premultiply') })
+    const product = solidProduct(items[0].image)
+    if (!product) throw new Error('제품이 거의 남지 않았습니다. 영역을 다시 지정하거나 마스크를 보정하세요.')
+    changeSlot({ name: safeName(items[0].photoName), bitmap: await rgbaBitmap(product, 'premultiply') })
     setDialog(null); onError('')
   }
 
@@ -244,7 +248,7 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
         setRunning({ attempt })
         const drawn = own(await engine.run({ job, ratio, seed: Math.floor(Math.random() * 0x7fffffff), png }))
         if (signal.aborted) return
-        image = tab === 'product' ? await composeProduct(drawn, slot.bitmap!, setup, subject, size, signal) : resized(drawn, size)
+        image = tab === 'product' ? await composeProduct(drawn, slot.bitmap!, setup, subject, size, signal) : resized(drawn, size, input === 'collage' ? COLLAGE_TRIM : 0)
       }
       if (image) own(image)
       if (signal.aborted) return

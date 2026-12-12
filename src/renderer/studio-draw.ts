@@ -26,7 +26,9 @@ export function boundedPhoto(bitmap: ImageBitmap): ImageBitmap {
   if (scale >= 1) return bitmap
   try { return resized(bitmap, { width: Math.round(bitmap.width * scale), height: Math.round(bitmap.height * scale) }) } finally { bitmap.close() }
 }
-export const resized = (bitmap: ImageBitmap, size: IllustSize) => paint(size, context => context.drawImage(bitmap, 0, 0, size.width, size.height))
+/** `trim`: share of every side left out. */
+export const resized = (bitmap: ImageBitmap, size: IllustSize, trim = 0) => paint(size, context =>
+  context.drawImage(bitmap, bitmap.width * trim, bitmap.height * trim, bitmap.width * (1 - trim * 2), bitmap.height * (1 - trim * 2), 0, 0, size.width, size.height))
 
 export function drawPhoto(context: Context, photo: ImageBitmap, crop: StudioCrop, size: IllustSize) {
   const from = cropWindow(photo, size, crop)

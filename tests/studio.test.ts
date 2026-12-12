@@ -4,7 +4,7 @@ import { flattenQuad, flattenedSize, insetQuad, project, quadHomography, scaleQu
 import { ILLUST_SIZES, spreadIllustPlacements, validIllustSaveRequest } from '../src/shared/illust-compose'
 import type { Rgba } from '../src/shared/picture-import'
 import { CENTER_CROP, cropWindow, moveCrop, nearestRatio } from '../src/shared/studio-crop'
-import { EDGE_TOLERANCE, OBJECT_MATCH_MIN, blendProduct, edgeShifts, flatGuides, objectMatch, productInPlace, productMask, relightGains, softBlur } from '../src/shared/studio-harmony'
+import { EDGE_TOLERANCE, OBJECT_MATCH_MIN, blendProduct, edgeShifts, flatGuides, objectMatch, productInPlace, productMask, relightGains, softBlur, solidProduct } from '../src/shared/studio-harmony'
 import { SCENE_BASE, podiumFor, productRect } from '../src/shared/studio-scene'
 
 const image = (width: number, height: number, pixel: (x: number, y: number) => readonly number[]): Rgba => {
@@ -104,6 +104,13 @@ describe('원본 제품 되돌리기', () => {
     const flat = softBlur(new Float32Array(400).fill(7), 20, 20, 1, 3)
     expect(Math.max(...flat)).toBeCloseTo(7)
     expect(Math.min(...flat)).toBeCloseTo(7)
+  })
+  it('누끼 둘레의 흐린 얼룩을 지우고 실제 제품 크기로 자른다', () => {
+    const hazy = image(W, H, (x, y) => inside(x, y) ? [200, 100, 50, 255] : y < 230 ? [120, 120, 120, 30] : [0, 0, 0, 0])
+    const solid = solidProduct(hazy)!
+    expect([solid.width, solid.height]).toEqual([102, 122])
+    expect(at(solid, 0, 0)[3]).toBe(0); expect(at(solid, 1, 1)).toEqual([200, 100, 50, 255])
+    expect(solidProduct(image(W, H, () => [10, 10, 10, 40]))).toBeNull()
   })
   it('마스크는 가장자리를 안쪽으로 줄이고 부드럽게 한다', () => {
     const mask = productMask(product), edge = (x: number) => mask[120 * W + x]

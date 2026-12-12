@@ -55,6 +55,26 @@ export function softBlur(input: Float32Array, width: number, height: number, cha
 
 export const alphaPlane = ({ data }: Rgba) => { const alpha = new Uint8ClampedArray(data.length / 4); for (let i = 0; i < alpha.length; i++) alpha[i] = data[i * 4 + 3]; return alpha }
 
+const HAZE = 48
+/** The product without the faint haze a cutout can leave around it, trimmed to what is really there, so it stands on the surface and not on the haze. */
+export function solidProduct({ data, width, height }: Rgba): Rgba | null {
+  const alpha = (i: number) => Math.max(0, (data[i * 4 + 3] - HAZE) * 255 / (255 - HAZE))
+  let left = width, right = -1, top = height, bottom = -1
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (alpha(y * width + x) > 127) {
+    left = Math.min(left, x); right = Math.max(right, x); top = Math.min(top, y); bottom = Math.max(bottom, y)
+  }
+  if (right < 0) return null
+  // One pixel of soft edge is kept on every side.
+  left = Math.max(0, left - 1); top = Math.max(0, top - 1); right = Math.min(width - 1, right + 1); bottom = Math.min(height - 1, bottom + 1)
+  const out = { data: new Uint8ClampedArray((right - left + 1) * (bottom - top + 1) * 4), width: right - left + 1, height: bottom - top + 1 }
+  for (let y = 0; y < out.height; y++) for (let x = 0; x < out.width; x++) {
+    const from = (y + top) * width + x + left, to = (y * out.width + x) * 4
+    out.data.set(data.subarray(from * 4, from * 4 + 3), to)
+    out.data[to + 3] = alpha(from)
+  }
+  return out
+}
+
 /** Product opacity (0~1) pulled in by `erode` px and softened, so no old background shows at the edge. */
 export function productMask(product: Rgba, scale = 1): Float32Array {
   const { width, height } = product

@@ -92,7 +92,7 @@ const SCENE_PRESETS: Record<StudioSceneId, { label: string; topDown?: boolean; t
     label: '나무 받침대',
     text: subject => `${SKETCH} a photorealistic minimal set: the flat disc under the ${subject} becomes a round light oak wood podium in the same place, ${PODIUM_LIGHT}`
   },
-  white_studio: { label: '흰 스튜디오', text: () => `${PLAIN} a clean seamless white studio sweep, soft diffused softbox light and a soft natural shadow.` },
+  white_studio: { label: '흰 스튜디오', text: subject => `${PLAIN} an empty seamless white studio sweep: only the ${subject} in soft diffused softbox light with a soft natural shadow, nothing else beside it.` },
   dark_gloss: {
     label: '검은 유광',
     text: subject => `${PLAIN} an empty luxury dark charcoal studio: only the ${subject} on a glossy black surface with its soft reflection straight below it, warm golden rim light and a soft glow behind, nothing else beside it.`

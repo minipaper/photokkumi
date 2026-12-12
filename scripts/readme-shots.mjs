@@ -14,12 +14,12 @@ const ROOT = process.cwd(), OUT = resolve(ROOT, 'docs/images-raw'), W = 1280, H 
 if (process.argv.includes('--illust')) {
   const shots = await mkdtemp(join(tmpdir(), 'pk-readme-illust-'))
   try {
-    const result = spawnSync('playwright', ['test', 'tests/e2e/cutout.spec.ts', '--project=native', '--grep', '일러스트'], {
-      stdio: 'inherit', env: { ...process.env, PHOTOKKUMI_CUTOUT_SHOTS: shots }
+    const result = spawnSync('playwright', ['test', 'tests/e2e/ai-studio.spec.ts', '--project=native', '--grep', '760×580'], {
+      stdio: 'inherit', env: { ...process.env, PHOTOKKUMI_STUDIO_SHOTS: shots, PHOTOKKUMI_STUDIO_PHOTOS: process.env.PHOTOKKUMI_SHOT_CACHE ?? '' }
     })
     if (result.error) throw result.error
-    if (result.status !== 0) throw new Error('일러스트 콜라주 스크린샷 캡처에 실패했습니다.')
-    await copyFile(join(shots, 'illust.png'), resolve(ROOT, 'docs/images/illust.png'))
+    if (result.status !== 0) throw new Error('AI 변환 스크린샷 캡처에 실패했습니다.')
+    await copyFile(join(shots, 'draw-title-1180x820.png'), resolve(ROOT, 'docs/images/illust.png'))
   } finally { await rm(shots, { recursive: true, force: true }) }
   process.exit(0)
 }

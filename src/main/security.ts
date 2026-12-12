@@ -23,11 +23,12 @@ const EMOTICON_TYPES: Record<string, string> = { '.json': 'application/json', '.
  */
 export const SCRIPT_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'"
 /** MIME type for a file served from the renderer bundle; fonts only from /fonts/, the face model only from /models/,
- * bundled emoticons only from /emoticons/, WebAssembly only from the build's /assets/. null = refuse. */
+ * bundled emoticons only from /emoticons/, AI 변환 previews only from /studio/, WebAssembly only from the build's /assets/. null = refuse. */
 export function bundleFileType(pathname: string, extension: string): string | null {
   if (BUNDLE_TYPES[extension]) return BUNDLE_TYPES[extension]
   if (pathname.startsWith('/fonts/')) return FONT_TYPES[extension] ?? null
   if (pathname.startsWith('/emoticons/')) return EMOTICON_TYPES[extension] ?? null
+  if (pathname.startsWith('/studio/') && extension === '.webp') return 'image/webp'
   if (pathname.startsWith('/models/') && extension === '.onnx') return 'application/octet-stream'
   if (pathname.startsWith('/assets/') && extension === '.wasm') return 'application/wasm'
   return null

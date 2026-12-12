@@ -184,6 +184,18 @@ export function edgeShifts(scene: Rgba, product: Rgba, rect: SceneRect) {
   }
 }
 
+/** Canvas lines that bring the AI's copy of a flat product back to its place: `from` in the scene lands on `to`. null when a side was not found. */
+export function flatGuides(scene: Rgba, product: Rgba, rect: SceneRect): { x: GuideLines; y: GuideLines } | null {
+  const { left, right, top, bottom } = edgeShifts(scene, product, rect), long = Math.max(rect.width, rect.height)
+  if (![left, right, top, bottom].every(Number.isFinite)) return null
+  const guide = (size: number, start: number, end: number, first: number, last: number): GuideLines => {
+    const to = [0, Math.round(start), Math.round(end), size]
+    return { to, from: [0, start + first * long, end + last * long, size] }
+  }
+  return { x: guide(scene.width, rect.x, rect.x + rect.width, left, right), y: guide(scene.height, rect.y, rect.y + rect.height, top, bottom) }
+}
+export interface GuideLines { from: number[]; to: number[] }
+
 /** Distance (share of the product's long side) by which a plain product's outline has to slide to fit the scene best. */
 export function outlineShift(scene: Rgba, product: Rgba, rect: SceneRect): number {
   const { width, height } = scene, long = Math.max(rect.width, rect.height), reach = Math.ceil(long * EDGE_SEARCH)
@@ -205,9 +217,7 @@ export function outlineShift(scene: Rgba, product: Rgba, rect: SceneRect): numbe
 }
 
 /** Whether the AI kept the product where it was, so the original pixels can be laid over it without a double edge. */
-export function productInPlace(scene: Rgba, product: Rgba, rect: SceneRect, subject: StudioSubject): boolean {
-  // Covers may lose their small print in the AI picture, so a flat product is judged by its four sides only.
-  if (subject === 'flat') return Object.values(edgeShifts(scene, product, rect)).every(shift => Math.abs(shift) <= EDGE_TOLERANCE)
+export function productInPlace(scene: Rgba, product: Rgba, rect: SceneRect): boolean {
   const match = objectMatch(scene, product)
   return match === null ? outlineShift(scene, product, rect) <= EDGE_TOLERANCE : match >= OBJECT_MATCH_MIN
 }

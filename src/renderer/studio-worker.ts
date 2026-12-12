@@ -2,7 +2,7 @@
 import type { Rgba } from '../shared/picture-import'
 import { flattenQuad, scaleQuad, type Quad } from '../shared/homography'
 import type { SceneRect, StudioSubject } from '../shared/studio-scene'
-import { blendProduct, productInPlace, productMask, relightGains } from '../shared/studio-harmony'
+import { blendProduct, flatGuides, productInPlace, productMask, relightGains } from '../shared/studio-harmony'
 
 export type StudioWorkerRequest =
   | { kind: 'flatten'; photo: ImageBitmap; quad: Quad; size: { width: number; height: number } }
@@ -32,13 +32,30 @@ function flatten(photo: ImageBitmap, quad: Quad, size: { width: number; height: 
   return flattenQuad(source, scaleQuad(local, w / width, h / height), size.width, size.height)
 }
 
+function slide(scene: ImageBitmap, { x, y }: NonNullable<ReturnType<typeof flatGuides>>) {
+  const canvas = new OffscreenCanvas(scene.width, scene.height), context = canvas.getContext('2d')!
+  context.imageSmoothingQuality = 'high'
+  for (let row = 0; row < 3; row++) for (let column = 0; column < 3; column++) {
+    context.drawImage(scene, x.from[column], y.from[row], x.from[column + 1] - x.from[column], y.from[row + 1] - y.from[row],
+      x.to[column], y.to[row], x.to[column + 1] - x.to[column], y.to[row + 1] - y.to[row])
+  }
+  return canvas
+}
+
 function compose({ scene, product, rect, subject, size }: Extract<StudioWorkerRequest, { kind: 'compose' }>): Rgba | null {
   const place = (k: number) => (context: OffscreenCanvasRenderingContext2D) => context.drawImage(product, rect.x * k, rect.y * k, rect.width * k, rect.height * k)
-  const generated = pixels(scene.width, scene.height, context => context.drawImage(scene, 0, 0))
+  let generated = pixels(scene.width, scene.height, context => context.drawImage(scene, 0, 0))
   const placed = pixels(scene.width, scene.height, place(1))
-  if (!productInPlace(generated, placed, rect, subject)) return null
   const scale = size.width / scene.width
-  const final = pixels(size.width, size.height, context => context.drawImage(scene, 0, 0, size.width, size.height))
+  let source: ImageBitmap | OffscreenCanvas = scene
+  if (subject === 'flat') {
+    // Covers may lose their small print in the AI picture, so only the four sides count. A small slip is undone by sliding the scene under the cover.
+    const guides = flatGuides(generated, placed, rect)
+    if (!guides) return null
+    source = slide(scene, guides)
+    generated = pixels(scene.width, scene.height, context => context.drawImage(source, 0, 0))
+  } else if (!productInPlace(generated, placed, rect)) return null
+  const final = pixels(size.width, size.height, context => context.drawImage(source, 0, 0, size.width, size.height))
   const original = pixels(size.width, size.height, place(scale))
   blendProduct(final, original, productMask(original, scale), relightGains(generated, placed, subject), scene.width, scene.height)
   return final

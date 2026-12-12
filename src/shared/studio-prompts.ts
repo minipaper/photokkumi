@@ -4,7 +4,7 @@ import { STUDIO_COLORS, STUDIO_SCENE_IDS, STUDIO_STYLE_IDS, type StudioColor, ty
 const STYLE_PRESETS: Record<StudioStyleId, { label: string; direction: string; photo?: string }> = {
   travel_poster: {
     label: '여행 포스터',
-    direction: 'Single continuous borderless hand-drawn travel poster illustration with crisp ink outlines and warm cel-shaded watercolor tones, in the spirit of vintage Korean travel posters, full-bleed, artwork extends past every edge, no paper margin.'
+    direction: 'Hand-drawn travel illustration with crisp ink outlines and warm cel-shaded watercolor tones in a nostalgic retro palette. The painted scene continues past all four edges of the image.'
   },
   watercolor: {
     label: '수채화',
@@ -42,7 +42,7 @@ const STYLE_PRESETS: Record<StudioStyleId, { label: string; direction: string; p
   },
   retro_risograph: {
     label: '레트로 리소',
-    direction: 'Single continuous borderless vintage risograph print illustration with subtle halftone grain, warm layered soy-ink overprints and charming editorial colors, full-bleed, artwork extends past every edge, no paper margin.'
+    direction: 'Retro risograph-style illustration with subtle halftone grain, warm layered soy-ink overprints and charming editorial colors. The printed scene continues past all four edges of the image.'
   },
   webtoon: {
     label: '웹툰',
@@ -68,7 +68,7 @@ const STYLE_PRESETS: Record<StudioStyleId, { label: string; direction: string; p
 
 const PHOTO_RULES = 'Redraw this entire photo in this style. Keep the exact same composition, framing, people, faces, expressions, clothing and objects in their original positions and natural colors. '
   + 'The artwork fills the whole canvas edge to edge. No frames, no borders, no added text or letters.'
-const COLLAGE_RULES = 'No comic panels, no rectangular frames, no black box borders, no grid lines, no text or letters. '
+const COLLAGE_RULES = 'The painting covers the whole canvas to all four edges. No comic panels, no rectangular frames, no black box borders, no grid lines, no text or letters. '
   + 'Preserve every person\'s face, clothing and pose and every landmark in their exact positions, '
   + 'while dissolving all photo edges seamlessly into one continuous landscape of soft open sky, gentle clouds and natural scenery.'
 

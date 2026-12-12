@@ -125,7 +125,7 @@ export async function saveCollageOutput(ctx: OutputSaveContext, request: Collage
 export async function saveIllustOutput(ctx: OutputSaveContext, request: IllustSaveRequest): Promise<SaveReceipt | null> {
   const info = inspectImage(request.png, 'photo', true)
   if (!validIllustOutputSize(info.width, info.height)) {
-    throw new Error('일러스트 콜라주 크기는 1200 × 1600, 1600 × 1600, 1600 × 1200 중 하나여야 합니다.')
+    throw new Error('그림 크기는 1200 × 1600, 1600 × 1600, 1600 × 1200 중 하나여야 합니다.')
   }
   const decoded = nativeImage.createFromBuffer(Buffer.from(request.png))
   const size = decoded.getSize()
@@ -133,7 +133,7 @@ export async function saveIllustOutput(ctx: OutputSaveContext, request: IllustSa
   const extension = request.format === 'jpg' ? '.jpg' : '.png'
   const encoded = extension === '.jpg' ? decoded.toJPEG(100) : decoded.toPNG()
   if (!encoded.length || encoded.length > MAX_OUTPUT_BYTES) throw new Error('저장 이미지가 너무 큽니다.')
-  const directory = await resolveTargetDirectory(ctx, '일러스트 콜라주를 저장할 폴더')
+  const directory = await resolveTargetDirectory(ctx, '그림을 저장할 폴더')
   if (!directory) return null
   try {
     const target = await realpath(directory)
@@ -145,7 +145,7 @@ export async function saveIllustOutput(ctx: OutputSaveContext, request: IllustSa
     return { name, folderLabel: target }
   } catch (error) {
     if (error instanceof SaveCleanupError) throw error
-    throw new Error('일러스트 콜라주를 저장하지 못했습니다. 폴더 권한·여유 공간을 확인하세요.', { cause: error })
+    throw new Error('그림을 저장하지 못했습니다. 폴더 권한·여유 공간을 확인하세요.', { cause: error })
   }
 }
 

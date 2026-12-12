@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { STUDIO_SCENE_IDS, STUDIO_SIZES } from '../src/shared/ai-studio'
 import { flattenQuad, flattenedSize, insetQuad, project, quadHomography, scaleQuad, validQuad, type Quad } from '../src/shared/homography'
-import { validIllustSaveRequest } from '../src/shared/illust-compose'
+import { ILLUST_SIZES, spreadIllustPlacements, validIllustSaveRequest } from '../src/shared/illust-compose'
 import type { Rgba } from '../src/shared/picture-import'
 import { CENTER_CROP, cropWindow, moveCrop, nearestRatio } from '../src/shared/studio-crop'
-import { EDGE_TOLERANCE, OBJECT_MATCH_MIN, blendProduct, edgeShifts, objectMatch, productInPlace, productMask, relightGains, softBlur } from '../src/shared/studio-harmony'
+import { EDGE_TOLERANCE, OBJECT_MATCH_MIN, blendProduct, edgeShifts, flatGuides, objectMatch, productInPlace, productMask, relightGains, softBlur } from '../src/shared/studio-harmony'
 import { SCENE_BASE, podiumFor, productRect } from '../src/shared/studio-scene'
 
 const image = (width: number, height: number, pixel: (x: number, y: number) => readonly number[]): Rgba => {
@@ -124,28 +124,33 @@ describe('원본 제품 되돌리기', () => {
   it('물건은 무늬가 제자리일 때만 통과한다', () => {
     expect(objectMatch(scene(0, [0.9, 0.85, 0.8]), product)).toBeGreaterThan(OBJECT_MATCH_MIN)
     expect(objectMatch(scene(4), product)).toBeLessThan(OBJECT_MATCH_MIN)
-    expect(productInPlace(scene(), product, rect, 'object')).toBe(true)
-    expect(productInPlace(scene(4), product, rect, 'object')).toBe(false)
+    expect(productInPlace(scene(), product, rect)).toBe(true)
+    expect(productInPlace(scene(4), product, rect)).toBe(false)
   })
   it('무늬 없는 물건은 윤곽으로 판단한다', () => {
     const plain = image(W, H, (x, y) => inside(x, y) ? [220, 220, 220, 255] : [0, 0, 0, 0])
     expect(objectMatch(scene(0, [1, 1, 1], true), plain)).toBeNull()
-    expect(productInPlace(scene(0, [1, 1, 1], true), plain, rect, 'object')).toBe(true)
-    expect(productInPlace(scene(5, [1, 1, 1], true), plain, rect, 'object')).toBe(false)
+    expect(productInPlace(scene(0, [1, 1, 1], true), plain, rect)).toBe(true)
+    expect(productInPlace(scene(5, [1, 1, 1], true), plain, rect)).toBe(false)
   })
-  it('책·상자는 안쪽 글자가 사라져도 네 변이 맞으면 통과하고, 밀리거나 변이 없으면 거절한다', () => {
-    expect(productInPlace(scene(0, [1, 1, 1], true), product, rect, 'flat')).toBe(true)
+  it('책·상자는 안쪽 글자가 사라져도 네 변으로 맞추고, 밀린 만큼 되돌리며, 변이 없으면 거절한다', () => {
+    const guides = flatGuides(scene(0, [1, 1, 1], true), product, rect)!
+    expect(guides.x.to).toEqual([0, 50, 150, W]); expect(guides.x.from).toEqual([0, 50, 150, W])
     expect(Math.abs(edgeShifts(scene(4, [1, 1, 1], true), product, rect).left)).toBeGreaterThan(EDGE_TOLERANCE)
-    expect(productInPlace(scene(4, [1, 1, 1], true), product, rect, 'flat')).toBe(false)
-    expect(productInPlace(image(W, H, () => [200, 200, 200]), product, rect, 'flat')).toBe(false)
+    // A slip is undone: what the AI drew at 54~154 lands back on 50~150.
+    const moved = flatGuides(scene(4, [1, 1, 1], true), product, rect)!
+    expect(moved.x.to).toEqual([0, 50, 150, W])
+    expect(moved.x.from.map(Math.round)).toEqual([0, 54, 154, W]); expect(moved.y.from.map(Math.round)).toEqual([0, 60, 180, H])
+    expect(flatGuides(image(W, H, () => [200, 200, 200]), product, rect)).toBeNull()
   })
   it('표지에 인쇄된 진한 테두리는 밀린 변으로 보지 않는다', () => {
     // 배경과 비슷한 바깥 여백 안쪽 5px에 진한 테두리가 있는 표지
     const cover = (x: number, y: number) => x < 55 || x >= 145 || y < 65 || y >= 175 ? [140, 130, 120] : [20, 30, 60]
     const framed = image(W, H, (x, y) => inside(x, y) ? [...cover(x, y), 255] : [0, 0, 0, 0])
     const drawn = (dx: number) => image(W, H, (x, y) => inside(x - dx, y) ? cover(x - dx, y) : [120, 110, 100])
-    expect(productInPlace(drawn(0), framed, rect, 'flat')).toBe(true)
-    expect(productInPlace(drawn(5), framed, rect, 'flat')).toBe(false)
+    expect(flatGuides(drawn(0), framed, rect)!.x.from).toEqual([0, 50, 150, W])
+    // Moved by exactly the width of that margin it cannot be told apart, so it is drawn again instead.
+    expect(flatGuides(drawn(5), framed, rect)).toBeNull()
   })
 })
 
@@ -157,5 +162,21 @@ describe('저장 요청', () => {
     expect(validIllustSaveRequest({ ...request, format: 'webp' })).toBe(false)
     expect(validIllustSaveRequest({ ...request, kind: 'title' })).toBe(false)
     expect(validIllustSaveRequest({ sourceName: 'a.jpg', png: new Uint8Array(1), format: 'jpg' })).toBe(false)
+  })
+})
+
+describe('누끼 첫 배치', () => {
+  const sources = Array.from({ length: 8 }, (_, i) => ({ width: 400 + i * 90, height: 700 - i * 60 }))
+  it.each(Object.values(ILLUST_SIZES))('$width×$height에 1~8개가 캔버스 안에서 겹치지 않고 비율을 지킨다', canvas => {
+    for (let count = 1; count <= 8; count++) {
+      const list = spreadIllustPlacements(sources.slice(0, count), canvas)
+      expect(list).toHaveLength(count)
+      list.forEach((item, i) => {
+        expect(item.width / item.height).toBeCloseTo(sources[i].width / sources[i].height)
+        expect(item.x - item.width / 2).toBeGreaterThanOrEqual(-canvas.width * 0.04); expect(item.x + item.width / 2).toBeLessThanOrEqual(canvas.width * 1.04)
+        expect(item.y - item.height / 2).toBeGreaterThanOrEqual(0); expect(item.y + item.height / 2).toBeLessThanOrEqual(canvas.height)
+        for (const other of list.slice(i + 1)) expect(Math.abs(item.x - other.x) >= (item.width + other.width) / 2 - 1 || Math.abs(item.y - other.y) >= (item.height + other.height) / 2 - 1).toBe(true)
+      })
+    }
   })
 })

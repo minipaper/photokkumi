@@ -280,7 +280,7 @@ test('온디맨드 AI 모델 다운로드·AI 지우개·AI 배경 제거(투명
   await page.getByRole('button', { name: /저장 설정/ }).click()
 
   // 3. AI 탭 → SHA-256 변조 파일 거부 확인 후 정상 다운로드
-  await page.getByRole('tab', { name: /^AI/ }).click()
+  await page.getByRole('tab', { name: /^AI(?! 변환)/ }).click()
   await expect(page.getByTestId('ai-model-card-lama')).toBeVisible()
 
   serveCorruptLama = true
@@ -361,7 +361,7 @@ test('온디맨드 AI 모델 다운로드·AI 지우개·AI 배경 제거(투명
   await page.getByRole('dialog').getByRole('button', { name: '관리 닫기', exact: true }).click()
 
   // 7. 모델 삭제 → 다시 다운로드 카드 표시
-  await page.getByRole('tab', { name: /^AI/ }).click()
+  await page.getByRole('tab', { name: /^AI(?! 변환)/ }).click()
   await page.getByRole('button', { name: '모델 삭제', exact: true }).click()
   await expect(page.getByTestId('ai-model-card-ormbg')).toBeVisible()
 

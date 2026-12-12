@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { STUDIO_ADDITIONAL_LIMIT, STUDIO_SIZES, type StudioColor, type StudioJob, type StudioRatio, type StudioStyleId } from '../shared/ai-studio'
 import { CUTOUT_SESSION_PIXELS } from '../shared/cutout'
 import { defaultBadge, hasBadgeText, type BadgeConfig } from '../shared/illust-badge'
-import { ILLUST_RATIOS, ILLUST_SIZES, initialIllustPlacement, resizeIllustPlacement } from '../shared/illust-compose'
+import { ILLUST_RATIOS, ILLUST_SIZES, initialIllustPlacement, resizeIllustPlacement, spreadIllustPlacements } from '../shared/illust-compose'
 import type { PhotoInfo } from '../shared/model'
 import { CENTER_CROP, nearestRatio, type StudioCrop } from '../shared/studio-crop'
 import { STUDIO_MAX_ATTEMPTS } from '../shared/studio-harmony'
@@ -33,7 +33,11 @@ const POSITION_FAILED = '제품 위치가 맞지 않았습니다. 다른 배경�
 interface PhotoInput { name: string; bitmap: ImageBitmap; ratio: StudioRatio; crop: StudioCrop }
 interface Collage { name: string; ratio: StudioRatio; layers: IllustCutout[] }
 interface Slot extends ProductSetup { name: string; bitmap: ImageBitmap | null }
-interface StudioResult { id: string; tab: Tab; name: string; image: ImageBitmap; before: ImageBitmap; badge: BadgeConfig; saved: boolean }
+interface StudioResult { id: string; tab: Tab; name: string; image: ImageBitmap; before: ImageBitmap; badge: BadgeConfig; titled: boolean; saved: boolean }
+
+/** 타이틀 넣기 switched off keeps what was typed but leaves the picture as it is. */
+const NO_TITLE = defaultBadge()
+const shownTitle = (item: StudioResult) => item.titled ? item.badge : NO_TITLE
 
 const emptyCollage = (): Collage => ({ name: '', ratio: '3:4', layers: [] })
 const emptySlot = (subject: StudioSubject): Slot => ({ name: '', bitmap: null, sceneId: defaultScene(subject), color: 'coral', scale: PRODUCT_SCALE.default })
@@ -115,7 +119,7 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
 
   const unsaved = results.some(item => !item.saved)
   useEffect(() => { onUnsavedChange(unsaved) }, [unsaved, onUnsavedChange])
-  const openResult = result?.id
+  const openResult = result?.id, titleShown = titleOpen && !!result?.titled
   useEffect(() => { setHolding(false); if (!openResult) setTitleOpen(false) }, [openResult])
 
   const select = (id: string | null) => setSelected(current => ({ ...current, [tab]: id }))
@@ -166,6 +170,8 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
       const bitmap = await rgbaBitmap(item.image, 'premultiply')
       created.push({ id: crypto.randomUUID(), sourceName: safeName(item.photoName), bitmap, feather: 0, flipped: false, placement: initialIllustPlacement(bitmap, ILLUST_SIZES[collage.ratio], layers.length + created.length) })
     }
+    // The first cutouts are spread over the canvas; later ones join next to what was already arranged.
+    if (!layers.length) spreadIllustPlacements(created.map(item => item.bitmap), ILLUST_SIZES[collage.ratio]).forEach((placement, i) => { created[i].placement = placement })
     const next = { ...collage, name: layers.length ? collage.name : created[0].sourceName, layers: [...layers, ...created] }
     // Deleted cutouts kept only for undo give way when memory would run out.
     const kept = new Set([...history.past, next].flatMap(item => item.layers.map(({ bitmap }) => bitmap)))
@@ -243,7 +249,7 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
       if (image) own(image)
       if (signal.aborted) return
       if (!image) { onError(POSITION_FAILED); return }
-      const made: StudioResult = { id: crypto.randomUUID(), tab, name, image, before, badge: defaultBadge(), saved: false }
+      const made: StudioResult = { id: crypto.randomUUID(), tab, name, image, before, badge: defaultBadge(), titled: false, saved: false }
       owned.delete(image); owned.delete(before)
       setResults(current => [...current, made]); select(made.id)
       onStatus('새 결과를 만들었습니다. 마음에 들면 저장하세요.')
@@ -262,13 +268,13 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
   })
 
   // ---- 결과 저장 ----
-  const finished = async (item: StudioResult) => encodePng(await composeIllustTitle(item.image, item.badge))
+  const finished = async (item: StudioResult) => encodePng(await composeIllustTitle(item.image, shownTitle(item)))
   async function saveResult(item: StudioResult): Promise<boolean> {
-    const saved = await window.photokkumi.saveIllust({ sourceName: item.name, kind: hasBadgeText(item.badge) ? 'result-title' : 'result', format, png: await finished(item) })
+    const saved = await window.photokkumi.saveIllust({ sourceName: item.name, kind: hasBadgeText(shownTitle(item)) ? 'result-title' : 'result', format, png: await finished(item) })
     if (!saved.ok) throw new Error(saved.error)
     if (!saved.value) { onStatus('저장을 취소했습니다.'); return false }
     onSaved(saved.value.folderLabel)
-    setResults(current => current.map(other => other.id === item.id && other.badge === item.badge ? { ...other, saved: true } : other))
+    setResults(current => current.map(other => other.id === item.id && other.badge === item.badge && other.titled === item.titled ? { ...other, saved: true } : other))
     onStatus(`저장 완료 · ${saved.value.name}`)
     return true
   }
@@ -281,8 +287,11 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
   useEffect(() => {
     actionsRef.current = { save, copy, saveUnsaved: async () => { for (const item of results) if (!item.saved && !await saveResult(item)) return false; return true } }
   })
-  const changeTitle = (badge: BadgeConfig) => setResults(current => current.map(item => item.id === result?.id
-    ? { ...item, badge, saved: item.saved && !hasBadgeText(item.badge) && !hasBadgeText(badge) } : item))
+  const changeTitle = (patch: Partial<Pick<StudioResult, 'badge' | 'titled'>>) => setResults(current => current.map(item => {
+    if (item.id !== result?.id) return item
+    const next = { ...item, ...patch }
+    return { ...next, saved: item.saved && !hasBadgeText(shownTitle(item)) && !hasBadgeText(shownTitle(next)) }
+  }))
   function removeResult(id: string) {
     const index = tabResults.findIndex(item => item.id === id)
     if (!tabResults[index]?.saved && !window.confirm('저장하지 않은 결과입니다. 지울까요?')) return
@@ -330,7 +339,7 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
       <div className="studio-stage">
         {result ? <FitStage size={result.image}>{scale => holding
           ? <BitmapCanvas bitmap={result.before} width={result.image.width * scale} className="illust-canvas" label="바꾸기 전" />
-          : <IllustTitleCanvas source={result.image} badge={result.badge} scale={scale} disabled={off} onChange={changeTitle} onError={onError} />}</FitStage>
+          : <IllustTitleCanvas source={result.image} badge={shownTitle(result)} scale={scale} disabled={off} onChange={badge => changeTitle({ badge })} onError={onError} />}</FitStage>
           : !hasInput ? <div className="empty"><div className="drop-target studio-empty">{tab === 'draw' ? <>
             <strong>사진을 그림으로 바꿉니다</strong>
             <span>사진 한 장을 그대로 바꾸거나, 여러 장을 한 장면으로 합쳐 바꿀 수 있습니다.</span>
@@ -352,7 +361,7 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
     </div>
 
     <aside className="studio-side" aria-label="AI 변환 설정">
-      {!titleOpen && <fieldset className="studio-options" disabled={off}>
+      {!titleShown && <fieldset className="studio-options" disabled={off}>
         {tab === 'draw' ? <>
           {(photo || layers.length > 0) && <Segmented label="사진 수" items={INPUTS} value={input} onChange={value => { setInput(value); edited() }} />}
           {input === 'photo' && photo && <div className="studio-source"><span title={photo.name}>{photo.name}</span><button onClick={() => choosePhoto('photo')}>바꾸기</button></div>}
@@ -384,9 +393,12 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
         </>}
         {engine.status?.installed && <button className="link studio-uninstall" onClick={() => void engine.uninstall()}>AI 파일 삭제</button>}
       </fieldset>}
-      {result && <button className="studio-title-toggle" aria-expanded={titleOpen} disabled={off} onClick={() => setTitleOpen(!titleOpen)}><span className="chevron" aria-hidden="true">▸</span>타이틀 넣기</button>}
-      {result && titleOpen && <fieldset className="studio-options" disabled={off}><IllustTitleForm size={result.image} badge={result.badge} onChange={changeTitle} /></fieldset>}
-      {!titleOpen && <div className="studio-make">
+      {result && <div className="studio-title-toggle">
+        <label><input type="checkbox" checked={result.titled} disabled={off} onChange={event => { changeTitle({ titled: event.target.checked }); setTitleOpen(event.target.checked) }} />타이틀 넣기</label>
+        {result.titled && <button aria-expanded={titleShown} disabled={off} onClick={() => setTitleOpen(!titleShown)}>{titleShown ? '접기' : '타이틀 편집'}</button>}
+      </div>}
+      {result && titleShown && <fieldset className="studio-options" disabled={off}><IllustTitleForm size={result.image} badge={result.badge} onChange={badge => changeTitle({ badge })} /></fieldset>}
+      {!titleShown && <div className="studio-make">
         {engine.status?.installed ? <>
           {full && <p className="studio-note">결과는 {RESULT_LIMIT}개까지 둘 수 있습니다. 하나를 지우면 다시 만들 수 있습니다.</p>}
           <button className="primary" disabled={off || !hasInput || full} onClick={() => void generate()}>{tab === 'product' ? '배경 만들기' : tabResults.length ? '다시 바꾸기' : '그림으로 바꾸기'}</button>

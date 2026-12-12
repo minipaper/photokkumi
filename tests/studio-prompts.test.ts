@@ -26,7 +26,7 @@ describe('AI 변환 프롬프트', () => {
       expect(style('collage', id)).toContain('dissolving all photo edges seamlessly')
       expect(style('collage', id)).not.toContain('Redraw this entire photo')
     }
-    for (const id of ['travel_poster', 'retro_risograph'] as const) expect(style('photo', id)).toContain('full-bleed, artwork extends past every edge, no paper margin')
+    for (const id of ['travel_poster', 'retro_risograph'] as const) expect(style('photo', id)).toMatch(/continues past all four edges(?!.*(poster|paper margin))/)
     expect(style('photo', 'urban_sketch')).toContain('Do not add buildings or objects that are not in the photo.')
     expect(style('collage', 'urban_sketch')).not.toContain('Do not add buildings')
     expect(style('photo', 'anime_cel')).toContain('Keep the real background of the photo')

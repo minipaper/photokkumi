@@ -254,7 +254,7 @@ export function CutoutImport({ photos, disabled, destination = 'thumb', initialP
           </div>
           {(!active || stageReady !== active) && <span className="cutout-placeholder">{active ? '사진을 불러오는 중…' : single ? '위 목록에서 제품 사진을 고르세요.' : '위 목록에서 사진을 고르세요. 여러 장을 한 번에 고를 수 있습니다.'}</span>}
         </div>
-        <figcaption>{active ? (boxes[active] ? '대상 영역 안만 AI에 보냅니다' : '사진 전체 · 끌어서 대상 영역 지정') : '원본'}</figcaption>
+        <figcaption>{active ? (boxes[active] ? '대상 영역 안만 AI에 보냅니다' : single ? <strong>제품만 네모로 감싸 주세요. 받침대나 배경이 딸려 오지 않습니다.</strong> : '사진 전체 · 끌어서 대상 영역 지정') : '원본'}</figcaption>
       </figure>
       <figure>
         <div className="cutout-frame checker">

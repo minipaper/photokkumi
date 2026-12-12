@@ -12,6 +12,7 @@ import { STUDIO_TOTAL_BYTES, type StudioRunRequest } from '../../src/shared/ai-s
 import { layoutProblems } from './layout-check'
 import { closeServer, killTree, removeDir } from './process-cleanup'
 import { serveSyntheticOrmbg } from './synthetic-ormbg'
+import { StudioFixture } from '../studio-helpers'
 
 // AI 변환 with the engine replaced in the main process: every "generated" picture is a tinted copy of the input, so pixels can be checked.
 // PHOTOKKUMI_STUDIO_SHOTS=/dir saves screenshots; PHOTOKKUMI_STUDIO_PHOTOS=/dir uses real photos (cafe1.jpg, cup.jpg, book.jpg) in them.
@@ -37,6 +38,40 @@ test.afterEach(async () => {
   launched.clear()
   if (server) { await closeServer(server); server = undefined }
   await removeDir(directory)
+})
+
+test('가짜 엔진으로 실제 경로 전체: 내려받기 → 변환 → 저장 → 삭제', async () => {
+  const fixture = await new StudioFixture().open(), manifest = join(directory, 'studio-manifest.json'), source = join(directory, '풍경.png')
+  await writeFile(manifest, JSON.stringify(fixture.manifest()))
+  await writeFile(source, makePng(800, 600, x => x < 400 ? [200, 60, 100, 255] : [60, 180, 100, 255]))
+  const app = await electron.launch({ args: [resolve('out/main/index.js'), `--user-data-dir=${join(directory, '한글 프로필')}`],
+    env: { ...process.env, ELECTRON_RENDERER_URL: '', PHOTOKKUMI_DEFAULT_STICKERS: 'none', PHOTOKKUMI_AI_STUDIO_MANIFEST: manifest } })
+  launched.add(app.process())
+  try {
+    const page = await app.firstWindow()
+    await page.getByRole('tab', { name: 'AI 변환', exact: true }).click()
+    await app.evaluate(({ dialog }, paths) => { let call = 0; dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [paths[Math.min(call++, 1)]] }) }, [source, directory])
+    await page.getByRole('button', { name: '내려받기', exact: true }).click()
+    await expect(primary(page, '그림으로 바꾸기')).toBeVisible()
+    await page.getByRole('button', { name: '사진 고르기' }).click()
+    await page.getByLabel('추가 요청').fill('SLOWTEST')
+    await primary(page, '그림으로 바꾸기').click()
+    await expect(page.getByText(/[1-4]\/4단계/)).toBeVisible()
+    await page.getByRole('button', { name: '취소', exact: true }).click()
+    await expect(primary(page, '그림으로 바꾸기')).toBeEnabled()
+    await page.getByLabel('추가 요청').fill('따뜻한 빛')
+    await primary(page, '그림으로 바꾸기').click()
+    await expect(results(page)).toHaveCount(1)
+    await saveButton(page).click()
+    await expect(status(page)).toContainText('풍경_illust_result.png')
+    const saved = PNG.sync.read(await readFile(join(directory, '풍경_illust_result.png')))
+    expect([saved.width, saved.height]).toEqual([1600, 1200])
+    const left = pixel(saved, 300, 600), right = pixel(saved, 1300, 600)
+    expect(left[0]).toBeGreaterThan(left[1] + 40); expect(right[1]).toBeGreaterThan(right[0] + 40)
+    page.once('dialog', prompt => void prompt.accept())
+    await page.getByRole('button', { name: 'AI 파일 삭제' }).click()
+    await expect(page.getByRole('button', { name: '내려받기', exact: true })).toBeVisible()
+  } finally { await quit(app); await fixture.close() }
 })
 
 interface MockState {
@@ -99,7 +134,9 @@ async function start(options: { installed?: boolean; supported?: boolean; manife
 }
 const quit = async (app: ElectronApplication) => {
   const child = app.process()
-  await Promise.race([app.close().catch(() => undefined), new Promise(done => setTimeout(done, 8_000))])
+  // Skips the unsaved-results question, which would keep the app open.
+  await app.evaluate(({ app }) => { setTimeout(() => app.exit(0), 0) }).catch(() => undefined)
+  await Promise.race([app.close().catch(() => undefined), new Promise(done => setTimeout(done, 5_000))])
   if (child.exitCode === null && child.signalCode === null) killTree(child)
 }
 const primary = (page: Page, name: string) => page.getByRole('complementary', { name: 'AI 변환 설정' }).getByRole('button', { name, exact: true })
@@ -135,6 +172,9 @@ test('사진 한 장: 화풍 고르기 → 변환 → 비교 → 타이틀 → P
     await page.mouse.up()
     await expect(page.getByTestId('studio-result')).toBeVisible()
 
+    await choose([])
+    await saveButton(page).click()
+    await expect(status(page)).toContainText('저장을 취소했습니다')
     await choose([directory])
     await saveButton(page).click()
     await expect(status(page)).toContainText('풍경_illust_result.png')
@@ -147,12 +187,19 @@ test('사진 한 장: 화풍 고르기 → 변환 → 비교 → 타이틀 → P
     await page.getByLabel('타이틀 템플릿').selectOption('ribbon')
     await page.getByLabel('타이틀 팔레트').selectOption({ label: '바다 남색' })
     await page.getByLabel('타이틀 크기').fill('1.25')
+    const font = page.getByLabel('타이틀 글꼴')
+    await expect(font).toHaveValue('gowunbatang')
+    await expect(font.locator('option')).toHaveCount(19)
     const preview = page.getByTestId('studio-result')
     const ink = (x: number, y: number) => preview.locator('canvas').evaluate((node, [px, py]) => {
       const canvas = node as HTMLCanvasElement
       return [...canvas.getContext('2d')!.getImageData(canvas.width * px, canvas.height * py, 1, 1).data.slice(0, 3)]
     }, [x, y])
     await expect.poll(async () => (await ink(0.4, 0.82)).join()).toBe('31,78,121')
+    const shown = () => preview.locator('canvas').evaluate(node => (node as HTMLCanvasElement).toDataURL())
+    const firstFont = await shown()
+    await font.selectOption('gaegu')
+    await expect.poll(shown).not.toBe(firstFont)
     const area = (await preview.boundingBox())!
     await page.mouse.move(area.x + area.width * 0.5, area.y + area.height * 0.85)
     await page.mouse.down()
@@ -163,11 +210,29 @@ test('사진 한 장: 화풍 고르기 → 변환 → 비교 → 타이틀 → P
     await page.getByRole('button', { name: '타이틀 넣기' }).focus()
     await page.keyboard.press(`${mod}+s`)
     await expect(status(page)).toContainText('풍경_illust_result_title.jpg')
-    const titled = jpeg.decode(await readFile(join(directory, '풍경_illust_result_title.jpg')))
+    const titledBytes = await readFile(join(directory, '풍경_illust_result_title.jpg')), titled = jpeg.decode(titledBytes)
+    expect([titled.width, titled.height]).toEqual([1600, 1200])
+    expect(titledBytes.includes(Buffer.from('Exif\0\0', 'latin1'))).toBe(false)
     near(pixel(titled, 880, 804), [31, 78, 121], 12)
     near(pixel(titled, 100, 300), [200, 60, 80], 8)
     await page.keyboard.press(`${mod}+Shift+c`)
     await expect(status(page)).toContainText('클립보드에 복사했습니다')
+    const copied = PNG.sync.read(Buffer.from(await app.evaluate(async ({ clipboard }) => {
+      const item = (await clipboard.read()).find(entry => entry.types.includes('image/png'))!
+      return [...new Uint8Array(await (await item.getType('image/png')).arrayBuffer())]
+    })))
+    await page.getByLabel('저장 형식').selectOption('png')
+    await saveButton(page).click()
+    await expect(status(page)).toContainText('풍경_illust_result_title.png')
+    expect(copied.data.equals(PNG.sync.read(await readFile(join(directory, '풍경_illust_result_title.png'))).data)).toBe(true)
+    await saveButton(page).click()
+    await expect(status(page)).toContainText('풍경_illust_result_title_1.png')
+    // Arrow keys nudge the title, which makes the result unsaved again.
+    await preview.focus()
+    await page.keyboard.press('Shift+ArrowDown')
+    await expect(page.getByText(/1600 × 1200 px · 저장 전/)).toBeVisible()
+    await saveButton(page).click()
+    await expect(page.getByText(/1600 × 1200 px · 저장됨/)).toBeVisible()
     expect(await calls()).toHaveLength(1)
 
     // The title belongs to its own result; a new result starts without one.
@@ -193,7 +258,7 @@ test('사진 한 장: 화풍 고르기 → 변환 → 비교 → 타이틀 → P
     const closed = page.waitForEvent('close')
     await close.getByRole('button', { name: '저장', exact: true }).click()
     await closed
-    expect((await readdir(directory)).filter(name => name.startsWith('풍경_')).sort()).toEqual(['풍경_illust_result.jpg', '풍경_illust_result.png', '풍경_illust_result_title.jpg'])
+    expect((await readdir(directory)).filter(name => name.startsWith('풍경_')).sort()).toEqual(['풍경_illust_result.png', '풍경_illust_result_1.png', '풍경_illust_result_title.jpg', '풍경_illust_result_title.png', '풍경_illust_result_title_1.png', '풍경_illust_result_title_2.png'])
     expect(hash(await readFile(source))).toBe(hash(original))
   } finally { await quit(app) }
 })
@@ -284,8 +349,11 @@ test('여러 장 합치기: 마스크 보정·레이어·실행 취소 뒤 저�
     const flip = page.getByRole('button', { name: '좌우 반전' })
     await flip.click()
     await expect(flip).toHaveAttribute('aria-pressed', 'true')
+    await settle()
+    const crisp = await snap()
     await page.getByLabel('가장자리 페더링').selectOption('4')
     await expect(page.getByLabel('가장자리 페더링')).toHaveValue('4')
+    await expect.poll(snap).not.toBe(crisp)
     await page.getByLabel('캔버스 비율').selectOption('1:1')
     await expect(page.getByText(/1:1 · 1600 × 1600 px/)).toBeVisible()
     await page.getByRole('button', { name: '선택 누끼 삭제' }).click()
@@ -311,6 +379,120 @@ test('여러 장 합치기: 마스크 보정·레이어·실행 취소 뒤 저�
     const closed = page.waitForEvent('close')
     await requestClose()
     await closed
+  } finally { await quit(app) }
+})
+
+test('여러 장 합치기: 옮기기·마스크·반전·페더링·비율·회전·잘림이 AI 입력과 저장 결과에 그대로 반영되고 8개까지 넣는다', async () => {
+  test.setTimeout(120_000)
+  const served = await serveSyntheticOrmbg(directory); server = served.server
+  // A cup with coffee on top and a handle; another bright subject lies outside the target box.
+  const cup = join(directory, '피사체.png'), ball = join(directory, '원형.png')
+  await writeFile(cup, makePng(400, 200, (x, y) => {
+    const rim = ((x - 86) / 40) ** 2 + ((y - 63) / 13) ** 2 <= 1, base = ((x - 86) / 36) ** 2 + ((y - 130) / 11) ** 2 <= 1
+    const side = y >= 63 && y <= 130 && Math.abs(x - 86) < 40 - (y - 63) / 17, handle = ((x - 126) / 23) ** 2 + ((y - 94) / 22) ** 2
+    if (rim && ((x - 86) / 34) ** 2 + ((y - 63) / 9) ** 2 <= 1) return [236, 197, 164, 255]
+    return rim || base || side || (handle >= 0.42 && handle <= 1) || (y >= 55 && y < 145 && x >= 260 && x < 350) ? [255, 255, 255, 255] : [0, 0, 0, 255]
+  }))
+  await writeFile(ball, makePng(200, 200, (x, y) => (x - 100) ** 2 + (y - 100) ** 2 <= 72 ** 2 ? [250, 244, 220, 255] : [0, 0, 0, 255]))
+  const extra = Array.from({ length: 8 }, (_, i) => join(directory, `작은 ${i}.png`))
+  for (const path of extra) await writeFile(path, makePng(80, 80, (x, y) => x > 20 && x < 60 && y > 20 && y < 60 ? [255, 255, 255, 255] : [0, 0, 0, 255]))
+  const { app, page, choose, errors } = await start({ manifest: served.manifest })
+  const dialog = page.getByRole('dialog', { name: '사진 누끼 넣기' }), board = page.getByRole('group', { name: '일러스트 콜라주 캔버스' })
+  const add = async (paths: string[]) => { await choose(paths); await dialog.getByRole('button', { name: '＋ 사진 열기' }).click() }
+  const dragBoard = async (from: [number, number], to: [number, number]) => {
+    const area = (await board.boundingBox())!
+    await page.mouse.move(area.x + area.width * from[0], area.y + area.height * from[1])
+    await page.mouse.down()
+    await page.mouse.move(area.x + area.width * to[0], area.y + area.height * to[1], { steps: 12 })
+    await page.mouse.up()
+  }
+  let made = 0
+  /** Makes a picture from the current layout, saves it and returns to the layout. */
+  const convert = async () => {
+    await primary(page, made ? '다시 바꾸기' : '그림으로 바꾸기').click()
+    await expect(results(page)).toHaveCount(made + 1)
+    await choose([directory])
+    const name = `피사체_illust_result${made ? `_${made}` : ''}.png`
+    await saveButton(page).click()
+    await expect(status(page)).toContainText(name)
+    made++
+    await page.getByRole('button', { name: '배치', exact: true }).click()
+    await expect(board).toBeVisible()
+    return PNG.sync.read(await readFile(join(directory, name)))
+  }
+  try {
+    await page.getByRole('button', { name: '여러 장 합치기' }).click()
+    await add([cup])
+    const stage = dialog.getByTestId('cutout-stage')
+    await expect(stage).toBeVisible()
+    const target = (await stage.boundingBox())!
+    await page.mouse.move(target.x + target.width * 0.04, target.y + target.height * 0.1)
+    await page.mouse.down()
+    await page.mouse.move(target.x + target.width * 0.44, target.y + target.height * 0.9)
+    await page.mouse.up()
+    await dialog.getByRole('button', { name: /AI 모델 다운로드/ }).click()
+    await dialog.getByRole('button', { name: '누끼 만들기 (1장)' }).click()
+    await dialog.getByRole('button', { name: '콜라주에 넣기 (1개)' }).click()
+    await expect(board).toBeVisible()
+    await dragBoard([0.5, 0.5], [0.75, 0.5])
+    const portrait = await convert()
+    expect([portrait.width, portrait.height]).toEqual([1200, 1600])
+    near(pixel(portrait, 900, 800), [255, 255, 204])
+    near(pixel(portrait, 600, 800), pixel(portrait, 10, 800), 2)
+
+    // The hole brushed into the left of the ball is on its right after flipping.
+    await page.getByRole('button', { name: '사진 누끼 넣기' }).click()
+    await add([ball])
+    await dialog.getByRole('button', { name: '누끼 만들기 (1장)' }).click()
+    await dialog.getByRole('button', { name: '마스크 보정' }).click()
+    const editor = page.getByRole('dialog', { name: '누끼 마스크 보정' })
+    await editor.getByRole('button', { name: '지우기 브러시' }).click()
+    await editor.getByRole('slider', { name: '브러시 크기' }).fill('20')
+    const mask = (await editor.getByRole('img', { name: '마스크 보정 캔버스' }).boundingBox())!
+    await page.mouse.click(mask.x + mask.width * 0.4, mask.y + mask.height * 0.5)
+    await editor.getByRole('button', { name: '마스크 적용' }).click()
+    await dialog.getByRole('button', { name: '콜라주에 넣기 (1개)' }).click()
+    await expect(page.getByLabel('누끼 레이어').locator('option')).toHaveCount(2)
+    await dragBoard([0.58, 0.56], [0.36, 0.56])
+    await page.getByRole('button', { name: '좌우 반전' }).click()
+    await page.getByLabel('가장자리 페더링').selectOption('2')
+    await page.getByLabel('캔버스 비율').selectOption('1:1')
+    await page.getByRole('checkbox', { name: '타이틀 안전 영역' }).check()
+    await expect(page.getByText(/1:1 · 1600 × 1600 px/)).toBeVisible()
+    const square = await convert(), red = (x: number, y: number) => pixel(square, x, y)[0]
+    expect([square.width, square.height]).toEqual([1600, 1600])
+    expect(red(480, 895)).toBeGreaterThan(red(645, 895) + 5)
+    expect(red(50, 50)).toBeGreaterThan(red(50, 1550) + 12)
+    expect(Math.abs(red(128, 1320) - red(48, 1320))).toBeLessThanOrEqual(1)
+
+    // A quarter turn with the rotation handle brings the coffee from the top of the cup to its right.
+    await page.getByRole('button', { name: '선택 누끼 삭제' }).click()
+    await page.getByLabel('캔버스 비율').selectOption('4:3')
+    await page.waitForTimeout(200)
+    const handleY = await board.locator('canvas').evaluate(node => {
+      const canvas = node as HTMLCanvasElement, center = Math.round(canvas.width * 0.75)
+      const { data } = canvas.getContext('2d')!.getImageData(center - 8, 0, 16, Math.floor(canvas.height / 2))
+      for (let i = 0; i < data.length; i += 4) if (data[i + 2] - data[i] > 54 && data[i + 2] > 210) return (Math.floor(i / 64) + 3) / canvas.height
+      return -1
+    })
+    expect(handleY).toBeGreaterThan(0)
+    await dragBoard([0.75, handleY], [0.94, 0.5])
+    const turned = await convert()
+    let count = 0, sumX = 0
+    for (let y = 0; y < turned.height; y += 4) for (let x = 0; x < turned.width; x += 4) { const [r, g, b] = pixel(turned, x, y); if (r - g > 22 && g - b > 40) { count++; sumX += x } }
+    expect(count).toBeGreaterThan(30)
+    expect(sumX / count).toBeGreaterThan(1280)
+    await dragBoard([0.75, 0.5], [0.97, 0.5])
+    expect(pixel(await convert(), 1599, 600)[0]).toBeGreaterThan(232)
+
+    await page.getByRole('button', { name: '사진 누끼 넣기' }).click()
+    await add(extra)
+    await dialog.getByRole('button', { name: '누끼 만들기 (8장)' }).click()
+    await dialog.getByRole('button', { name: '콜라주에 넣기 (8개)' }).click({ timeout: 60_000 })
+    await expect(dialog.getByRole('alert')).toContainText('최대 8개')
+    await dialog.getByRole('button', { name: '닫기' }).click()
+    await expect(page.getByLabel('누끼 레이어').locator('option')).toHaveCount(1)
+    expect(errors).toEqual([])
   } finally { await quit(app) }
 })
 

@@ -128,7 +128,7 @@ export function clipboardPhotoName(now = new Date()): string {
 const CLIPBOARD_IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/bmp'] as const
 
 /** Reads an image from the OS clipboard, validates pixel/byte bounds, downscales >16MP to ≤16MP, and returns clean PNG bytes. */
-export async function readClipboardPhotoBytes(limitToOutputSize = false): Promise<{ name: string; bytes: Buffer }> {
+export async function readClipboardPhotoBytes(): Promise<{ name: string; bytes: Buffer }> {
   const items = await clipboard.read()
   let raw: Buffer | null = null
   for (const item of items) {
@@ -141,15 +141,6 @@ export async function readClipboardPhotoBytes(limitToOutputSize = false): Promis
     break
   }
   if (!raw || !raw.length) throw new Error('클립보드에 이미지가 없습니다. 스크린샷이나 이미지를 복사한 뒤 Ctrl+V를 누르세요.')
-  if (limitToOutputSize) {
-    let info: ReturnType<typeof imageSize>
-    try { info = imageSize(raw) }
-    catch { throw new Error('클립보드 이미지를 읽지 못했습니다.') }
-    if (!info.type || !['png', 'jpg', 'bmp'].includes(info.type)) throw new Error('지원하지 않는 클립보드 이미지 형식입니다.')
-    if (!info.width || !info.height || info.width > MAX_SIDE || info.height > MAX_SIDE || info.width * info.height > MAX_PIXELS) {
-      throw new Error('클립보드 이미지 해상도가 지원 한도를 초과했습니다.')
-    }
-  }
   const image = nativeImage.createFromBuffer(raw)
   if (image.isEmpty()) throw new Error('클립보드 이미지를 읽지 못했습니다.')
   const size = image.getSize()
@@ -157,9 +148,6 @@ export async function readClipboardPhotoBytes(limitToOutputSize = false): Promis
     throw new Error('클립보드 이미지 해상도가 지원 한도를 초과했습니다.')
   }
   const fitted = fitPixels(size.width, size.height, MAX_PIXELS, MAX_SIDE)
-  if (limitToOutputSize && (fitted.width !== size.width || fitted.height !== size.height)) {
-    throw new Error('클립보드 이미지 해상도가 지원 한도를 초과했습니다.')
-  }
   const target = fitted.width !== size.width || fitted.height !== size.height ? image.resize({ ...fitted, quality: 'best' }) : image
   if (target.isEmpty()) throw new Error('클립보드 이미지를 읽지 못했습니다.')
   const bytes = target.toPNG()

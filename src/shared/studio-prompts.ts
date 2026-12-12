@@ -95,7 +95,7 @@ const SCENE_PRESETS: Record<StudioSceneId, { label: string; topDown?: boolean; t
   white_studio: { label: '흰 스튜디오', text: () => `${PLAIN} a clean seamless white studio sweep, soft diffused softbox light and a soft natural shadow.` },
   dark_gloss: {
     label: '검은 유광',
-    text: subject => `${PLAIN} a luxury dark charcoal studio set: glossy black reflective surface mirroring the ${subject}, warm golden rim light and a soft glow behind.`
+    text: subject => `${PLAIN} an empty luxury dark charcoal studio: only the ${subject} on a glossy black surface with its soft reflection straight below it, warm golden rim light and a soft glow behind, nothing else beside it.`
   },
   solid_color: { label: '단색 배경', text: (_subject, color) => `${PLAIN} a bold ${color} seamless studio backdrop and surface, crisp hard sunlight and a long graphic shadow.` },
   water: {

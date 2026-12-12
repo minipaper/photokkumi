@@ -48,6 +48,13 @@ AI 변환은 아래 실행 파일과 모델을 사용합니다. 앱 설치 파�
 - [libheif](https://github.com/strukturag/libheif) · [libde265](https://github.com/strukturag/libde265)(struktur AG)의 WebAssembly 빌드인 [libheif-js](https://github.com/catdad-experiments/libheif-js)를 사용합니다.
 - 셋 다 [GNU LGPL 3.0](https://www.gnu.org/licenses/lgpl-3.0.html)이며, 설치 폴더의 `resources/app.asar.unpacked/node_modules/libheif-js/`에 라이선스 원문과 함께 분리 배치되어 다른 빌드로 교체할 수 있습니다([heic.md](./heic.md)).
 
+## AI 변환 미리보기 그림 (`src/renderer/public/studio/*.webp`)
+
+화풍·배경 고르기에 쓰는 192px 미리보기 22장은 아래 [Unsplash License](https://unsplash.com/license) 사진을 이 앱과 같은 엔진·모델·프롬프트(FLUX.2 Klein 4B, Apache-2.0)로 변환해 만들었습니다. 사람이 나오지 않는 사진만 썼고 원본 사진 파일은 저장소에 포함하지 않습니다.
+
+- 화풍 15장: 체리 팬케이크 `photo-1624462966542-73575ac06d69`
+- 배경 7장: 갈색 유리병 `photo-1608571423902-eed4a5ad8108`
+
 ## README 스크린샷 샘플 사진 출처 (Unsplash License)
 
 `docs/images/*.png` 스크린샷은 [Unsplash License](https://unsplash.com/license)(상업·비상업 무료) 사진들을 `scripts/readme-shots.mjs` 실행 시 임시로 불러와 앱 화면만 캡처했습니다(원본 사진 파일은 저장소에 포함하지 않음).

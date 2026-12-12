@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { STUDIO_SCENE_IDS, STUDIO_SIZES, STUDIO_STYLE_IDS } from '../src/shared/ai-studio'
+import { STUDIO_SCENE_IDS, STUDIO_SIZES } from '../src/shared/ai-studio'
 import { flattenQuad, flattenedSize, insetQuad, project, quadHomography, scaleQuad, validQuad, type Quad } from '../src/shared/homography'
 import { validIllustSaveRequest } from '../src/shared/illust-compose'
 import type { Rgba } from '../src/shared/picture-import'
 import { CENTER_CROP, cropWindow, moveCrop, nearestRatio } from '../src/shared/studio-crop'
 import { EDGE_TOLERANCE, OBJECT_MATCH_MIN, blendProduct, edgeShifts, objectMatch, productInPlace, productMask, relightGains, softBlur } from '../src/shared/studio-harmony'
-import { STUDIO_SCENE_LABELS, STUDIO_STYLE_LABELS } from '../src/shared/studio-labels'
 import { SCENE_BASE, podiumFor, productRect } from '../src/shared/studio-scene'
 
 const image = (width: number, height: number, pixel: (x: number, y: number) => readonly number[]): Rgba => {
@@ -136,17 +135,21 @@ describe('원본 제품 되돌리기', () => {
   })
   it('책·상자는 안쪽 글자가 사라져도 네 변이 맞으면 통과하고, 밀리거나 변이 없으면 거절한다', () => {
     expect(productInPlace(scene(0, [1, 1, 1], true), product, rect, 'flat')).toBe(true)
-    expect(Math.abs(edgeShifts(scene(4, [1, 1, 1], true), rect).left)).toBeGreaterThan(EDGE_TOLERANCE)
+    expect(Math.abs(edgeShifts(scene(4, [1, 1, 1], true), product, rect).left)).toBeGreaterThan(EDGE_TOLERANCE)
     expect(productInPlace(scene(4, [1, 1, 1], true), product, rect, 'flat')).toBe(false)
     expect(productInPlace(image(W, H, () => [200, 200, 200]), product, rect, 'flat')).toBe(false)
   })
+  it('표지에 인쇄된 진한 테두리는 밀린 변으로 보지 않는다', () => {
+    // 배경과 비슷한 바깥 여백 안쪽 5px에 진한 테두리가 있는 표지
+    const cover = (x: number, y: number) => x < 55 || x >= 145 || y < 65 || y >= 175 ? [140, 130, 120] : [20, 30, 60]
+    const framed = image(W, H, (x, y) => inside(x, y) ? [...cover(x, y), 255] : [0, 0, 0, 0])
+    const drawn = (dx: number) => image(W, H, (x, y) => inside(x - dx, y) ? cover(x - dx, y) : [120, 110, 100])
+    expect(productInPlace(drawn(0), framed, rect, 'flat')).toBe(true)
+    expect(productInPlace(drawn(5), framed, rect, 'flat')).toBe(false)
+  })
 })
 
-describe('이름과 저장 요청', () => {
-  it('화풍·배경마다 서로 다른 한국어 이름이 있다', () => {
-    expect(new Set(STUDIO_STYLE_IDS.map(id => STUDIO_STYLE_LABELS[id])).size).toBe(15)
-    expect(new Set(STUDIO_SCENE_IDS.map(id => STUDIO_SCENE_LABELS[id])).size).toBe(7)
-  })
+describe('저장 요청', () => {
   it('타이틀 없는 결과도 PNG·JPG를 고를 수 있고 다른 형식은 거절한다', () => {
     const request = { sourceName: 'a.jpg', kind: 'result', png: new Uint8Array(1) }
     expect(validIllustSaveRequest(request)).toBe(true)

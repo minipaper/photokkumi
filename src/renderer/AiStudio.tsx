@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { STUDIO_ADDITIONAL_LIMIT, STUDIO_COLORS, STUDIO_SCENE_IDS, STUDIO_SIZES, STUDIO_STYLE_IDS, type StudioJob, type StudioRatio, type StudioStyleId } from '../shared/ai-studio'
+import { STUDIO_ADDITIONAL_LIMIT, STUDIO_SIZES, type StudioColor, type StudioJob, type StudioRatio, type StudioStyleId } from '../shared/ai-studio'
 import { CUTOUT_SESSION_PIXELS } from '../shared/cutout'
 import { defaultBadge, hasBadgeText, type BadgeConfig } from '../shared/illust-badge'
 import { ILLUST_RATIOS, ILLUST_SIZES, initialIllustPlacement, resizeIllustPlacement } from '../shared/illust-compose'
 import type { PhotoInfo } from '../shared/model'
 import { CENTER_CROP, nearestRatio, type StudioCrop } from '../shared/studio-crop'
 import { STUDIO_MAX_ATTEMPTS } from '../shared/studio-harmony'
-import { STUDIO_COLOR_LABELS, STUDIO_SCENE_LABELS, STUDIO_STYLE_LABELS } from '../shared/studio-labels'
+import { STUDIO_COLOR_OPTIONS, STUDIO_SCENES, STUDIO_STYLES } from '../shared/studio-prompts'
 import { PRODUCT_SCALE, defaultScene, type StudioSubject } from '../shared/studio-scene'
 import { CutoutImport, type CutoutItem } from './CutoutImport'
 import { rgbaBitmap } from './cutout'
@@ -27,8 +27,7 @@ const HISTORY_LIMIT = 40
 const TABS = [{ id: 'draw', label: '그림으로 바꾸기' }, { id: 'product', label: '제품 스튜디오' }] as const
 const INPUTS = [{ id: 'photo', label: '사진 한 장' }, { id: 'collage', label: '여러 장' }] as const
 const SUBJECTS = [{ id: 'object', label: '물건' }, { id: 'flat', label: '책·상자' }] as const
-const STYLES = STUDIO_STYLE_IDS.map(id => ({ id, label: STUDIO_STYLE_LABELS[id] }))
-const SCENES = STUDIO_SCENE_IDS.map(id => ({ id, label: STUDIO_SCENE_LABELS[id] }))
+const SWATCHES: Record<StudioColor, string> = { coral: '#f0796a', sky: '#9fcdea', yellow: '#f5cf54', sage: '#a9bd9d' }
 const POSITION_FAILED = '제품 위치가 맞지 않았습니다. 다른 배경을 고르거나 다시 시도하세요.'
 
 interface PhotoInput { name: string; bitmap: ImageBitmap; ratio: StudioRatio; crop: StudioCrop }
@@ -134,7 +133,9 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
     const { past, present, future } = history, next = direction < 0 ? past.at(-1) : future[0]
     if (!next) return
     setHistory(direction < 0 ? { past: past.slice(0, -1), present: next, future: [present, ...future] } : { past: [...past, present], present: next, future: future.slice(1) })
-    if (!next.layers.some(item => item.id === selection)) setSelection(next.layers.at(-1)?.id ?? null)
+    const restored = next.layers.find(item => !present.layers.some(other => other.id === item.id))
+    if (restored) setSelection(restored.id)
+    else if (!next.layers.some(item => item.id === selection)) setSelection(next.layers.at(-1)?.id ?? null)
     edited()
   }
   function orderLayer(direction: -1 | 1) {
@@ -372,13 +373,13 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
         </>}
         <h2>{tab === 'draw' ? '화풍' : '배경'}</h2>
         {tab === 'draw' ? <>
-          <TileGrid label="화풍" kind="style" items={STYLES} value={styleId} onChange={id => setStyleId(id)} />
+          <TileGrid label="화풍" kind="style" items={STUDIO_STYLES} value={styleId} onChange={id => setStyleId(id)} />
           <label className="studio-extra">추가 요청 <span>(선택)</span><textarea aria-label="추가 요청" rows={2} maxLength={STUDIO_ADDITIONAL_LIMIT} placeholder="예: 따뜻한 저녁 빛" value={additional} onChange={event => setAdditional(event.target.value.replace(/\s*\n\s*/g, ' '))} /></label>
         </> : <>
-          <TileGrid label="배경" kind="scene" items={SCENES} value={slot.sceneId} onChange={sceneId => changeSlot({ sceneId })} />
+          <TileGrid label="배경" kind="scene" items={STUDIO_SCENES} value={slot.sceneId} onChange={sceneId => changeSlot({ sceneId })} />
           {slot.sceneId === 'solid_color' && <div className="field-row"><span>색</span><div className="studio-colors" role="radiogroup" aria-label="배경색">
-            {STUDIO_COLORS.map(color => <button key={color} className="swatch" role="radio" aria-checked={slot.color === color} aria-label={STUDIO_COLOR_LABELS[color].label} title={STUDIO_COLOR_LABELS[color].label}
-              style={{ background: STUDIO_COLOR_LABELS[color].swatch }} onClick={() => changeSlot({ color })} />)}
+            {STUDIO_COLOR_OPTIONS.map(({ id, label }) => <button key={id} className="swatch" role="radio" aria-checked={slot.color === id} aria-label={label} title={label}
+              style={{ background: SWATCHES[id] }} onClick={() => changeSlot({ color: id })} />)}
           </div></div>}
         </>}
         {engine.status?.installed && <button className="link studio-uninstall" onClick={() => void engine.uninstall()}>AI 파일 삭제</button>}

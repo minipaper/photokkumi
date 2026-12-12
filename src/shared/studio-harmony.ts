@@ -18,7 +18,7 @@ export const OBJECT_MATCH_MIN = 0.65
 /** Outlines: how far (share of the product's long side) an edge may be searched for, and how far it may have moved. */
 export const EDGE_SEARCH = 0.06
 export const EDGE_TOLERANCE = 0.012
-/** A line in the right place counts when it is at least this strong next to the strongest one: a book's spine fold can outshine its real edge. */
+/** A line in the right place counts when it is at least this strong next to any other new line nearby. */
 export const EDGE_RIVAL = 0.5
 /** Average grey-level step a line needs to count as an edge. Real engine pictures: kept edges 18 and up, plain surfaces under 4. */
 export const EDGE_MIN_STEP = 5
@@ -145,30 +145,42 @@ export function objectMatch(scene: Rgba, product: Rgba): number | null {
   return varA && varB ? cross / Math.sqrt(varA * varB) : 0
 }
 
-/** Where each side of a flat product ended up: signed distance from its place as a share of the product's long side (Infinity: no edge found). */
-export function edgeShifts(scene: Rgba, rect: SceneRect) {
-  const { width, height } = scene, grey = greys(scene), long = Math.max(rect.width, rect.height)
+/**
+ * Where each side of a flat product ended up: signed distance from its place as a share of the product's long side (Infinity: no edge found).
+ * Only the outline decides. Lines already printed on the cover next to its edge (a frame, the spine fold) are not mistaken for a moved edge.
+ */
+export function edgeShifts(scene: Rgba, product: Rgba, rect: SceneRect) {
+  const { width, height } = scene, grey = greys(scene), cover = greys(product), long = Math.max(rect.width, rect.height)
   const reach = Math.ceil(long * EDGE_SEARCH)
-  const find = (vertical: boolean, at: number, from: number, length: number) => {
+  /** `inward` is +1 where the cover lies after the edge (left, top). */
+  const find = (vertical: boolean, at: number, inward: 1 | -1, from: number, length: number) => {
     const limit = vertical ? width : height
     // Corners are left out: shadows and rounded covers blur them.
     const start = Math.round(from + length * 0.1), end = Math.round(from + length * 0.9)
-    let best = -1, shift = 0, near = -1, nearShift = 0
+    const step = (plane: Float32Array, line: number) => {
+      let sum = 0
+      for (let k = start; k < end; k++) sum += vertical ? plane[k * width + line] - plane[k * width + line - 1] : plane[line * width + k] - plane[(line - 1) * width + k]
+      return Math.abs(sum) / (end - start)
+    }
+    const printed = (line: number) => {
+      let most = 0
+      for (let k = line - 2; k <= line + 2; k++) if ((k - at) * inward > 2 && k >= 1 && k < limit) most = Math.max(most, step(cover, k))
+      return most * 1.25
+    }
+    let best = 0, shift = Infinity, near = 0, nearShift = 0
     for (let offset = -reach; offset <= reach; offset++) {
       const line = Math.round(at) + offset
       if (line < 1 || line >= limit) continue
-      let sum = 0
-      for (let k = start; k < end; k++) sum += vertical ? grey[k * width + line] - grey[k * width + line - 1] : grey[line * width + k] - grey[(line - 1) * width + k]
-      const strength = Math.abs(sum), moved = (line - at) / long
-      if (strength > best) { best = strength; shift = moved }
-      if (Math.abs(moved) <= EDGE_TOLERANCE && strength > near) { near = strength; nearShift = moved }
+      const strength = step(grey, line), moved = (line - at) / long
+      if (Math.abs(moved) <= EDGE_TOLERANCE) { if (strength > near) { near = strength; nearShift = moved } }
+      else if (strength - printed(line) > best) { best = strength - printed(line); shift = moved }
     }
-    if (best < EDGE_MIN_STEP * (end - start)) return Infinity
-    return near >= best * EDGE_RIVAL ? nearShift : shift
+    if (near >= EDGE_MIN_STEP && near >= best * EDGE_RIVAL) return nearShift
+    return best >= EDGE_MIN_STEP ? shift : Infinity
   }
   return {
-    left: find(true, rect.x, rect.y, rect.height), right: find(true, rect.x + rect.width, rect.y, rect.height),
-    top: find(false, rect.y, rect.x, rect.width), bottom: find(false, rect.y + rect.height, rect.x, rect.width)
+    left: find(true, rect.x, 1, rect.y, rect.height), right: find(true, rect.x + rect.width, -1, rect.y, rect.height),
+    top: find(false, rect.y, 1, rect.x, rect.width), bottom: find(false, rect.y + rect.height, -1, rect.x, rect.width)
   }
 }
 
@@ -195,7 +207,7 @@ export function outlineShift(scene: Rgba, product: Rgba, rect: SceneRect): numbe
 /** Whether the AI kept the product where it was, so the original pixels can be laid over it without a double edge. */
 export function productInPlace(scene: Rgba, product: Rgba, rect: SceneRect, subject: StudioSubject): boolean {
   // Covers may lose their small print in the AI picture, so a flat product is judged by its four sides only.
-  if (subject === 'flat') return Object.values(edgeShifts(scene, rect)).every(shift => Math.abs(shift) <= EDGE_TOLERANCE)
+  if (subject === 'flat') return Object.values(edgeShifts(scene, product, rect)).every(shift => Math.abs(shift) <= EDGE_TOLERANCE)
   const match = objectMatch(scene, product)
   return match === null ? outlineShift(scene, product, rect) <= EDGE_TOLERANCE : match >= OBJECT_MATCH_MIN
 }

@@ -11,7 +11,7 @@ const STYLE_PRESETS: Record<StudioStyleId, { label: string; direction: string; p
     direction: 'Hand-painted watercolor illustration with clear medium-strength colors, soft transparent washes, gentle pigment blooms, loose simplified shapes, light pencil outlines and natural skin tones on white paper.'
   },
   flat_illustration: {
-    label: '플랫',
+    label: '플랫 일러스트',
     direction: 'Single continuous borderless flat vector-style illustration with clean shapes, minimal shading and a harmonious limited palette.'
   },
   anime_cel: {
@@ -97,7 +97,7 @@ const SCENE_PRESETS: Record<StudioSceneId, { label: string; topDown?: boolean; t
     label: '검은 유광',
     text: subject => `${PLAIN} a luxury dark charcoal studio set: glossy black reflective surface mirroring the ${subject}, warm golden rim light and a soft glow behind.`
   },
-  solid_color: { label: '단색', text: (_subject, color) => `${PLAIN} a bold ${color} seamless studio backdrop and surface, crisp hard sunlight and a long graphic shadow.` },
+  solid_color: { label: '단색 배경', text: (_subject, color) => `${PLAIN} a bold ${color} seamless studio backdrop and surface, crisp hard sunlight and a long graphic shadow.` },
   water: {
     label: '물결',
     text: () => `${PLAIN} a fresh advertising set: shallow clear rippling water around the base, pale blue seamless backdrop, water droplets and bright sunlight caustics.`

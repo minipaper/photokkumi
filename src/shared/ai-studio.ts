@@ -53,10 +53,6 @@ export interface StudioDownloadProgress { received: number; total: number; phase
 export type StudioRunPhase = 'loading' | 'drawing' | 'finishing'
 export interface StudioRunProgress { phase: StudioRunPhase; step: number; steps: number }
 
-/** Work in progress kept on this PC only. `state` is renderer-owned JSON; images are referenced from it by key. */
-export interface StudioDraft { state: string; images: { key: string; png: Uint8Array }[] }
-export const STUDIO_DRAFT_LIMITS = { stateBytes: 200_000, images: 24, imageBytes: 40 * 1024 * 1024, totalBytes: 300 * 1024 * 1024 } as const
-
 export interface StudioFileSpec { id: 'engine' | 'diffusion' | 'llm' | 'vae'; url: string; bytes: number; sha256: string; path: string }
 export const STUDIO_FILES: readonly StudioFileSpec[] = [
   {

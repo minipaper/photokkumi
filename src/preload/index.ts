@@ -118,9 +118,6 @@ const api: PhotoApi = {
     const listener = (_event: unknown, progress: unknown) => { if (validStudioRunProgress(progress)) callback(progress) }
     ipcRenderer.on('studio:run-progress', listener)
     return () => { ipcRenderer.removeListener('studio:run-progress', listener) }
-  },
-  loadStudioDraft: () => ipcRenderer.invoke('studio:draft-load'),
-  saveStudioDraft: draft => ipcRenderer.invoke('studio:draft-save', draft),
-  clearStudioDraft: () => ipcRenderer.invoke('studio:draft-clear')
+  }
 }
 contextBridge.exposeInMainWorld('photokkumi', api)

@@ -12,7 +12,7 @@ import type { MakerItem, MakerRequest, MakerSaveReceipt } from './sticker-maker'
 import type { EmoticonTheme, UserEmoticon, UserEmoticonAddResult, UserEmoticonCharacter, UserEmoticonMetadata } from './emoticon'
 import type { CollageSaveRequest } from './collage'
 import type { IllustSaveRequest } from './illust-compose'
-import type { StudioDownloadProgress, StudioDraft, StudioRunProgress, StudioRunRequest, StudioRunResult, StudioStatus } from './ai-studio'
+import type { StudioDownloadProgress, StudioRunProgress, StudioRunRequest, StudioRunResult, StudioStatus } from './ai-studio'
 import type { IllustPromptRequest } from './illust-prompts'
 import type { PhotoGifSaveRequest } from './photo-gif'
 import type { InfoCardSaveRequest } from './info-card'
@@ -178,9 +178,6 @@ export interface PhotoApi {
   runStudio(request: StudioRunRequest): Promise<Result<StudioRunResult>>
   cancelStudioRun(): Promise<Result<null>>
   onStudioRunProgress(callback: (progress: StudioRunProgress) => void): () => void
-  loadStudioDraft(): Promise<Result<StudioDraft | null>>
-  saveStudioDraft(draft: StudioDraft): Promise<Result<null>>
-  clearStudioDraft(): Promise<Result<null>>
 }
 export function fitScale(width: number, height: number, availableWidth: number, availableHeight: number): number {
   return Math.min(1, Math.max(1, availableWidth) / width, Math.max(1, availableHeight) / height)

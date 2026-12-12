@@ -43,7 +43,7 @@ import { AiModelStore, type AiModelSpecOverrides } from './ai-models'
 import type { StudioHardware, StudioRunRequest, StudioStatus } from '../shared/ai-studio'
 import { StudioStore, parseStudioManifest, type StudioManifest } from './studio-store'
 import { StudioEngine, studioHardware } from './studio-engine'
-import { validStudioRunRequest } from './studio-requests'
+import { REFUSED_REQUEST, refusedStudioJob, validStudioRunRequest } from './studio-requests'
 import { convertHeic, copyImageToClipboard, downscalePhoto, inspectHeicPhoto, normalizePng, readClipboardPhotoBytes, thumbnailFromBytes } from './image-pipeline'
 import { encodeMakerItems, saveCollageOutput, saveIllustOutput, saveInfoCardOutput, saveMakerStickersOutput, savePhotoOutput, saveThumbnailOutput, type OutputSaveContext } from './output-save'
 
@@ -874,7 +874,11 @@ app.whenReady().then(() => {
         return studioStatus()
       }
     },
-    'studio:run': { count: 1, valid: args => validStudioRunRequest(args[0]), run: request => { requireStudio(); return runStudio(request as StudioRunRequest) } },
+    'studio:run': { count: 1, valid: args => validStudioRunRequest(args[0]), run: request => {
+      requireStudio()
+      if (refusedStudioJob((request as StudioRunRequest).job)) throw new Error(REFUSED_REQUEST)
+      return runStudio(request as StudioRunRequest)
+    } },
     'studio:run-cancel': { count: 0, run: () => { studioEngine.cancel(); return null } }
   }
   for (const [channel, action] of Object.entries(studioActions)) {

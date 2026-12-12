@@ -3,11 +3,13 @@ import type { Rgba } from '../shared/picture-import'
 import { flattenQuad, scaleQuad, type Quad } from '../shared/homography'
 import type { SceneRect, StudioSubject } from '../shared/studio-scene'
 import { blendProduct, flatGuides, productInPlace, productMask, relightGains } from '../shared/studio-harmony'
+import { applyTone, blendChanges, changeMask, matchTone } from '../shared/studio-patch'
 
 export type StudioWorkerRequest =
   | { kind: 'flatten'; photo: ImageBitmap; quad: Quad; size: { width: number; height: number } }
   | { kind: 'compose'; scene: ImageBitmap; product: ImageBitmap; rect: SceneRect; subject: StudioSubject; size: { width: number; height: number } }
-/** `bitmap` is missing when the AI moved the product. */
+  | { kind: 'patch'; scene: ImageBitmap; photo: ImageBitmap }
+/** `bitmap` is missing when the AI moved the product, or changed nothing (patch). */
 export type StudioWorkerReply = { ok: true; bitmap?: ImageBitmap } | { ok: false }
 
 const scope = self as unknown as { onmessage: ((event: MessageEvent<StudioWorkerRequest>) => void) | null; postMessage(message: StudioWorkerReply, transfer?: Transferable[]): void }
@@ -61,9 +63,25 @@ function compose({ scene, product, rect, subject, size }: Extract<StudioWorkerRe
   return final
 }
 
+/** The AI's edit laid over the photo: what it did not change keeps the photo's own pixels. */
+function patch({ scene, photo }: Extract<StudioWorkerRequest, { kind: 'patch' }>): Rgba | null {
+  const whole = (bitmap: ImageBitmap, width: number, height: number) => pixels(width, height, context => context.drawImage(bitmap, 0, 0, width, height))
+  const edited = whole(scene, scene.width, scene.height), before = whole(photo, scene.width, scene.height), tone = matchTone(before, edited)
+  const raw = changeMask(before, edited)
+  if (raw === 'none') return null
+  applyTone(edited, tone)
+  const mask = changeMask(before, edited), final = whole(scene, photo.width, photo.height)
+  // Nothing left once the tone is matched: the tone itself was the edit ("조금 따뜻하게").
+  if (typeof mask === 'string') return final
+  applyTone(final, tone)
+  const out = whole(photo, photo.width, photo.height)
+  blendChanges(out, final, mask, scene.width, scene.height)
+  return out
+}
+
 scope.onmessage = async ({ data }) => {
   try {
-    const image = data.kind === 'flatten' ? flatten(data.photo, data.quad, data.size) : compose(data)
+    const image = data.kind === 'flatten' ? flatten(data.photo, data.quad, data.size) : data.kind === 'patch' ? patch(data) : compose(data)
     if (!image) { scope.postMessage({ ok: true }); return }
     const bitmap = await toBitmap(image)
     scope.postMessage({ ok: true, bitmap }, [bitmap])

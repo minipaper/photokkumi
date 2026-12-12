@@ -79,6 +79,8 @@ interface MockState {
   calls: (Omit<StudioRunRequest, 'png'> & { width: number; height: number })[]
   /** How many of the next pictures come back with everything moved sideways. */
   shifts: number
+  /** How many of the next edits come back unchanged. */
+  same: number
   hang: boolean
   supported: boolean; installed: boolean; received: number; hardware: 'good' | 'slow'
   finishDownload?(): void
@@ -91,7 +93,7 @@ async function start(options: { installed?: boolean; supported?: boolean; manife
   launched.add(app.process())
   const page = await app.firstWindow()
   await app.evaluate(({ ipcMain, nativeImage }, { total, installed, supported }) => {
-    const state: MockState = (globalThis as MockGlobal).studio = { calls: [], shifts: 0, hang: false, supported, installed, received: 0, hardware: 'good' }
+    const state: MockState = (globalThis as MockGlobal).studio = { calls: [], shifts: 0, same: 0, hang: false, supported, installed, received: 0, hardware: 'good' }
     const status = () => ({ supported: state.supported, installed: state.installed, downloading: false, running: false, totalBytes: total, receivedBytes: state.installed ? total : state.received, hardware: state.hardware })
     const ok = (value: unknown) => ({ ok: true, value })
     let stopRun: (() => void) | null = null, stopDownload: (() => void) | null = null
@@ -115,6 +117,11 @@ async function start(options: { installed?: boolean; supported?: boolean; manife
         const source = (y * width + Math.max(0, x - dx)) * 4, target = (y * width + x) * 4
         // BGRA: blue falls to 80 %, red and green stay.
         out[target] = from[source] * 0.8; out[target + 1] = from[source + 1]; out[target + 2] = from[source + 2]; out[target + 3] = 255
+      }
+      // 수정: only the top left quarter changes, to plain green; the rest is redrawn as it was.
+      if (request.job.kind === 'edit' || request.job.kind === 'retouch') {
+        from.copy(out)
+        if (state.same-- <= 0) for (let y = 0; y < height / 4; y++) for (let x = 0; x < width / 4; x++) out.set([40, 200, 40, 255], (y * width + x) * 4)
       }
       return ok({ png: nativeImage.createFromBitmap(out, { width, height }).toPNG(), seed: request.seed, elapsedMs: 5 })
     })
@@ -570,6 +577,85 @@ test('제품 스튜디오 물건: 오려내기 → 배경 → 위치 재시도·
   } finally { await quit(app) }
 })
 
+test('제품 스튜디오 요청사항: 배경을 만든 뒤 반영하고, 보이는 사진만 다시 고친다', async () => {
+  const source = join(directory, '책.png')
+  await writeFile(source, makePng(400, 500, (x, y) => x > 60 && x < 340 && y > 70 && y < 430 ? [30, 90, 200, 255] : [220, 210, 200, 255]))
+  const { app, page, choose, calls, set, errors } = await start()
+  try {
+    await page.getByRole('radio', { name: '제품 스튜디오' }).click()
+    await page.getByRole('radio', { name: '책·상자' }).click()
+    await choose([source])
+    await page.getByRole('button', { name: '사진 고르기' }).click()
+    await page.getByRole('dialog', { name: '모서리 맞추기' }).getByRole('button', { name: '제품으로 쓰기' }).click()
+    await page.getByRole('group', { name: '배경' }).getByRole('button', { name: '책상 플랫레이' }).click()
+    await page.getByLabel('요청사항').fill('커피잔 대신 화분을 놓아줘')
+    await primary(page, '배경 만들기').click()
+    await expect(results(page)).toHaveCount(1)
+    expect((await calls()).map(call => call.job)).toEqual([{ kind: 'product', subject: 'flat', sceneId: 'wood_flatlay', color: 'coral' }, { kind: 'retouch', subject: 'flat', additional: '커피잔 대신 화분을 놓아줘' }])
+
+    // A picture without any change is made again; the new one joins the strip and the old one stays.
+    await page.getByLabel('요청사항').fill('연필을 빼줘')
+    await set({ same: 1 })
+    await choose([directory])
+    await saveButton(page).click()
+    await expect(status(page)).toContainText('책_illust_result.png')
+    const saved = PNG.sync.read(await readFile(join(directory, '책_illust_result.png')))
+    near(pixel(saved, 60, 60), [40, 200, 40], 8)
+    near(pixel(saved, 1140, 1540), [205, 170, 102], 8)
+    await expect(primary(page, '이 사진 고치기')).toBeEnabled()
+    // The corner is already green, so every further try changes nothing.
+    await primary(page, '이 사진 고치기').click()
+    await expect(page.getByRole('alert')).toContainText('요청을 반영하지 못했습니다.')
+    expect(await calls()).toHaveLength(5)
+    await expect(results(page)).toHaveCount(1)
+    await page.getByLabel('요청사항').fill('')
+    await expect(primary(page, '이 사진 고치기')).toBeDisabled()
+    await expect(primary(page, '배경 만들기')).toBeEnabled()
+    expect(errors).toEqual([])
+  } finally { await quit(app) }
+})
+
+test('프롬프트로 수정: 사진 비율 그대로, 바뀐 곳만 새 그림, 이어서 수정·원본에서 다시', async () => {
+  const source = join(directory, '풍경.png'), bytes = makePng(1500, 1000, (x, y) => [(x >> 2) % 2 ? 180 : 90, (y >> 2) % 2 ? 170 : 110, 140, 255])
+  await writeFile(source, bytes)
+  const { app, page, choose, calls, set, errors } = await start()
+  try {
+    await page.getByRole('radio', { name: '프롬프트로 수정' }).click()
+    await choose([source])
+    await page.getByRole('button', { name: '사진 고르기' }).click()
+    await expect(page.getByRole('img', { name: /바꿀 사진/ })).toBeVisible()
+    await expect(page.getByLabel('캔버스 비율')).toHaveValue('3:2')
+    await expect(primary(page, '수정하기')).toBeDisabled()
+    await page.getByRole('button', { name: '컵을 파란색으로 바꿔줘' }).click()
+    await expect(page.getByLabel('수정할 내용')).toHaveValue('컵을 파란색으로 바꿔줘')
+    // The first answer changed nothing, so another one is made.
+    await set({ same: 1 })
+    await primary(page, '수정하기').click()
+    await expect(results(page)).toHaveCount(1)
+    const runs = await calls()
+    expect(runs).toHaveLength(2)
+    expect(runs[1]).toMatchObject({ job: { kind: 'edit', additional: '컵을 파란색으로 바꿔줘' }, ratio: '3:2', width: 1056, height: 704 })
+    await choose([directory])
+    await saveButton(page).click()
+    await expect(status(page)).toContainText('풍경_illust_result.png')
+    const saved = PNG.sync.read(await readFile(join(directory, '풍경_illust_result.png')))
+    expect([saved.width, saved.height]).toEqual([1596, 1064])
+    near(pixel(saved, 100, 100), [40, 200, 40], 8)
+    // Fine stripes far from the edit are the photo's own.
+    const far = [...Array(40).keys()].map(i => pixel(saved, 1200 + i, 900)[0])
+    expect(Math.max(...far) - Math.min(...far)).toBeGreaterThan(70)
+
+    // 이어서 수정 starts from the result (nothing new here); the original can be edited again from the strip.
+    await primary(page, '이어서 수정하기').click()
+    await expect(page.getByRole('alert')).toContainText('요청을 반영하지 못했습니다.')
+    await page.getByRole('button', { name: '원본', exact: true }).click()
+    await primary(page, '수정하기').click()
+    await expect(results(page)).toHaveCount(2)
+    expect(hash(await readFile(source))).toBe(hash(bytes))
+    expect(errors).toEqual([])
+  } finally { await quit(app) }
+})
+
 test('제품 스튜디오 책·상자: 네 모서리를 맞춰 정면으로 펴고 원본 표지를 되돌려 놓는다', async () => {
   // A tilted cover whose four quarters have their own colors.
   const corners = [[90, 60], [310, 100], [290, 420], [70, 380]], colors = [[220, 40, 40], [40, 170, 60], [50, 70, 200], [230, 200, 40]]
@@ -777,6 +863,17 @@ test('760×580·1024×768·1180×820에서 두 화면 모두 넘침·잘림·어
     await primary(page, '배경 만들기').click()
     await expect(results(page)).toHaveCount(1)
     await check('product-result')
+
+    await page.getByRole('radio', { name: '프롬프트로 수정' }).click()
+    await check('edit-empty')
+    await page.getByRole('button', { name: '사진 고르기' }).click()
+    await page.getByRole('dialog', { name: '사진 고르기' }).getByRole('button').filter({ has: page.locator('img') }).first().click()
+    await expect(page.getByRole('img', { name: /바꿀 사진/ })).toBeVisible()
+    await page.getByLabel('수정할 내용').fill('컵을 파란색으로 바꾸고 옆에 작은 포크를 하나 놓아줘')
+    await check('edit-ready')
+    await primary(page, '수정하기').click()
+    await expect(results(page)).toHaveCount(1)
+    await check('edit-result')
     if (found.length) console.log(found.join('\n'))
     expect(found).toEqual([])
   } finally { await quit(app) }

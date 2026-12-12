@@ -12,9 +12,16 @@ export const PRODUCT_SCALE = { min: 0.5, max: 1.4, step: 0.05, default: 1 } as c
 const FIT = { object: { width: 0.6, height: 0.5 }, flat: { width: 0.56, height: 0.5 } } as const
 const MARGIN = 0.04
 
+/** Flat lays start from the colour of what the product lies on. */
+const FLAT_LAYS: Partial<Record<StudioSceneId, string>> = {
+  linen_flatlay: 'rgb(232,224,210)', marble_flatlay: 'rgb(232,232,232)', wood_flatlay: 'rgb(205,170,128)', leaf_flatlay: 'rgb(206,216,198)'
+}
 /** Seen from straight above, so the product lies in the middle instead of standing on the surface. */
-export const isFlatLay = (scene: StudioSceneId) => scene === 'linen_flatlay'
-export const hasPodium = (scene: StudioSceneId) => scene === 'stone_podium' || scene === 'oak_podium'
+export const isFlatLay = (scene: StudioSceneId) => scene in FLAT_LAYS
+/** Books and boxes lie better than they stand, so their list starts with the flat lays. */
+export const scenesFirstFor = <Item extends { id: StudioSceneId }>(subject: StudioSubject, scenes: readonly Item[]): readonly Item[] =>
+  subject === 'flat' ? [...scenes].sort((a, b) => Number(isFlatLay(b.id)) - Number(isFlatLay(a.id))) : scenes
+export const hasPodium = (scene: StudioSceneId) => scene === 'stone_podium' || scene === 'oak_podium' || scene === 'pastel_arch'
 export const defaultScene = (subject: StudioSubject): StudioSceneId => subject === 'flat' ? 'linen_flatlay' : 'stone_podium'
 
 export function productRect(product: Size, canvas: Size, scene: StudioSceneId, subject: StudioSubject, scale: number): SceneRect {
@@ -35,8 +42,9 @@ export function podiumFor(product: SceneRect, canvas: Size): Podium {
   return { cx: canvas.width / 2, top: canvas.height * SCENE_BASE - ry * 0.29, rx, ry, depth: canvas.height * 0.117 }
 }
 
+export const backdrop = (scene: StudioSceneId) => hasPodium(scene) ? SKETCH.wall : FLAT_LAYS[scene] ?? SKETCH.plain
 export const SKETCH = {
   /** White, dark, colour and water sets start from plain grey: the AI replaces it without inventing a surface. */
-  plain: 'rgb(205,205,205)', linen: 'rgb(232,224,210)',
+  plain: 'rgb(205,205,205)',
   wall: 'rgb(226,203,172)', floor: 'rgb(233,212,184)', floorLine: 0.04, podiumSide: 'rgb(196,176,150)', podiumTop: 'rgb(224,208,186)'
 } as const

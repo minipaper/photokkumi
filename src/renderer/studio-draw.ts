@@ -2,7 +2,7 @@ import type { StudioColor, StudioSceneId } from '../shared/ai-studio'
 import { flattenedSize, type Quad } from '../shared/homography'
 import type { IllustSize } from '../shared/illust-compose'
 import { cropWindow, type StudioCrop } from '../shared/studio-crop'
-import { SCENE_BASE, SKETCH, hasPodium, isFlatLay, podiumFor, productRect, type StudioSubject } from '../shared/studio-scene'
+import { SCENE_BASE, SKETCH, backdrop, hasPodium, podiumFor, productRect, type StudioSubject } from '../shared/studio-scene'
 import type { StudioWorkerReply, StudioWorkerRequest } from './studio-worker'
 
 /** Photos are used at canvas size (1600 px) at most, so a large photo is kept smaller to save memory. */
@@ -43,7 +43,7 @@ export const photoInput = (photo: ImageBitmap, crop: StudioCrop, size: IllustSiz
 /** The rough set the AI turns into a real one, with the product standing in its place. */
 export function drawProduct(context: Context, product: ImageBitmap, { sceneId, scale }: ProductSetup, subject: StudioSubject, size: IllustSize) {
   const { width, height } = size, rect = productRect(product, size, sceneId, subject, scale)
-  context.fillStyle = hasPodium(sceneId) ? SKETCH.wall : isFlatLay(sceneId) ? SKETCH.linen : SKETCH.plain
+  context.fillStyle = backdrop(sceneId)
   context.fillRect(0, 0, width, height)
   if (hasPodium(sceneId)) {
     const floor = height * (SCENE_BASE + SKETCH.floorLine), { cx, top, rx, ry, depth } = podiumFor(rect, size)
@@ -86,3 +86,6 @@ export function composeProduct(scene: ImageBitmap, product: ImageBitmap, setup: 
   const rect = productRect(product, scene, setup.sceneId, subject, setup.scale)
   return work({ kind: 'compose', scene, product, rect, subject, size }, [scene], signal)
 }
+
+/** The edited picture at the size of `photo`, or null when the AI changed nothing (or the job was aborted). Takes over `scene`. */
+export const composeEdit = (scene: ImageBitmap, photo: ImageBitmap, signal: AbortSignal) => work({ kind: 'patch', scene, photo }, [scene], signal)

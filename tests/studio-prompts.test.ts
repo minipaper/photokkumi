@@ -39,6 +39,13 @@ describe('AI 변환 프롬프트', () => {
     expect(scene('flat', 'oak_podium')).toContain('Straight-on front view')
     expect(scene('flat', 'linen_flatlay')).not.toMatch(/Straight-on front view|stands upright/)
   })
+  it('asks for one change and keeps the rest', () => {
+    const edit = buildStudioPrompt({ kind: 'edit', additional: '컵을\n"파란색"으로' }), object = buildStudioPrompt({ kind: 'retouch', subject: 'object', additional: '커피잔을 빼줘' })
+    expect(edit).toContain('컵을 파란색으로. Change only what is asked. Keep everything else exactly the same')
+    expect(object).toContain('커피잔을 빼줘.')
+    expect(object).toContain('Keep every product exactly unchanged and exactly where it is')
+    expect(buildStudioPrompt({ kind: 'retouch', subject: 'flat', additional: '커피잔을 빼줘' })).toContain('Keep the book or box cover exactly unchanged')
+  })
   it('reduces the user’s words to one safe line', () => {
     expect(style('photo', 'webtoon', '  가을 "골목"\n\t따뜻한\u0000 색감\u200b <lora:x:1> ')).toMatch(/ Additional direction: 가을 골목 따뜻한 색감 lora:x:1$/)
     expect(style('photo', 'webtoon', ' \n ')).not.toContain('Additional')

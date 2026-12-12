@@ -1,4 +1,6 @@
 /* AI 변환: canvas and result strip on the left, one scrolling option panel with a pinned action on the right. */
+.toolbar .segmented.three { grid-template-columns: repeat(3, auto); }
+.toolbar .segmented.three button { padding: 0 12px; }
 .studio { flex: 1; min-height: 0; display: flex; }
 .studio-main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--canvas); }
 .studio-stage { position: relative; flex: 1; min-height: 0; display: flex; }
@@ -60,7 +62,11 @@
 .studio-title-toggle label { display: flex; align-items: center; gap: 7px; font-weight: 600; cursor: pointer; }
 .studio-title-toggle button { height: 28px; padding: 0 10px; font-size: 12px; }
 .studio-make { flex: none; display: grid; gap: 8px; padding: 12px; border-top: 1px solid var(--line); }
-.studio-make > .primary { height: 38px; }
+.studio-make > .primary, .studio-make-row > button { height: 38px; }
+.studio-make-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.studio-make-row > button { padding: 0 6px; }
+.studio-examples { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.studio-examples button { width: 100%; height: auto; min-height: 32px; padding: 6px 10px; text-align: left; font-size: 12px; line-height: 1.4; white-space: normal; word-break: keep-all; }
 .studio-note { color: var(--muted); font-size: 12px; line-height: 1.5; word-break: keep-all; }
 
 dialog.studio-picker-dialog { width: min(560px, 92vw); max-width: 92vw; max-height: 86vh; padding: 14px 16px; overflow: hidden; }
@@ -76,6 +82,7 @@ dialog.studio-picker-dialog[open] { display: flex; flex-direction: column; gap: 
 .studio-corner:hover:not(:disabled), .studio-corner:focus-visible { background: var(--accent); border-color: #fff; }
 .studio-corner-actions { justify-content: space-between; }
 @media (max-width: 960px) {
+  .toolbar .segmented.three button { padding: 0 8px; }
   .studio-side { width: 236px; }
   .studio-options { padding: 10px; gap: 8px; }
   .studio-strip { padding: 8px; gap: 8px; }

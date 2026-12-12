@@ -1,10 +1,15 @@
 export const ILLUST_SIZES = {
   '3:4': { width: 1200, height: 1600 },
   '1:1': { width: 1600, height: 1600 },
-  '4:3': { width: 1600, height: 1200 }
+  '4:3': { width: 1600, height: 1200 },
+  '2:3': { width: 1064, height: 1596 },
+  '3:2': { width: 1596, height: 1064 },
+  '9:16': { width: 900, height: 1600 },
+  '16:9': { width: 1600, height: 900 }
 } as const
 
 export type IllustRatio = keyof typeof ILLUST_SIZES
+/** Ratios for layouts; the others are for editing a whole photo. */
 export const ILLUST_RATIOS = ['3:4', '1:1', '4:3'] as const satisfies readonly IllustRatio[]
 
 export interface IllustSize {

@@ -8,7 +8,11 @@ export const STUDIO_STYLE_IDS = [
 ] as const
 export type StudioStyleId = (typeof STUDIO_STYLE_IDS)[number]
 
-export const STUDIO_SCENE_IDS = ['stone_podium', 'oak_podium', 'white_studio', 'dark_gloss', 'solid_color', 'water', 'linen_flatlay'] as const
+export const STUDIO_SCENE_IDS = [
+  'stone_podium', 'oak_podium', 'white_studio', 'dark_gloss', 'solid_color', 'water',
+  'marble_bath', 'wood_table', 'kitchen', 'concrete', 'pastel_arch', 'silk', 'flowers', 'forest', 'beach', 'neon', 'winter',
+  'linen_flatlay', 'marble_flatlay', 'wood_flatlay', 'leaf_flatlay'
+] as const
 export type StudioSceneId = (typeof STUDIO_SCENE_IDS)[number]
 export const STUDIO_COLORS = ['coral', 'sky', 'yellow', 'sage'] as const
 export type StudioColor = (typeof STUDIO_COLORS)[number]
@@ -17,16 +21,26 @@ export type StudioColor = (typeof STUDIO_COLORS)[number]
 export const STUDIO_SIZES = {
   '3:4': { width: 768, height: 1024 },
   '4:3': { width: 1024, height: 768 },
-  '1:1': { width: 896, height: 896 }
+  '1:1': { width: 896, height: 896 },
+  // 프롬프트로 수정 only, so that a picture is not cropped more than it has to be.
+  '2:3': { width: 704, height: 1056 },
+  '3:2': { width: 1056, height: 704 },
+  '9:16': { width: 720, height: 1280 },
+  '16:9': { width: 1280, height: 720 }
 } as const
 export type StudioRatio = keyof typeof STUDIO_SIZES
 
 export const STUDIO_ADDITIONAL_LIMIT = 200
 
-/** `photo`: one whole photo. `collage`: cutouts on the gradient backdrop. `product`: a cutout on a scene sketch. */
+/**
+ * `photo`: one whole photo. `collage`: cutouts on the gradient backdrop. `product`: a cutout on a scene sketch.
+ * `retouch`: a finished product picture whose set is changed. `edit`: any picture changed by words alone.
+ */
 export type StudioJob =
   | { kind: 'photo' | 'collage'; styleId: StudioStyleId; additional: string }
   | { kind: 'product'; subject: 'object' | 'flat'; sceneId: StudioSceneId; color: StudioColor }
+  | { kind: 'retouch'; subject: 'object' | 'flat'; additional: string }
+  | { kind: 'edit'; additional: string }
 
 export interface StudioRunRequest {
   job: StudioJob

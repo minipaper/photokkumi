@@ -89,7 +89,8 @@ export function ResultStrip({ inputLabel, results, selected, disabled, onSelect,
 }
 
 const PHASES = { loading: 'AI를 준비하는 중', drawing: '그리는 중', finishing: '마무리하는 중' } as const
-export function RunOverlay({ attempt, progress, onCancel }: { attempt: number; progress: StudioRunProgress | null; onCancel(): void }) {
+const SLOW_LOAD_SECONDS = 5
+export function RunOverlay({ attempt, note, progress, onCancel }: { attempt: number; note?: string; progress: StudioRunProgress | null; onCancel(): void }) {
   const [seconds, setSeconds] = useState(0)
   useEffect(() => {
     const started = Date.now(), timer = setInterval(() => setSeconds(Math.floor((Date.now() - started) / 1000)), 500)
@@ -97,8 +98,9 @@ export function RunOverlay({ attempt, progress, onCancel }: { attempt: number; p
   }, [])
   const phase = progress?.phase ?? 'loading'
   return <div className="studio-overlay"><div className="studio-progress">
-    <strong role="status" aria-label="만들기 상태">{attempt > 1 ? `위치가 어긋나 다시 만드는 중 (${attempt}/${STUDIO_MAX_ATTEMPTS})` : PHASES[phase]}</strong>
+    <strong role="status" aria-label="만들기 상태">{attempt > 1 ? `${note ? '요청이 덜 반영되어' : '위치가 어긋나'} 다시 만드는 중 (${attempt}/${STUDIO_MAX_ATTEMPTS})` : note ?? PHASES[phase]}</strong>
     <progress aria-label="만들기 진행률" max={progress?.steps ?? 4} {...(phase === 'loading' ? {} : { value: progress?.step ?? 0 })} />
     <div className="ai-progress-row"><span>{phase === 'loading' || !progress ? '' : `${progress.step}/${progress.steps}단계 · `}{seconds}초</span><button onClick={onCancel}>취소</button></div>
+    {phase === 'loading' && seconds >= SLOW_LOAD_SECONDS && <p className="studio-note">AI 파일을 읽고 있습니다. PC를 켜고 처음 만들 때 가장 오래 걸립니다.</p>}
   </div></div>
 }

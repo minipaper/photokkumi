@@ -125,7 +125,7 @@ export async function saveCollageOutput(ctx: OutputSaveContext, request: Collage
 export async function saveIllustOutput(ctx: OutputSaveContext, request: IllustSaveRequest): Promise<SaveReceipt | null> {
   const info = inspectImage(request.png, 'photo', true)
   if (!validIllustOutputSize(info.width, info.height)) {
-    throw new Error('그림 크기는 1200 × 1600, 1600 × 1600, 1600 × 1200 중 하나여야 합니다.')
+    throw new Error('지원하지 않는 그림 크기입니다.')
   }
   const decoded = nativeImage.createFromBuffer(Buffer.from(request.png))
   const size = decoded.getSize()

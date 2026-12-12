@@ -3,9 +3,11 @@ import { STUDIO_SCENE_IDS, STUDIO_SIZES } from '../src/shared/ai-studio'
 import { flattenQuad, flattenedSize, insetQuad, project, quadHomography, scaleQuad, validQuad, type Quad } from '../src/shared/homography'
 import { ILLUST_SIZES, spreadIllustPlacements, validIllustSaveRequest } from '../src/shared/illust-compose'
 import type { Rgba } from '../src/shared/picture-import'
-import { CENTER_CROP, cropWindow, moveCrop, nearestRatio } from '../src/shared/studio-crop'
+import { CENTER_CROP, STUDIO_RATIOS, cropWindow, moveCrop, nearestRatio } from '../src/shared/studio-crop'
 import { EDGE_TOLERANCE, OBJECT_MATCH_MIN, blendProduct, edgeShifts, flatGuides, objectMatch, productInPlace, productMask, relightGains, softBlur, solidProduct } from '../src/shared/studio-harmony'
-import { SCENE_BASE, podiumFor, productRect } from '../src/shared/studio-scene'
+import { applyTone, blendChanges, changeMask, matchTone } from '../src/shared/studio-patch'
+import { STUDIO_SCENES } from '../src/shared/studio-prompts'
+import { SCENE_BASE, podiumFor, productRect, scenesFirstFor } from '../src/shared/studio-scene'
 
 const image = (width: number, height: number, pixel: (x: number, y: number) => readonly number[]): Rgba => {
   const data = new Uint8ClampedArray(width * height * 4)
@@ -20,6 +22,16 @@ describe('비율과 자르기', () => {
     expect(nearestRatio({ width: 1080, height: 1920 })).toBe('3:4')
     expect(nearestRatio({ width: 1920, height: 1080 })).toBe('4:3')
     expect(nearestRatio({ width: 1000, height: 1080 })).toBe('1:1')
+  })
+  it('프롬프트로 수정은 사진에 더 가까운 비율까지 쓰고, 생성 크기와 저장 크기의 비율이 같다', () => {
+    expect(nearestRatio({ width: 1080, height: 1920 }, STUDIO_RATIOS)).toBe('9:16')
+    expect(nearestRatio({ width: 6000, height: 4000 }, STUDIO_RATIOS)).toBe('3:2')
+    expect(nearestRatio({ width: 3000, height: 4000 }, STUDIO_RATIOS)).toBe('3:4')
+    for (const ratio of STUDIO_RATIOS) {
+      const small = STUDIO_SIZES[ratio], size = ILLUST_SIZES[ratio]
+      expect(small.width % 16 + small.height % 16, ratio).toBe(0)
+      expect(size.width * small.height, ratio).toBe(size.height * small.width)
+    }
   })
   it('가운데를 자르고 끌면 사진 끝에서 멈춘다', () => {
     const photo = { width: 2000, height: 1000 }, canvas = { width: 1200, height: 1600 }
@@ -69,6 +81,39 @@ describe('모서리 펴기', () => {
   })
 })
 
+describe('프롬프트로 수정 합성', () => {
+  // A textured photo; the engine redraws it warmer, with slightly different grain and one new red square.
+  const photo = image(200, 160, (x, y) => [80 + (x * 7 + y * 13) % 90, 90 + (x * 5 + y * 3) % 80, 100 + (x + y * 11) % 70])
+  const redrawn = (change: (x: number, y: number) => boolean) => image(200, 160, (x, y) => {
+    const [r, g, b] = at(photo, x, y), grain = (x + y) % 2 ? 4 : -4
+    return change(x, y) ? [230, 20, 20] : [r * 1.05 + 12 + grain, g + grain, b * 0.95 - 4 + grain]
+  })
+  const square = (x: number, y: number) => x >= 60 && x < 110 && y >= 50 && y < 100
+  it('바뀐 곳만 새 그림을 쓰고 나머지는 원본 화소를 그대로 둔다', () => {
+    const edited = redrawn(square), tone = matchTone(photo, edited)
+    applyTone(edited, tone)
+    const mask = changeMask(photo, edited) as Float32Array
+    expect(mask).toBeInstanceOf(Float32Array)
+    const out = { ...photo, data: new Uint8ClampedArray(photo.data) }
+    blendChanges(out, edited, mask, 200, 160)
+    expect(at(out, 85, 75)[0]).toBeGreaterThan(200)
+    expect(at(out, 20, 20)).toEqual(at(photo, 20, 20))
+    expect(at(out, 180, 140)).toEqual(at(photo, 180, 140))
+  })
+  it('달라진 것이 없으면 none, 거의 다 바뀌면 whole', () => {
+    const same = redrawn(() => false)
+    applyTone(same, matchTone(photo, same))
+    expect(changeMask(photo, same)).toBe('none')
+    // Small specks all over are noise, however many there are.
+    const large = image(1024, 768, () => [120, 120, 120]), specks = image(1024, 768, (x, y) => x % 100 < 14 && y % 100 < 14 ? [220, 120, 120] : [120, 120, 120])
+    expect(changeMask(large, specks)).toBe('none')
+    expect(changeMask(large, image(1024, 768, (x, y) => x < 70 && y < 70 ? [220, 120, 120] : [120, 120, 120]))).toBeInstanceOf(Float32Array)
+    const night = image(200, 160, (x, y) => at(photo, x, y).slice(0, 3).map(value => value * 0.3))
+    expect(matchTone(photo, night)).toEqual({ gain: [1, 1, 1], offset: [0, 0, 0] })
+    expect(changeMask(photo, night)).toBe('whole')
+  })
+})
+
 describe('장면 배치', () => {
   const canvas = STUDIO_SIZES['3:4'], bottle = { width: 300, height: 900 }
   it('받침대 장면은 바닥선에 세우고 린넨은 가운데 눕힌다', () => {
@@ -76,6 +121,11 @@ describe('장면 배치', () => {
     expect(standing.y + standing.height).toBeCloseTo(canvas.height * SCENE_BASE)
     expect(standing.x + standing.width / 2).toBeCloseTo(canvas.width / 2)
     expect(lying.y + lying.height / 2).toBeCloseTo(canvas.height / 2)
+  })
+  it('책·상자에는 눕힌 배경을 먼저 보여준다', () => {
+    expect(scenesFirstFor('flat', STUDIO_SCENES).slice(0, 4).map(item => item.id)).toEqual(['linen_flatlay', 'marble_flatlay', 'wood_flatlay', 'leaf_flatlay'])
+    expect(scenesFirstFor('flat', STUDIO_SCENES)).toHaveLength(STUDIO_SCENES.length)
+    expect(scenesFirstFor('object', STUDIO_SCENES)[0].id).toBe('stone_podium')
   })
   it.each(Object.entries(STUDIO_SIZES))('가장 크게 해도 %s 캔버스 안에 들어온다', (_ratio, size) => {
     for (const scene of STUDIO_SCENE_IDS) for (const product of [bottle, { width: 900, height: 200 }]) {

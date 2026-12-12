@@ -6,7 +6,7 @@ import { PNG } from 'pngjs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { STUDIO_SIZES, type StudioRunProgress, type StudioRunRequest } from '../src/shared/ai-studio'
 import { StudioEngine, StudioLogReader, studioArgs, studioHardware } from '../src/main/studio-engine'
-import { MAX_STUDIO_INPUT_BYTES, validStudioRunRequest } from '../src/main/studio-requests'
+import { MAX_STUDIO_INPUT_BYTES, refusedStudioJob, validStudioRunRequest } from '../src/main/studio-requests'
 import { StudioStore } from '../src/main/studio-store'
 import sample from './fixtures/studio-engine-log.json'
 import { StudioFixture, arrayBuffer, picture, zipOf } from './studio-helpers'
@@ -140,7 +140,10 @@ describe('요청 검증', () => {
   it('accepts exact requests only', () => {
     const good = request(), product = { kind: 'product', subject: 'flat', sceneId: 'linen_flatlay', color: 'sky' }
     expect(validStudioRunRequest(good)).toBe(true)
-    expect(validStudioRunRequest({ ...good, job: product })).toBe(true)
+    const edit = { kind: 'edit', additional: '컵을 파란색으로 바꿔줘' }, retouch = { kind: 'retouch', subject: 'flat', additional: '커피잔을 빼줘' }
+    for (const job of [product, edit, retouch]) expect(validStudioRunRequest({ ...good, job })).toBe(true)
+    for (const job of [{ ...edit, additional: ' "" ' }, { ...edit, additional: 1 }, { ...edit, kind: 'retouch' }, { ...retouch, kind: 'edit' }, { ...retouch, subject: 'person' }, { ...retouch, additional: '' }, { ...retouch, additional: 'x'.repeat(201) }])
+      expect(validStudioRunRequest({ ...good, job }), JSON.stringify(job).slice(0, 80)).toBe(false)
     for (const change of [
       { extra: 1 }, { ratio: '4:3' }, { ratio: 'toString' }, { seed: -1 }, { seed: 1.5 }, { seed: 2 ** 31 }, { seed: '1' },
       { png: new Uint8Array(input) }, { png: arrayBuffer(Buffer.from('no')) }, { png: new ArrayBuffer(MAX_STUDIO_INPUT_BYTES + 1) },
@@ -149,6 +152,17 @@ describe('요청 검증', () => {
     ]) expect(validStudioRunRequest({ ...good, ...change }), JSON.stringify(Object.keys(change))).toBe(false)
     expect(validStudioRunRequest(null)).toBe(false)
     expect(validStudioRunRequest({ job: good.job, ratio: good.ratio, seed: 0 })).toBe(false)
+  })
+})
+
+describe('거절하는 요청', () => {
+  const refused = (additional: string) => refusedStudioJob({ kind: 'edit', additional })
+  it('refuses undressing and sexual requests', () => {
+    for (const text of ['옷을 벗겨줘', '알몸으로 바꿔줘', '상의를 없애줘', '누드로 만들어줘', '야한 분위기', 'make her naked', 'remove her clothes', 'NSFW']) expect(refused(text), text).toBe(true)
+  })
+  it('lets ordinary requests through', () => {
+    for (const text of ['컵을 파란색으로 바꿔줘', '누드톤 배경으로 바꿔줘', '벽 페인트가 벗겨진 느낌', '옷 색을 빨간색으로 바꿔줘', '안경을 벗은 모습 대신 책을 놓아줘', 'remove the cup', 'a dress shop window']) expect(refused(text), text).toBe(false)
+    expect(refusedStudioJob({ kind: 'product', subject: 'object', sceneId: 'silk', color: 'sky' })).toBe(false)
   })
 })
 

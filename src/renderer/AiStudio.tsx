@@ -5,10 +5,10 @@ import { CUTOUT_SESSION_PIXELS } from '../shared/cutout'
 import { defaultBadge, hasBadgeText, type BadgeConfig } from '../shared/illust-badge'
 import { ILLUST_RATIOS, ILLUST_SIZES, initialIllustPlacement, resizeIllustPlacement, spreadIllustPlacements } from '../shared/illust-compose'
 import type { PhotoInfo } from '../shared/model'
-import { CENTER_CROP, nearestRatio, type StudioCrop } from '../shared/studio-crop'
+import { CENTER_CROP, STUDIO_RATIOS, nearestRatio, type StudioCrop } from '../shared/studio-crop'
 import { STUDIO_MAX_ATTEMPTS, solidProduct } from '../shared/studio-harmony'
 import { STUDIO_COLOR_OPTIONS, STUDIO_SCENES, STUDIO_STYLES } from '../shared/studio-prompts'
-import { PRODUCT_SCALE, defaultScene, type StudioSubject } from '../shared/studio-scene'
+import { PRODUCT_SCALE, defaultScene, scenesFirstFor, type StudioSubject } from '../shared/studio-scene'
 import { CutoutImport, type CutoutItem } from './CutoutImport'
 import { rgbaBitmap } from './cutout'
 import { encodePng } from './export'
@@ -17,25 +17,36 @@ import { IllustTitleCanvas, IllustTitleForm, composeIllustTitle } from './Illust
 import { BitmapCanvas, FitStage, PhotoView, ProductView, ResultStrip, RunOverlay } from './StudioViews'
 import { BookCorners, PhotoPicker, StudioDialog } from './StudioDialogs'
 import { InstallCard, LayerTools, Segmented, TileGrid } from './StudioPanels'
-import { boundedPhoto, composeProduct, photoInput, productInput, resized, type ProductSetup } from './studio-draw'
+import { boundedPhoto, composeEdit, composeProduct, photoInput, productInput, resized, type ProductSetup } from './studio-draw'
 import { useStudioEngine } from './studio-engine'
 
-type Tab = 'draw' | 'product'
+type Tab = 'draw' | 'product' | 'edit'
 const RESULT_LIMIT = 8
 const LAYER_LIMIT = 8
 const HISTORY_LIMIT = 40
 /** Merged scenes are sometimes painted with a thin paper edge; this share of each side is cut away. */
 const COLLAGE_TRIM = 0.03
-const TABS = [{ id: 'draw', label: '그림으로 바꾸기' }, { id: 'product', label: '제품 스튜디오' }] as const
+const TABS = [{ id: 'draw', label: '그림으로 바꾸기' }, { id: 'product', label: '제품 스튜디오' }, { id: 'edit', label: '프롬프트로 수정' }] as const
 const INPUTS = [{ id: 'photo', label: '사진 한 장' }, { id: 'collage', label: '여러 장' }] as const
 const SUBJECTS = [{ id: 'object', label: '물건' }, { id: 'flat', label: '책·상자' }] as const
 const SWATCHES: Record<StudioColor, string> = { coral: '#f0796a', sky: '#9fcdea', yellow: '#f5cf54', sage: '#a9bd9d' }
+const REQUESTS: Record<Tab, { label: string; optional: boolean; placeholder: string }> = {
+  draw: { label: '추가 요청', optional: true, placeholder: '예: 따뜻한 저녁 빛' },
+  product: { label: '요청사항', optional: true, placeholder: '예: 안경 대신 어린 잎사귀를 놓아줘' },
+  edit: { label: '수정할 내용', optional: false, placeholder: '예: 컵을 파란색으로 바꿔줘' }
+}
+const EDIT_EXAMPLES = ['컵을 파란색으로 바꿔줘', '뒤에 있는 꽃을 없애줘', '접시 옆에 포크를 하나 놓아줘', '해 질 무렵 분위기로 바꿔줘', '눈 오는 겨울로 바꿔줘']
+const REQUEST_FAILED = '요청을 반영하지 못했습니다. 무엇을 어떻게 바꿀지 조금 더 자세히 적어 보세요.'
 const POSITION_FAILED = '제품 위치가 맞지 않았습니다. 다른 배경을 고르거나 다시 시도하세요.'
 
 interface PhotoInput { name: string; bitmap: ImageBitmap; ratio: StudioRatio; crop: StudioCrop }
 interface Collage { name: string; ratio: StudioRatio; layers: IllustCutout[] }
 interface Slot extends ProductSetup { name: string; bitmap: ImageBitmap | null }
-interface StudioResult { id: string; tab: Tab; name: string; image: ImageBitmap; before: ImageBitmap; badge: BadgeConfig; titled: boolean; saved: boolean }
+interface StudioResult {
+  /** `product`: what stands in a 제품 스튜디오 picture, so its set can be changed again without touching it. */
+  product?: { bitmap: ImageBitmap; setup: ProductSetup; subject: StudioSubject }
+  id: string; tab: Tab; ratio: StudioRatio; name: string; image: ImageBitmap; before: ImageBitmap; badge: BadgeConfig; titled: boolean; saved: boolean
+}
 
 /** 타이틀 넣기 switched off keeps what was typed but leaves the picture as it is. */
 const NO_TITLE = defaultBadge()
@@ -67,15 +78,16 @@ interface Props {
   onError(text: string): void
 }
 
-/** AI 변환: 그림으로 바꾸기 and 제품 스튜디오. Work stays in memory for the session (docs/ai-studio.md). */
+/** AI 변환: 그림으로 바꾸기, 제품 스튜디오 and 프롬프트로 수정. Work stays in memory for the session (docs/ai-studio.md). */
 export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actionsRef, onUnsavedChange, onSaved, onStatus, onError }: Props) {
   const engine = useStudioEngine(onStatus, onError)
   const [tab, setTab] = useState<Tab>('draw')
   const [format, setFormat] = useState<'png' | 'jpg'>('png')
   const [styleId, setStyleId] = useState<StudioStyleId>('travel_poster')
-  const [additional, setAdditional] = useState('')
+  const [requests, setRequests] = useState<Record<Tab, string>>({ draw: '', product: '', edit: '' })
   const [input, setInput] = useState<'photo' | 'collage'>('photo')
   const [photo, setPhoto] = useState<PhotoInput | null>(null)
+  const [editPhoto, setEditPhoto] = useState<PhotoInput | null>(null)
   const [history, setHistory] = useState<{ past: Collage[]; present: Collage; future: Collage[] }>(() => ({ past: [], present: emptyCollage(), future: [] }))
   const [selection, setSelection] = useState<string | null>(null)
   const [titleArea, setTitleArea] = useState(false)
@@ -83,12 +95,12 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
   const [productRatio, setProductRatio] = useState<StudioRatio>('3:4')
   const [slots, setSlots] = useState(() => ({ object: emptySlot('object'), flat: emptySlot('flat') }))
   const [results, setResults] = useState<StudioResult[]>([])
-  const [selected, setSelected] = useState<Record<Tab, string | null>>({ draw: null, product: null })
+  const [selected, setSelected] = useState<Record<Tab, string | null>>({ draw: null, product: null, edit: null })
   const [titleOpen, setTitleOpen] = useState(false)
   const [holding, setHolding] = useState(false)
   const [dialog, setDialog] = useState<'photo' | 'book' | 'cutout' | 'product' | null>(null)
   const [productPhoto, setProductPhoto] = useState<string | null>(null)
-  const [running, setRunning] = useState<{ attempt: number } | null>(null)
+  const [running, setRunning] = useState<{ attempt: number; note?: string } | null>(null)
   const [busy, setBusy] = useState(false)
   const locked = useRef(false)
   const run = useRef<AbortController | null>(null)
@@ -99,24 +111,25 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
   const layer = layers.find(item => item.id === selection)
   const tabResults = results.filter(item => item.tab === tab)
   const result = tabResults.find(item => item.id === selected[tab])
-  const hasInput = tab === 'product' ? !!slot.bitmap : input === 'photo' ? !!photo : layers.length > 0
-  const ratio = tab === 'product' ? productRatio : input === 'photo' && photo ? photo.ratio : collage.ratio
+  const request = requests[tab].trim()
+  const hasInput = tab === 'edit' ? !!editPhoto : tab === 'product' ? !!slot.bitmap : input === 'photo' ? !!photo : layers.length > 0
+  const ratio = tab === 'edit' ? editPhoto?.ratio ?? '3:4' : tab === 'product' ? productRatio : input === 'photo' && photo ? photo.ratio : collage.ratio
   const size = ILLUST_SIZES[ratio]
   const off = busy || !!running
   const full = tabResults.length >= RESULT_LIMIT
-  const somethingToLose = tabResults.length > 0 || (tab === 'draw' ? !!photo || layers.length > 0 : !!slots.object.bitmap || !!slots.flat.bitmap)
+  const somethingToLose = tabResults.length > 0 || (tab === 'edit' ? !!editPhoto : tab === 'draw' ? !!photo || layers.length > 0 : !!slots.object.bitmap || !!slots.flat.bitmap)
 
   // Bitmaps live as long as something on screen or in the undo history points at them.
   const bitmaps = useRef(new Set<ImageBitmap>())
   useEffect(() => {
     const next = new Set<ImageBitmap>()
-    if (photo) next.add(photo.bitmap)
+    for (const picked of [photo, editPhoto]) if (picked) next.add(picked.bitmap)
     for (const { layers } of [...history.past, history.present, ...history.future]) for (const { bitmap, feathered } of layers) { next.add(bitmap); if (feathered) next.add(feathered) }
     for (const { bitmap } of Object.values(slots)) if (bitmap) next.add(bitmap)
-    for (const { image, before } of results) { next.add(image); next.add(before) }
+    for (const { image, before, product } of results) { next.add(image); next.add(before); if (product) next.add(product.bitmap) }
     for (const bitmap of bitmaps.current) if (!next.has(bitmap)) bitmap.close()
     bitmaps.current = next
-  }, [photo, history, slots, results])
+  }, [photo, editPhoto, history, slots, results])
   useEffect(() => () => { run.current?.abort(); for (const bitmap of bitmaps.current) bitmap.close() }, [])
 
   const unsaved = results.some(item => !item.saved)
@@ -183,7 +196,8 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
   }
 
   function changeRatio(next: StudioRatio) {
-    if (tab === 'product') setProductRatio(next)
+    if (tab === 'edit') setEditPhoto(current => current && { ...current, ratio: next, crop: CENTER_CROP })
+    else if (tab === 'product') setProductRatio(next)
     else if (input === 'photo' && photo) setPhoto({ ...photo, ratio: next, crop: CENTER_CROP })
     else commit({ ...collage, ratio: next, layers: layers.map(item => ({ ...item, placement: resizeIllustPlacement(item.placement, ILLUST_SIZES[collage.ratio], ILLUST_SIZES[next]) })) })
     edited()
@@ -200,8 +214,9 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
   const pickPhoto = (id: string) => guard(async () => {
     setDialog(null)
     const bitmap = boundedPhoto(await readPhoto(id))
-    setPhoto({ name: safeName(photoList.current.find(item => item.id === id)?.name ?? '사진'), bitmap, ratio: nearestRatio(bitmap), crop: CENTER_CROP })
-    setInput('photo'); edited()
+    const picked: PhotoInput = { name: safeName(photoList.current.find(item => item.id === id)?.name ?? '사진'), bitmap, ratio: nearestRatio(bitmap, tab === 'edit' ? STUDIO_RATIOS : undefined), crop: CENTER_CROP }
+    if (tab === 'edit') setEditPhoto(picked); else { setPhoto(picked); setInput('photo') }
+    edited()
   })
   /** With no open photos the picker would be empty, so the file dialog opens right away. */
   const choosePhoto = (then: 'photo' | 'book' | 'product') => {
@@ -227,36 +242,72 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
   }
 
   // ---- 만들기 ----
-  async function generate() {
-    const ready = engine.status?.installed && hasInput && !off && !full
+  /** `refine`: change the product picture on screen instead of making a new set. 프롬프트로 수정 always changes what is on screen. */
+  async function generate(refine = false) {
+    const ready = engine.status?.installed && hasInput && !off && !full && (tab === 'edit' ? !!request : !refine || (!!request && !!result?.product))
     if (!ready) return
     onError('')
-    const abort = run.current = new AbortController(), { signal } = abort
-    const small = STUDIO_SIZES[ratio], setup: ProductSetup = slot, owned = new Set<ImageBitmap>()
+    const abort = run.current = new AbortController(), { signal } = abort, owned = new Set<ImageBitmap>()
     const own = (bitmap: ImageBitmap) => { owned.add(bitmap); return bitmap }
-    const name = tab === 'product' ? slot.name : input === 'photo' ? photo!.name : collage.name
+    const shown = tab === 'edit' || refine ? result : undefined
+    const target = shown?.ratio ?? ratio, small = STUDIO_SIZES[target], final = ILLUST_SIZES[target]
+    const draw = async (job: StudioJob, from: ImageBitmap) => {
+      const png = (await encodePng(await createImageBitmap(from))).buffer as ArrayBuffer
+      return () => engine.run({ job, ratio: target, seed: Math.floor(Math.random() * 0x7fffffff), png }).then(own)
+    }
+    /** Tries again with new seeds until `finish` accepts the picture: the product is still in its place, or the request shows. */
+    const attempts = async (job: StudioJob, from: ImageBitmap, finish: (drawn: ImageBitmap) => Promise<ImageBitmap | null>, note?: string) => {
+      const next = await draw(job, from)
+      for (let attempt = 1; attempt <= STUDIO_MAX_ATTEMPTS && !signal.aborted; attempt++) {
+        setRunning({ attempt, note })
+        const drawn = await next()
+        if (signal.aborted) return null
+        owned.delete(drawn)
+        const image = await finish(drawn)
+        if (image) return own(image)
+      }
+      return null
+    }
+    const place = (item: NonNullable<StudioResult['product']>) => (drawn: ImageBitmap) => composeProduct(drawn, item.bitmap, item.setup, item.subject, final, signal)
     setRunning({ attempt: 1 })
     try {
-      const before = own(tab === 'product' ? productInput(slot.bitmap!, setup, subject, small) : input === 'photo' ? photoInput(photo!.bitmap, photo!.crop, small) : (() => {
-        const board = own(composeIllustBitmap(layers, size))
-        return resized(board, small)
-      })())
-      const job: StudioJob = tab === 'product' ? { kind: 'product', subject, sceneId: slot.sceneId, color: slot.color } : { kind: input, styleId, additional: additional.trim() }
-      const png = (await encodePng(await createImageBitmap(before))).buffer as ArrayBuffer
-      let image: ImageBitmap | null = null
-      for (let attempt = 1; attempt <= STUDIO_MAX_ATTEMPTS && !image && !signal.aborted; attempt++) {
-        setRunning({ attempt })
-        const drawn = own(await engine.run({ job, ratio, seed: Math.floor(Math.random() * 0x7fffffff), png }))
-        if (signal.aborted) return
-        image = tab === 'product' ? await composeProduct(drawn, slot.bitmap!, setup, subject, size, signal) : resized(drawn, size, input === 'collage' ? COLLAGE_TRIM : 0)
+      let image: ImageBitmap | null, before: ImageBitmap, name: string, product: StudioResult['product'], warning = ''
+      if (tab === 'edit') {
+        name = editPhoto!.name
+        before = shown?.before ?? own(photoInput(editPhoto!.bitmap, editPhoto!.crop, final))
+        const source = shown?.image ?? before
+        image = await attempts({ kind: 'edit', additional: request }, own(resized(source, small)), drawn => composeEdit(drawn, source, signal), '사진을 고치는 중')
+        if (!image) warning = REQUEST_FAILED
+      } else if (tab === 'product') {
+        product = shown?.product ?? { bitmap: slot.bitmap!, setup: { sceneId: slot.sceneId, color: slot.color, scale: slot.scale }, subject }
+        const retouch = (from: ImageBitmap) => attempts({ kind: 'retouch', subject: product!.subject, additional: request }, own(resized(from, small)), async drawn => {
+          const set = await place(product!)(drawn)
+          return set && composeEdit(set, from, signal)
+        }, '요청사항을 반영하는 중')
+        name = shown?.name ?? slot.name
+        before = shown?.before ?? own(productInput(product.bitmap, product.setup, product.subject, small))
+        if (shown) { image = await retouch(shown.image); if (!image) warning = REQUEST_FAILED } else {
+          image = await attempts({ kind: 'product', subject, sceneId: slot.sceneId, color: slot.color }, before, place(product))
+          // The set's own props win over a request in the same prompt, so the request is made on the finished set.
+          if (image && request && !signal.aborted) {
+            const asked = await retouch(image)
+            if (asked) image = asked; else warning = REQUEST_FAILED
+          }
+          if (!image) warning = POSITION_FAILED
+        }
+      } else {
+        name = input === 'photo' ? photo!.name : collage.name
+        before = own(input === 'photo' ? photoInput(photo!.bitmap, photo!.crop, small) : resized(own(composeIllustBitmap(layers, final)), small))
+        const next = await draw({ kind: input, styleId, additional: request }, before), drawn = await next()
+        image = signal.aborted ? null : resized(drawn, final, input === 'collage' ? COLLAGE_TRIM : 0)
       }
       if (image) own(image)
       if (signal.aborted) return
-      if (!image) { onError(POSITION_FAILED); return }
-      const made: StudioResult = { id: crypto.randomUUID(), tab, name, image, before, badge: defaultBadge(), titled: false, saved: false }
+      if (!image) { onError(warning); return }
+      const made: StudioResult = { id: crypto.randomUUID(), tab, ratio: target, name, image, before, product, badge: defaultBadge(), titled: false, saved: false }
       owned.delete(image); owned.delete(before)
       setResults(current => [...current, made]); select(made.id)
-      onStatus('새 결과를 만들었습니다. 마음에 들면 저장하세요.')
+      if (warning) onError(warning); else onStatus('새 결과를 만들었습니다. 마음에 들면 저장하세요.')
     } catch (error) { if (!signal.aborted) onError(message(error)) }
     finally {
       for (const bitmap of owned) bitmap.close()
@@ -304,9 +355,11 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
   }
   function startOver() {
     const lost = tabResults.filter(item => !item.saved).length
-    if (!window.confirm(`${tab === 'draw' ? '그림으로 바꾸기' : '제품 스튜디오'}를 처음부터 시작할까요? 고른 사진과 ${lost ? `저장하지 않은 결과 ${lost}개가` : '작업이'} 사라집니다.`)) return
+    if (!window.confirm(`'${TABS.find(item => item.id === tab)!.label}' 작업을 처음부터 시작할까요? 고른 사진과 ${lost ? `저장하지 않은 결과 ${lost}개가` : '작업이'} 사라집니다.`)) return
     setResults(current => current.filter(item => item.tab !== tab)); select(null); onError('')
-    if (tab === 'draw') { setPhoto(null); setHistory({ past: [], present: emptyCollage(), future: [] }); setSelection(null); setInput('photo'); setAdditional('') }
+    setRequests(current => ({ ...current, [tab]: '' }))
+    if (tab === 'edit') setEditPhoto(null)
+    else if (tab === 'draw') { setPhoto(null); setHistory({ past: [], present: emptyCollage(), future: [] }); setSelection(null); setInput('photo') }
     else setSlots({ object: emptySlot('object'), flat: emptySlot('flat') })
     onStatus('새로 시작합니다.')
   }
@@ -344,7 +397,11 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
         {result ? <FitStage size={result.image}>{scale => holding
           ? <BitmapCanvas bitmap={result.before} width={result.image.width * scale} className="illust-canvas" label="바꾸기 전" />
           : <IllustTitleCanvas source={result.image} badge={shownTitle(result)} scale={scale} disabled={off} onChange={badge => changeTitle({ badge })} onError={onError} />}</FitStage>
-          : !hasInput ? <div className="empty"><div className="drop-target studio-empty">{tab === 'draw' ? <>
+          : !hasInput ? <div className="empty"><div className="drop-target studio-empty">{tab === 'edit' ? <>
+            <strong>글로 적어 사진을 고칩니다</strong>
+            <span>바꾸고 싶은 것을 적으면 그 부분만 고치고 나머지는 그대로 둡니다.</span>
+            <div><button className="primary" disabled={off} onClick={() => choosePhoto('photo')}>사진 고르기</button></div>
+          </> : tab === 'draw' ? <>
             <strong>사진을 그림으로 바꿉니다</strong>
             <span>사진 한 장을 그대로 바꾸거나, 여러 장을 한 장면으로 합쳐 바꿀 수 있습니다.</span>
             <div><button className="primary" disabled={off} onClick={() => choosePhoto('photo')}>사진 고르기</button><button disabled={off} onClick={() => { onError(''); setDialog('cutout') }}>여러 장 합치기</button></div>
@@ -354,19 +411,20 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
             <div><button className="primary" disabled={off} onClick={() => choosePhoto(subject === 'object' ? 'product' : 'book')}>사진 고르기</button></div>
           </>}</div></div>
             : tab === 'product' ? <FitStage size={size}>{scale => <ProductView product={slot.bitmap!} setup={slot} subject={subject} size={size} scale={scale} />}</FitStage>
+              : tab === 'edit' ? <FitStage size={size}>{scale => <PhotoView photo={editPhoto!.bitmap} crop={editPhoto!.crop} size={size} scale={scale} disabled={off} onCrop={crop => setEditPhoto(current => current && { ...current, crop })} />}</FitStage>
               : input === 'photo' ? <FitStage size={size}>{scale => <PhotoView photo={photo!.bitmap} crop={photo!.crop} size={size} scale={scale} disabled={off} onCrop={crop => setPhoto(current => current && { ...current, crop })} />}</FitStage>
                 : <IllustCanvas layers={layers} selectedId={selection} size={size} showTitleArea={titleArea} disabled={off} onSelect={setSelection} onChange={(id, placement) => changeLayer(id, { placement })} />}
-        {running && <RunOverlay attempt={running.attempt} progress={engine.progress} onCancel={() => void cancel()} />}
+        {running && <RunOverlay attempt={running.attempt} note={running.note} progress={engine.progress} onCancel={() => void cancel()} />}
       </div>
       {(result || hasInput) && <p className="studio-caption">{result ? `${result.image.width} × ${result.image.height} px · ${result.saved ? '저장됨' : '저장 전'}`
         : `${ratio} · ${size.width} × ${size.height} px${tab === 'product' ? ' · 배경을 만들기 전 밑그림' : ''}`}</p>}
-      {tabResults.length > 0 && <ResultStrip inputLabel={tab === 'product' ? '밑그림' : input === 'collage' ? '배치' : '원본'} results={tabResults} selected={result?.id ?? null} disabled={off}
+      {tabResults.length > 0 && <ResultStrip inputLabel={tab === 'product' ? '밑그림' : tab === 'draw' && input === 'collage' ? '배치' : '원본'} results={tabResults} selected={result?.id ?? null} disabled={off}
         onSelect={select} onRemove={removeResult} onHold={setHolding} />}
     </div>
 
     <aside className="studio-side" aria-label="AI 변환 설정">
       {!titleShown && <fieldset className="studio-options" disabled={off}>
-        {tab === 'draw' ? <>
+        {tab === 'edit' ? editPhoto && <div className="studio-source"><span title={editPhoto.name}>{editPhoto.name}</span><button onClick={() => choosePhoto('photo')}>바꾸기</button></div> : tab === 'draw' ? <>
           {(photo || layers.length > 0) && <Segmented label="사진 수" items={INPUTS} value={input} onChange={value => { setInput(value); edited() }} />}
           {input === 'photo' && photo && <div className="studio-source"><span title={photo.name}>{photo.name}</span><button onClick={() => choosePhoto('photo')}>바꾸기</button></div>}
           {input === 'collage' && (layers.length > 0 || history.past.length + history.future.length > 0) && <div className="studio-source">
@@ -378,18 +436,16 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
           <Segmented label="제품 종류" items={SUBJECTS} value={subject} onChange={value => { setSubject(value); edited() }} />
           {slot.bitmap && <div className="studio-source"><span title={slot.name}>{slot.name}</span><button onClick={() => choosePhoto(subject === 'object' ? 'product' : 'book')}>바꾸기</button></div>}
         </>}
-        {hasInput && <label className="field-row"><span>비율</span><select aria-label="캔버스 비율" value={ratio} onChange={event => changeRatio(event.target.value as StudioRatio)}>{ILLUST_RATIOS.map(item => <option key={item}>{item}</option>)}</select></label>}
+        {hasInput && <label className="field-row"><span>비율</span><select aria-label="캔버스 비율" value={ratio} onChange={event => changeRatio(event.target.value as StudioRatio)}>{(tab === 'edit' ? STUDIO_RATIOS : ILLUST_RATIOS).map(item => <option key={item}>{item}</option>)}</select></label>}
         {tab === 'product' && slot.bitmap && <label className="field-row"><span>크기</span><input type="range" aria-label="제품 크기" min={PRODUCT_SCALE.min} max={PRODUCT_SCALE.max} step={PRODUCT_SCALE.step} value={slot.scale} onChange={event => changeSlot({ scale: event.target.valueAsNumber })} /></label>}
         {tab === 'draw' && input === 'collage' && layer && <>
           <LayerTools layers={layers} selected={layer} onSelect={setSelection} onOrder={orderLayer} onFlip={() => changeLayer(layer.id, { flipped: !layer.flipped })} onFeather={value => void feather(value)} onRemove={removeLayer} />
           <label className="studio-check"><input type="checkbox" checked={titleArea} onChange={event => setTitleArea(event.target.checked)} />타이틀 안전 영역</label>
         </>}
-        <h2>{tab === 'draw' ? '화풍' : '배경'}</h2>
-        {tab === 'draw' ? <>
-          <TileGrid label="화풍" kind="style" items={STUDIO_STYLES} value={styleId} onChange={id => setStyleId(id)} />
-          <label className="studio-extra">추가 요청 <span>(선택)</span><textarea aria-label="추가 요청" rows={2} maxLength={STUDIO_ADDITIONAL_LIMIT} placeholder="예: 따뜻한 저녁 빛" value={additional} onChange={event => setAdditional(event.target.value.replace(/\s*\n\s*/g, ' '))} /></label>
-        </> : <>
-          <TileGrid label="배경" kind="scene" items={STUDIO_SCENES} value={slot.sceneId} onChange={sceneId => changeSlot({ sceneId })} />
+        <h2>{tab === 'edit' ? '이렇게 적어 보세요' : tab === 'draw' ? '화풍' : '배경'}</h2>
+        {tab === 'edit' ? <ul className="studio-examples">{EDIT_EXAMPLES.map(text => <li key={text}><button onClick={() => setRequests(current => ({ ...current, edit: text }))}>{text}</button></li>)}</ul>
+          : tab === 'draw' ? <TileGrid label="화풍" kind="style" items={STUDIO_STYLES} value={styleId} onChange={id => setStyleId(id)} /> : <>
+          <TileGrid label="배경" kind="scene" items={scenesFirstFor(subject, STUDIO_SCENES)} value={slot.sceneId} onChange={sceneId => changeSlot({ sceneId })} />
           {slot.sceneId === 'solid_color' && <div className="field-row"><span>색</span><div className="studio-colors" role="radiogroup" aria-label="배경색">
             {STUDIO_COLOR_OPTIONS.map(({ id, label }) => <button key={id} className="swatch" role="radio" aria-checked={slot.color === id} aria-label={label} title={label}
               style={{ background: SWATCHES[id] }} onClick={() => changeSlot({ color: id })} />)}
@@ -403,9 +459,16 @@ export function AiStudio({ active, toolbar, photos, readPhoto, openPhotos, actio
       </div>}
       {result && titleShown && <fieldset className="studio-options" disabled={off}><IllustTitleForm size={result.image} badge={result.badge} onChange={badge => changeTitle({ badge })} /></fieldset>}
       {!titleShown && <div className="studio-make">
+        <label className="studio-extra">{REQUESTS[tab].label}{REQUESTS[tab].optional && <span> (선택)</span>}<textarea aria-label={REQUESTS[tab].label} rows={2} disabled={off} maxLength={STUDIO_ADDITIONAL_LIMIT} placeholder={REQUESTS[tab].placeholder}
+          value={requests[tab]} onChange={event => { const text = event.target.value.replace(/\s*\n\s*/g, ' '); setRequests(current => ({ ...current, [tab]: text })) }} /></label>
         {engine.status?.installed ? <>
           {full && <p className="studio-note">결과는 {RESULT_LIMIT}개까지 둘 수 있습니다. 하나를 지우면 다시 만들 수 있습니다.</p>}
-          <button className="primary" disabled={off || !hasInput || full} onClick={() => void generate()}>{tab === 'product' ? '배경 만들기' : tabResults.length ? '다시 바꾸기' : '그림으로 바꾸기'}</button>
+          {tab === 'edit' ? <button className="primary" disabled={off || !hasInput || !request || full} title="지금 보이는 그림을 고칩니다" onClick={() => void generate()}>{result ? '이어서 수정하기' : '수정하기'}</button>
+            : tab === 'product' && result ? <div className="studio-make-row">
+              <button disabled={off || full} title="고른 배경으로 처음부터 새로 만듭니다" onClick={() => void generate()}>배경 만들기</button>
+              <button className="primary" disabled={off || !request || full} title={request ? '지금 보이는 사진에서 요청사항만 바꿉니다' : '요청사항을 적으면 지금 보이는 사진을 고칠 수 있습니다'} onClick={() => void generate(true)}>이 사진 고치기</button>
+            </div>
+              : <button className="primary" disabled={off || !hasInput || full} onClick={() => void generate()}>{tab === 'product' ? '배경 만들기' : tabResults.length ? '다시 바꾸기' : '그림으로 바꾸기'}</button>}
         </> : <InstallCard engine={engine} />}
       </div>}
     </aside>

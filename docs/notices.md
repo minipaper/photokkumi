@@ -50,10 +50,10 @@ AI 변환은 아래 실행 파일과 모델을 사용합니다. 앱 설치 파�
 
 ## AI 변환 미리보기 그림 (`src/renderer/public/studio/*.webp`)
 
-화풍·배경 고르기에 쓰는 192px 미리보기 22장은 아래 [Unsplash License](https://unsplash.com/license) 사진을 이 앱과 같은 엔진·모델·프롬프트(FLUX.2 Klein 4B, Apache-2.0)로 변환해 만들었습니다. 사람이 나오지 않는 사진만 썼고 원본 사진 파일은 저장소에 포함하지 않습니다.
+화풍·배경 고르기에 쓰는 192px 미리보기 36장은 아래 [Unsplash License](https://unsplash.com/license) 사진을 이 앱과 같은 엔진·모델·프롬프트(FLUX.2 Klein 4B, Apache-2.0)로 변환해 만들었습니다. 사람이 나오지 않는 사진만 썼고 원본 사진 파일은 저장소에 포함하지 않습니다.
 
 - 화풍 15장: 체리 팬케이크 `photo-1624462966542-73575ac06d69`
-- 배경 7장: 갈색 유리병 `photo-1608571423902-eed4a5ad8108`
+- 배경 21장: 갈색 유리병 `photo-1608571423902-eed4a5ad8108`
 
 ## README 스크린샷 샘플 사진 출처 (Unsplash License)
 

@@ -1,4 +1,5 @@
 import { STUDIO_SIZES, type StudioRatio } from './ai-studio'
+import { ILLUST_RATIOS } from './illust-compose'
 
 /** Which part of a photo fills the canvas: 0 = left/top, 0.5 = centre, 1 = right/bottom of the part that is cut away. */
 export interface StudioCrop { x: number; y: number }
@@ -8,10 +9,10 @@ interface Size { width: number; height: number }
 export const STUDIO_RATIOS = Object.keys(STUDIO_SIZES) as StudioRatio[]
 
 /** The canvas ratio that cuts the least off the photo. */
-export function nearestRatio(photo: Size): StudioRatio {
+export function nearestRatio(photo: Size, ratios: readonly StudioRatio[] = ILLUST_RATIOS): StudioRatio {
   const aspect = Math.log(photo.width / photo.height)
   const distance = (ratio: StudioRatio) => Math.abs(Math.log(STUDIO_SIZES[ratio].width / STUDIO_SIZES[ratio].height) - aspect)
-  return STUDIO_RATIOS.reduce((best, ratio) => distance(ratio) < distance(best) ? ratio : best)
+  return ratios.reduce((best, ratio) => distance(ratio) < distance(best) ? ratio : best)
 }
 
 /** Source rectangle (photo pixels) that covers the canvas. */

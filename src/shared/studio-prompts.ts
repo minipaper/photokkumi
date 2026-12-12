@@ -82,6 +82,8 @@ const SKETCH = 'Turn the rough background sketch into'
 /** For scenes whose sketch is only a plain gray backdrop. */
 const PLAIN = 'Replace the plain gray background with'
 const PODIUM_LIGHT = 'the wall becomes a warm beige seamless backdrop with soft window light and gentle leaf shadows.'
+const flatLay = (subject: string, surface: string, props: string) =>
+  `Straight top-down flat lay photo: the ${subject} lies flat on ${surface}. Around the edges of the frame place ${props}, not touching the ${subject}. Soft daylight and a realistic soft shadow around the ${subject}.`
 /** `subject` is how the prompt names what stands in the scene. */
 const SCENE_PRESETS: Record<StudioSceneId, { label: string; topDown?: boolean; text(subject: string, color: string): string }> = {
   stone_podium: {
@@ -102,9 +104,65 @@ const SCENE_PRESETS: Record<StudioSceneId, { label: string; topDown?: boolean; t
     label: '물결',
     text: () => `${PLAIN} a fresh advertising set: shallow clear rippling water around the base, pale blue seamless backdrop, water droplets and bright sunlight caustics.`
   },
+  marble_bath: {
+    label: '대리석 욕실',
+    text: subject => `${PLAIN} a bright luxury bathroom set: only the ${subject} on a polished white marble counter with fine gray veins, a softly blurred pale tiled wall far behind, fresh morning window light.`
+  },
+  wood_table: {
+    label: '카페 테이블',
+    text: subject => `${PLAIN} a cozy cafe set: only the ${subject} on a warm wooden tabletop, a softly blurred cafe interior with warm lamps far behind, golden afternoon light.`
+  },
+  kitchen: {
+    label: '주방',
+    text: subject => `${PLAIN} a bright kitchen set: the ${subject} on a pale stone countertop, softly blurred white cabinets and a small green herb pot far behind, clean morning light.`
+  },
+  concrete: {
+    label: '콘크리트',
+    text: subject => `${PLAIN} an empty minimal set: only the ${subject} on a smooth light gray concrete surface before a plain concrete wall, hard diagonal window light and a crisp shadow, nothing else beside it.`
+  },
+  pastel_arch: {
+    label: '파스텔 아치',
+    text: subject => `${SKETCH} a playful pastel advertising set: the flat disc under the ${subject} becomes a round matte cream podium in the same place, the wall becomes a smooth pale pink wall with one large cream arch behind the ${subject}, the floor becomes soft peach, soft even studio light.`
+  },
+  silk: {
+    label: '실크',
+    text: subject => `${PLAIN} an elegant set: champagne satin fabric falls in soft flowing folds behind and under the ${subject}, gentle glossy highlights, soft warm light, nothing else beside it.`
+  },
+  flowers: {
+    label: '꽃',
+    text: subject => `${PLAIN} a romantic set: fresh white and pale pink flowers around the base and at both sides of the ${subject}, soft cream backdrop and surface, airy spring daylight.`
+  },
+  forest: {
+    label: '숲',
+    text: subject => `${PLAIN} a natural forest set: the ${subject} on a flat stone with green moss and small ferns around it, softly blurred green trees far behind, dappled sunlight.`
+  },
+  beach: {
+    label: '해변',
+    text: subject => `${PLAIN} a summer beach set: only the ${subject} on fine pale sand, softly blurred turquoise sea and clear blue sky far behind, bright sunlight and a crisp shadow.`
+  },
+  neon: {
+    label: '네온',
+    text: subject => `${PLAIN} an empty night studio: only the ${subject} on a dark wet reflective surface, bright magenta and cyan neon light tubes glowing on the wall behind, the ${subject} clearly lit by a soft white light from the front, nothing else beside it.`
+  },
+  winter: {
+    label: '겨울',
+    text: subject => `${PLAIN} a cozy winter set: the ${subject} on soft white snow with small pine branches at both sides, warm out-of-focus fairy lights on a deep blue evening background.`
+  },
   linen_flatlay: {
     label: '린넨 플랫레이', topDown: true,
-    text: subject => `Straight top-down flat lay photo: the ${subject} lies flat on softly wrinkled natural linen fabric. Around the edges of the frame place a cup of coffee, reading glasses and small dried flowers, not touching the ${subject}. Soft daylight and a realistic soft shadow around the ${subject}.`
+    text: subject => flatLay(subject, 'softly wrinkled natural linen fabric', 'a cup of coffee, reading glasses and small dried flowers')
+  },
+  marble_flatlay: {
+    label: '대리석 플랫레이', topDown: true,
+    text: subject => flatLay(subject, 'polished white marble with fine gray veins', 'a small eucalyptus branch, a folded white towel and a candle')
+  },
+  wood_flatlay: {
+    label: '책상 플랫레이', topDown: true,
+    text: subject => flatLay(subject, 'a warm oak wood desk', 'a cup of coffee, a pencil and a small green plant')
+  },
+  leaf_flatlay: {
+    label: '잎사귀 플랫레이', topDown: true,
+    text: subject => flatLay(subject, 'a plain pale sage green paper background', 'fresh green tropical leaves and small white flowers')
   }
 }
 const OBJECT_RULES = 'Keep every product exactly unchanged and exactly where it is: same number of products, same shape, color, label, size, position and angle. Realistic contact shadow. '
@@ -122,7 +180,13 @@ export function cleanAdditional(value: string): string {
   return value.replace(/\s+/g, ' ').replace(/[\p{Cc}\p{Cf}"<>]/gu, '').replace(/ +/g, ' ').trim()
 }
 
+const EDIT_RULES = 'Change only what is asked. Keep everything else exactly the same: same framing, people, faces, clothing, objects, positions, colors and light. '
+  + 'The result matches the look, light and perspective of the picture. No added text unless asked.'
+const RETOUCH_RULES = 'Change only the surroundings as asked. Keep the rest of the set, the framing and the light exactly the same.'
+
 export function buildStudioPrompt(job: StudioJob): string {
+  if (job.kind === 'edit') return `Edit this picture: ${cleanAdditional(job.additional)}. ${EDIT_RULES}`
+  if (job.kind === 'retouch') return `Edit this product photo: ${cleanAdditional(job.additional)}. ${RETOUCH_RULES} ${job.subject === 'flat' ? FLAT_RULES : OBJECT_RULES}`
   if (job.kind === 'product') {
     const scene = SCENE_PRESETS[job.sceneId], flat = job.subject === 'flat'
     const text = scene.text(flat ? 'book or box' : 'product', COLOR_PRESETS[job.color].name)

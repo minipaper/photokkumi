@@ -18,7 +18,7 @@ export function TileGrid<Id extends string>({ label, kind, items, value, onChang
 }
 
 export function Segmented<Id extends string>({ label, items, value, disabled, onChange }: { label: string; items: readonly { id: Id; label: string }[]; value: Id; disabled?: boolean; onChange(id: Id): void }) {
-  return <div className="segmented" role="radiogroup" aria-label={label}>
+  return <div className={`segmented${items.length === 3 ? ' three' : ''}`} role="radiogroup" aria-label={label}>
     {items.map(item => <button key={item.id} role="radio" aria-checked={value === item.id} disabled={disabled} onClick={() => onChange(item.id)}>{item.label}</button>)}
   </div>
 }

@@ -232,7 +232,7 @@ test('안전한 창 설정·IPC 거부·잘못된 이미지 거부', async () =>
   expect(await page.evaluate(png => window.photokkumi.saveIllust({ sourceName: '../photo.png', png: new Uint8Array(png) }), smallPng))
     .toEqual({ ok: false, error: '유효하지 않은 저장 요청입니다.' })
   expect(await page.evaluate(png => window.photokkumi.saveIllust({ sourceName: 'photo.png', png: new Uint8Array(png) }), smallPng))
-    .toEqual({ ok: false, error: '그림 크기는 1200 × 1600, 1600 × 1600, 1600 × 1200 중 하나여야 합니다.' })
+    .toEqual({ ok: false, error: '지원하지 않는 그림 크기입니다.' })
   expect(await page.evaluate(png => window.photokkumi.saveIllust({
     sourceName: 'photo.png', kind: 'title', format: 'webp' as never, png: new Uint8Array(png)
   }), smallPng)).toEqual({ ok: false, error: '유효하지 않은 저장 요청입니다.' })

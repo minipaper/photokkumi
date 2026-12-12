@@ -23,7 +23,7 @@ describe('AI 변환 프롬프트', () => {
   it('keeps the whole photo, and the collage rules, apart', () => {
     for (const id of STUDIO_STYLE_IDS) {
       expect(style('photo', id)).toContain('Redraw this entire photo in this style.')
-      expect(style('collage', id)).toContain('dissolving all photo edges seamlessly')
+      expect(style('collage', id)).toContain('dissolve all photo edges seamlessly')
       expect(style('collage', id)).not.toContain('Redraw this entire photo')
     }
     for (const id of ['travel_poster', 'retro_risograph'] as const) expect(style('photo', id)).toMatch(/continues past all four edges(?!.*(poster|paper margin))/)

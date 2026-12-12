@@ -69,8 +69,8 @@ const STYLE_PRESETS: Record<StudioStyleId, { label: string; direction: string; p
 const PHOTO_RULES = 'Redraw this entire photo in this style. Keep the exact same composition, framing, people, faces, expressions, clothing and objects in their original positions and natural colors. '
   + 'The artwork fills the whole canvas edge to edge. No frames, no borders, no added text or letters.'
 const COLLAGE_RULES = 'The painting covers the whole canvas to all four edges. No comic panels, no rectangular frames, no black box borders, no grid lines, no text or letters. '
-  + 'Preserve every person\'s face, clothing and pose and every landmark in their exact positions, '
-  + 'while dissolving all photo edges seamlessly into one continuous landscape of soft open sky, gentle clouds and natural scenery.'
+  + 'Keep every single element of the input, each person, dish, cup, object and landmark, complete, at the same size and in its exact position, with the same face, clothing and pose. Remove nothing. '
+  + 'Only the empty background changes: dissolve all photo edges seamlessly into one continuous landscape of soft open sky, gentle clouds and natural scenery.'
 
 const COLOR_PRESETS: Record<StudioColor, { label: string; name: string }> = {
   coral: { label: '코랄', name: 'coral pink' },

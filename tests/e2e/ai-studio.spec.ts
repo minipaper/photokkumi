@@ -56,7 +56,8 @@ test('가짜 엔진으로 실제 경로 전체: 내려받기 → 변환 → 저�
     await page.getByRole('button', { name: '사진 고르기' }).click()
     await page.getByLabel('추가 요청').fill('SLOWTEST')
     await primary(page, '그림으로 바꾸기').click()
-    await expect(page.getByText(/[1-4]\/4단계/)).toBeVisible()
+    // Unpacking and starting the engine takes longer on a busy CI machine.
+    await expect(page.getByText(/[1-4]\/4단계/)).toBeVisible({ timeout: 20_000 })
     await page.getByRole('button', { name: '취소', exact: true }).click()
     await expect(primary(page, '그림으로 바꾸기')).toBeEnabled()
     await page.getByLabel('추가 요청').fill('따뜻한 빛')

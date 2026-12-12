@@ -57,7 +57,7 @@ AI 변환은 아래 실행 파일과 모델을 사용합니다. 앱 설치 파�
 
 ## README 스크린샷 샘플 사진 출처 (Unsplash License)
 
-`docs/images/*.png` 스크린샷은 [Unsplash License](https://unsplash.com/license)(상업·비상업 무료) 사진들을 `scripts/readme-shots.mjs` 실행 시 임시로 불러와 앱 화면만 캡처했습니다(원본 사진 파일은 저장소에 포함하지 않음).
+`docs/images/*.png` 스크린샷(`illust.png`·`product-studio.png`는 Windows 실제 앱 화면)은 [Unsplash License](https://unsplash.com/license)(상업·비상업 무료) 사진들을 `scripts/readme-shots.mjs` 실행 시 임시로 불러와 앱 화면만 캡처했습니다(원본 사진 파일은 저장소에 포함하지 않음).
 
 - 공원 커플 사진: `photo-1763739906424-757c3635e3e9` (Phuong Nguyen, Unsplash)
 - 거리 주차 차량 사진: `photo-1763268265028-1631360c07dd` (Unsplash)
@@ -65,4 +65,5 @@ AI 변환은 아래 실행 파일과 모델을 사용합니다. 앱 설치 파�
 - 해변 노을 사진: `photo-1507525428034-b723cf961d3e` (Sean Oulashin, Unsplash)
 - 라떼 아트 사진: `photo-1534778101976-62847782c213` (Unsplash)
 - 체리 팬케이크 사진: `photo-1624462966542-73575ac06d69` (Unsplash)
+- 갈색 유리병 사진: `photo-1608571423902-eed4a5ad8108` (Unsplash)
 - 티타임 플랫레이 사진: `photo-1596710629144-6f6abf933384` (Unsplash)

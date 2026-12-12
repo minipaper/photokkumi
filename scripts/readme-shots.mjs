@@ -1,5 +1,5 @@
 import { _electron as electron } from '@playwright/test'
-import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -11,18 +11,7 @@ import { URL } from 'node:url'
 //   npm run build && npm run shots
 // Optional cache dir: PHOTOKKUMI_SHOT_CACHE=/path/to/dir (needs ffmpeg for car crop & video clip, macOS sips for resize).
 const ROOT = process.cwd(), OUT = resolve(ROOT, 'docs/images-raw'), W = 1280, H = 800
-if (process.argv.includes('--illust')) {
-  const shots = await mkdtemp(join(tmpdir(), 'pk-readme-illust-'))
-  try {
-    const result = spawnSync('playwright', ['test', 'tests/e2e/ai-studio.spec.ts', '--project=native', '--grep', '760×580'], {
-      stdio: 'inherit', env: { ...process.env, PHOTOKKUMI_STUDIO_SHOTS: shots, PHOTOKKUMI_STUDIO_PHOTOS: process.env.PHOTOKKUMI_SHOT_CACHE ?? '' }
-    })
-    if (result.error) throw result.error
-    if (result.status !== 0) throw new Error('AI 변환 스크린샷 캡처에 실패했습니다.')
-    await copyFile(join(shots, 'draw-title-1180x820.png'), resolve(ROOT, 'docs/images/illust.png'))
-  } finally { await rm(shots, { recursive: true, force: true }) }
-  process.exit(0)
-}
+// docs/images/illust.png and product-studio.png show real pictures of the local AI and are captured by hand on Windows (docs/ai-studio.md).
 const dir = await mkdtemp(join(tmpdir(), 'pk-readme-')), saved = join(dir, '결과'); await mkdir(saved); await mkdir(OUT, { recursive: true })
 const cacheDir = process.env.PHOTOKKUMI_SHOT_CACHE || ''
 

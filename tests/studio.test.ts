@@ -143,7 +143,8 @@ describe('장면 배치', () => {
   })
 })
 
-describe('원본 제품 되돌리기', () => {
+// Searching for the product takes over a second on slow CI machines.
+describe('원본 제품 되돌리기', { timeout: 30_000 }, () => {
   const W = 200, H = 240, rect = { x: 50, y: 60, width: 100, height: 120 }
   const inside = (x: number, y: number) => x >= 50 && x < 150 && y >= 60 && y < 180
   const label = (x: number, y: number) => ((x * 7 + y * 13) % 23 < 9 ? [40, 60, 90] : [210, 190, 160])

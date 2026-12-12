@@ -65,18 +65,20 @@ export function BitmapCanvas({ bitmap, width, label, className }: { bitmap: Imag
   return <canvas ref={canvas} className={className} width={w} height={h} style={{ width, height: width * bitmap.height / bitmap.width }} {...(label ? { role: 'img', 'aria-label': label } : { 'aria-hidden': true })} />
 }
 
-export interface StripResult { id: string; image: ImageBitmap; saved: boolean }
+export interface StripResult { id: string; thumb: ImageBitmap; saved: boolean }
 export function ResultStrip({ inputLabel, results, selected, disabled, onSelect, onRemove, onHold }: {
   inputLabel: string; results: readonly StripResult[]; selected: string | null; disabled: boolean
   onSelect(id: string | null): void; onRemove(id: string): void; onHold(held: boolean): void
 }) {
   const release = () => onHold(false)
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => { list.current?.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }, [selected, results.length])
   return <div className="studio-strip">
-    <div className="studio-versions" role="group" aria-label="결과">
+    <div className="studio-versions" ref={list} role="group" aria-label="결과" onWheel={event => { if (!event.deltaX) event.currentTarget.scrollLeft += event.deltaY }}>
       <button className="studio-version input" aria-pressed={selected === null} disabled={disabled} title="바꾸기 전 화면으로 돌아가 고치기" onClick={() => onSelect(null)}>{inputLabel}</button>
-      {results.map(({ id, image, saved }, index) => <div key={id} className="studio-version-cell">
+      {results.map(({ id, thumb, saved }, index) => <div key={id} className="studio-version-cell">
         <button className="studio-version" aria-label={`결과 ${index + 1}${saved ? ' · 저장됨' : ''}`} title={saved ? '저장됨' : '저장 전'} aria-pressed={selected === id} disabled={disabled} onClick={() => onSelect(id)}>
-          <BitmapCanvas bitmap={image} width={52} />
+          <BitmapCanvas bitmap={thumb} width={52} />
           {saved && <span className="studio-saved" aria-hidden="true">✓</span>}
         </button>
         {selected === id && !disabled && <button className="studio-remove" aria-label={`결과 ${index + 1} 지우기`} title="이 결과 지우기" onClick={() => onRemove(id)}>×</button>}

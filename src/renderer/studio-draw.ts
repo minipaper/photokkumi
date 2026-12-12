@@ -1,3 +1,4 @@
+import { encodePng } from './export'
 import type { StudioColor, StudioSceneId } from '../shared/ai-studio'
 import { flattenedSize, type Quad } from '../shared/homography'
 import type { IllustSize } from '../shared/illust-compose'
@@ -66,6 +67,14 @@ export function drawProduct(context: Context, product: ImageBitmap, { sceneId, s
 }
 export const productInput = (product: ImageBitmap, setup: ProductSetup, subject: StudioSubject, size: IllustSize) =>
   paint(size, context => drawProduct(context, product, setup, subject, size))
+
+/** A finished picture kept as PNG: only the one on screen is unpacked, so any number of results fits in memory. */
+export interface PackedPicture { blob: Blob; width: number; height: number }
+export async function packPicture(bitmap: ImageBitmap): Promise<PackedPicture> {
+  const { width, height } = bitmap, png = await encodePng(await createImageBitmap(bitmap))
+  return { blob: new Blob([png.buffer as ArrayBuffer], { type: 'image/png' }), width, height }
+}
+export const unpackPicture = ({ blob }: PackedPicture) => createImageBitmap(blob)
 
 /** Runs one job in its own worker; aborting ends the worker. */
 function work(request: StudioWorkerRequest, transfer: Transferable[], signal?: AbortSignal): Promise<ImageBitmap | null> {

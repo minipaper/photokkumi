@@ -268,7 +268,8 @@ test('사진 한 장: 화풍 고르기 → 변환 → 비교 → 타이틀 → P
 
     // Closing asks only because of the unsaved second result; cancelling keeps the work, saving writes it.
     await requestClose()
-    const close = page.getByRole('dialog', { name: '저장하지 않은 편집' })
+    const close = page.getByRole('dialog', { name: '저장하지 않은 그림' })
+    await expect(close).toContainText('AI로 만든 그림 1장을 저장하지 않았습니다. 저장하지 않고 닫으면 삭제됩니다.')
     await close.getByRole('button', { name: '취소' }).click()
     await expect(close).toBeHidden()
     await expect(results(page)).toHaveCount(2)
@@ -278,7 +279,7 @@ test('사진 한 장: 화풍 고르기 → 변환 → 비교 → 타이틀 → P
     expect(errors).toEqual([])
     await requestClose()
     const closed = page.waitForEvent('close')
-    await close.getByRole('button', { name: '저장', exact: true }).click()
+    await close.getByRole('button', { name: '모두 저장하고 닫기' }).click()
     await closed
     expect((await readdir(directory)).filter(name => name.startsWith('풍경_')).sort()).toEqual(['풍경_illust_result.png', '풍경_illust_result_1.png', '풍경_illust_result_title.jpg', '풍경_illust_result_title.png', '풍경_illust_result_title_1.png', '풍경_illust_result_title_2.png'])
     expect(hash(await readFile(source))).toBe(hash(original))
@@ -294,11 +295,11 @@ test('닫기에서 저장이 취소되거나 실패하면 앱과 작업이 그�
     await page.getByRole('button', { name: '사진 고르기' }).click()
     await primary(page, '그림으로 바꾸기').click()
     await expect(results(page)).toHaveCount(1)
-    const close = page.getByRole('dialog', { name: '저장하지 않은 편집' })
+    const close = page.getByRole('dialog', { name: '저장하지 않은 그림' })
     for (const folder of [[], [join(directory, '없는 폴더')]]) {
       await choose(folder)
       await requestClose()
-      await close.getByRole('button', { name: '저장', exact: true }).click()
+      await close.getByRole('button', { name: '모두 저장하고 닫기' }).click()
       await expect(close).toBeHidden()
       await expect(results(page)).toHaveCount(1)
     }
@@ -737,27 +738,67 @@ test('내려받기 전에도 사진을 고를 수 있고, 내려받기·취소·
   } finally { await quit(app) }
 })
 
-test('결과 8개 제한은 지우라고 안내하고, 새로 만들기는 잃을 것이 있을 때만 한 번 묻는다', async () => {
+test('결과는 개수 제한 없이 쌓이고 다시 열면 그대로이며, 새로 만들기와 닫기는 잃을 그림이 있을 때만 묻는다', async () => {
   const source = join(directory, '풍경.png')
   await writeFile(source, makePng(600, 800, () => [120, 160, 90, 255]))
-  const { app, page, choose } = await start()
+  const { app, page, choose, requestClose, errors } = await start()
   try {
-    const restart = page.getByRole('button', { name: '새로 만들기' })
+    const restart = page.getByRole('button', { name: '새로 만들기' }), shown = page.locator('.illust-canvas-host canvas').first()
     await expect(restart).toBeDisabled()
     await choose([source])
     await page.getByRole('button', { name: '사진 고르기' }).click()
     await primary(page, '그림으로 바꾸기').click()
-    for (let count = 2; count <= 8; count++) { await expect(results(page)).toHaveCount(count - 1); await primary(page, '다시 바꾸기').click() }
-    await expect(results(page)).toHaveCount(8)
-    await expect(primary(page, '다시 바꾸기')).toBeDisabled()
-    await expect(page.getByText('결과는 8개까지 둘 수 있습니다.')).toBeVisible()
+    for (let count = 2; count <= 20; count++) { await expect(results(page)).toHaveCount(count - 1); await primary(page, '다시 바꾸기').click() }
+    await expect(results(page)).toHaveCount(20)
+    await expect(primary(page, '다시 바꾸기')).toBeEnabled()
+    // The newest one is scrolled into view; the strip scrolls, the window does not.
+    await expect(results(page).last()).toBeInViewport()
+    await expect(results(page).first()).not.toBeInViewport()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    // An old result is unpacked again and saved exactly as it was made.
+    await results(page).first().click()
+    await expect(page.getByRole('img', { name: '결과를 여는 중' })).toHaveCount(0)
+    await expect(shown).toBeVisible()
+    await choose([directory])
+    await saveButton(page).click()
+    await expect(status(page)).toContainText('풍경_illust_result.png')
+    const saved = PNG.sync.read(await readFile(join(directory, '풍경_illust_result.png')))
+    expect([saved.width, saved.height]).toEqual([1200, 1600])
+    near(pixel(saved, 600, 800), [120, 160, 72])
     page.once('dialog', prompt => void prompt.dismiss())
     await restart.click()
-    await expect(results(page)).toHaveCount(8)
-    page.once('dialog', prompt => { expect(prompt.message()).toContain('저장하지 않은 결과 8개'); void prompt.accept() })
+    await expect(results(page)).toHaveCount(20)
+    const close = page.getByRole('dialog', { name: '저장하지 않은 그림' })
+    await requestClose()
+    await expect(close).toContainText('AI로 만든 그림 19장을 저장하지 않았습니다.')
+    await close.getByRole('button', { name: '취소' }).click()
+    page.once('dialog', prompt => { expect(prompt.message()).toContain('저장하지 않은 결과 19개'); void prompt.accept() })
     await restart.click()
     await expect(page.getByRole('button', { name: '사진 고르기' })).toBeVisible()
     await expect(restart).toBeDisabled()
+    expect(errors).toEqual([])
+    // Nothing made, nothing asked.
+    const closed = page.waitForEvent('close')
+    await requestClose()
+    await closed
+    expect((await readdir(directory)).filter(name => name.startsWith('풍경_'))).toEqual(['풍경_illust_result.png'])
+  } finally { await quit(app) }
+})
+
+test('저장하지 않고 닫기를 고르면 만든 그림을 남기지 않고 닫는다', async () => {
+  const source = join(directory, '풍경.png')
+  await writeFile(source, makePng(600, 800, () => [120, 160, 90, 255]))
+  const { app, page, choose, requestClose } = await start()
+  try {
+    await choose([source])
+    await page.getByRole('button', { name: '사진 고르기' }).click()
+    await primary(page, '그림으로 바꾸기').click()
+    await expect(results(page)).toHaveCount(1)
+    await requestClose()
+    const closed = page.waitForEvent('close')
+    await page.getByRole('dialog', { name: '저장하지 않은 그림' }).getByRole('button', { name: '저장하지 않고 닫기' }).click()
+    await closed
+    expect((await readdir(directory)).filter(name => name.startsWith('풍경'))).toEqual(['풍경.png'])
   } finally { await quit(app) }
 })
 

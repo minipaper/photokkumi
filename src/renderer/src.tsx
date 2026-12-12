@@ -304,11 +304,12 @@ function App() {
   libraryItemsRef.current = libraryItems
   const [dirty, setDirty] = useState(false)
   const [studioToolbar, setStudioToolbar] = useState<HTMLElement | null>(null)
-  const [studioUnsaved, setStudioUnsaved] = useState(false)
+  const [studioUnsaved, setStudioUnsaved] = useState(0)
   const studioActions = useRef<StudioActions>({ save: () => {}, copy: () => {}, saveUnsaved: async () => true })
   // Edits can wait in both the thumbnail and the editor's photo (switching tabs does not ask to save).
   const cropPending = !!cropDraft && !!photo && cropDraft.photoId === photo.id && !sameCrop(normalizeCrop(cropDraft.crop, cropDraft), scene.crop)
-  const anyDirty = studioUnsaved || dirty || cropPending || [...sessions.current.values()].some(session => session.dirty)
+  const anyEdit = dirty || cropPending || [...sessions.current.values()].some(session => session.dirty)
+  const anyDirty = studioUnsaved > 0 || anyEdit
   const [closeRequest, setCloseRequest] = useState<string | null>(null)
   const closeDialog = useRef<HTMLDialogElement>(null)
   useEffect(() => window.photokkumi.onCloseRequested(setCloseRequest), [])
@@ -1968,11 +1969,11 @@ function App() {
       {error && <p role="alert">{error}</p>}
     </dialog>
     <dialog ref={closeDialog} aria-labelledby="close-title" onCancel={event => { event.preventDefault(); if (!busy) cancelClose() }}>
-      <h2 id="close-title">저장하지 않은 편집</h2>
-      <p>편집 내용을 저장하고 닫을까요?</p>
+      <h2 id="close-title">{studioUnsaved ? '저장하지 않은 그림' : '저장하지 않은 편집'}</h2>
+      <p>{studioUnsaved ? `AI로 만든 그림 ${studioUnsaved}장을 저장하지 않았습니다. 저장하지 않고 닫으면 삭제됩니다.${anyEdit ? ' 저장하지 않은 사진 편집도 있습니다.' : ''}` : '편집 내용을 저장하고 닫을까요?'}</p>
       <div className="close-actions">
-        <button disabled={busy} onClick={saveAndClose}>저장</button>
-        <button disabled={busy} onClick={() => { void resolveClose('close').catch(value => setError(String(value))) }}>버리기</button>
+        <button disabled={busy} onClick={saveAndClose}>{studioUnsaved ? '모두 저장하고 닫기' : '저장'}</button>
+        <button disabled={busy} onClick={() => { void resolveClose('close').catch(value => setError(String(value))) }}>{studioUnsaved ? '저장하지 않고 닫기' : '버리기'}</button>
         <button disabled={busy} autoFocus onClick={cancelClose}>취소</button>
       </div>
     </dialog>

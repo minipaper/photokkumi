@@ -40,6 +40,9 @@ test.afterEach(async () => {
   await removeDir(directory)
 })
 
+/** Three tries are drawn and checked before a failure shows; CI machines need more than the usual 5 s. */
+const THREE_TRIES = 20_000
+
 test('가짜 엔진으로 실제 경로 전체: 내려받기 → 변환 → 저장 → 삭제', async () => {
   const fixture = await new StudioFixture().open(), manifest = join(directory, 'studio-manifest.json'), source = join(directory, '풍경.png')
   await writeFile(manifest, JSON.stringify(fixture.manifest()))
@@ -557,7 +560,7 @@ test('제품 스튜디오 물건: 오려내기 → 배경 → 위치 재시도·
 
     await set({ shifts: 3 })
     await primary(page, '배경 만들기').click()
-    await expect(page.getByRole('alert')).toContainText('제품 위치가 맞지 않았습니다. 다른 배경을 고르거나 다시 시도하세요.')
+    await expect(page.getByRole('alert')).toContainText('제품 위치가 맞지 않았습니다. 다른 배경을 고르거나 다시 시도하세요.', { timeout: THREE_TRIES })
     expect(await calls()).toHaveLength(5)
     await expect(results(page)).toHaveCount(1)
 
@@ -606,7 +609,7 @@ test('제품 스튜디오 요청사항: 배경을 만든 뒤 반영하고, 보�
     await expect(primary(page, '이 사진 고치기')).toBeEnabled()
     // The corner is already green, so every further try changes nothing.
     await primary(page, '이 사진 고치기').click()
-    await expect(page.getByRole('alert')).toContainText('요청을 반영하지 못했습니다.')
+    await expect(page.getByRole('alert')).toContainText('요청을 반영하지 못했습니다.', { timeout: THREE_TRIES })
     expect(await calls()).toHaveLength(5)
     await expect(results(page)).toHaveCount(1)
     await page.getByLabel('요청사항').fill('')
@@ -648,7 +651,7 @@ test('프롬프트로 수정: 사진 비율 그대로, 바뀐 곳만 새 그림,
 
     // 이어서 수정 starts from the result (nothing new here); the original can be edited again from the strip.
     await primary(page, '이어서 수정하기').click()
-    await expect(page.getByRole('alert')).toContainText('요청을 반영하지 못했습니다.')
+    await expect(page.getByRole('alert')).toContainText('요청을 반영하지 못했습니다.', { timeout: THREE_TRIES })
     await page.getByRole('button', { name: '원본', exact: true }).click()
     await primary(page, '수정하기').click()
     await expect(results(page)).toHaveCount(2)

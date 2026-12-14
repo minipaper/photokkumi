@@ -1,16 +1,29 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { THUMB_TEMPLATES, arrangeTexts, attachShapes, carryContents, templateBase, templateById, templateColors, templateTexts } from '../src/shared/thumb-templates'
-import { DEFAULT_BACKGROUND, PALETTES, palette, validBackground, validShapeItem, validThumbSaveRequest, type ShapeItem } from '../src/shared/shapes'
+import { DEFAULT_BACKGROUND, DIM_STYLES, PALETTES, palette, validBackground, validShapeItem, validThumbSaveRequest, type DimStyle, type ShapeItem } from '../src/shared/shapes'
 import { addInstance, addShape, addText, applyLayout, applyTheme, clearShapes, clearStickers, emptyHistory, removeSelected, reorderSelected, setBackground, updateSelected, updateSelectedShape, updateSelectedText } from '../src/shared/scene'
 import { DEFAULT_TEXT_STYLE, validTextItem, type TextItem } from '../src/shared/text'
 import { bundledFont } from '../src/shared/fonts'
 import { shapeLabel, validMyTemplates } from '../src/renderer/ThumbPanel'
+import { drawBackground } from '../src/renderer/thumb'
 
 let counter = 0
 const id = () => `id${++counter}`
 const keep = { photoId: null, zoom: 100, focusX: 50, focusY: 50 }
 const shape = (extra: Partial<ShapeItem> = {}): ShapeItem => ({ id: 's1', kind: 'rect', x: 100, y: 100, width: 200, height: 100, rotation: 0, fill: '#ff0000', fillOpacity: 100, stroke: '#000000', strokeWidth: 0, radius: 0, shadow: false, ...extra })
 const text = (extra: Partial<TextItem> = {}): TextItem => ({ id: 't1', text: '안녕', fontSize: 100, style: { ...DEFAULT_TEXT_STYLE }, x: 500, y: 400, width: 200, height: 130, rotation: 0, ...extra })
+/** Canvas stand-in for drawBackground: records the gradient stops and the fillStyle of each fillRect. */
+function mockContext() {
+  const gradient = { addColorStop: vi.fn() }
+  const createLinearGradient = vi.fn((..._args: number[]) => gradient)
+  const fills: (string | object)[] = []
+  const fillRect = vi.fn()
+  const context = { createLinearGradient, fillRect, imageSmoothingEnabled: false, imageSmoothingQuality: 'low', drawImage: vi.fn(), fillStyle: '' as string | object }
+  // Each fillRect records the color/gradient it was filled with, as the real context would paint it.
+  fillRect.mockImplementation(() => fills.push(context.fillStyle))
+  return { context: context as unknown as CanvasRenderingContext2D, gradient, createLinearGradient, fills }
+}
+const photo = { width: 800, height: 600 } as ImageBitmap
 
 describe('썸네일 템플릿 목록', () => {
   it('34개(누끼형 8종 주석 숨김), ID가 겹치지 않고 사진형 약 70%·카드뉴스 약 30%이며 모든 값이 유효하다', () => {
@@ -121,6 +134,14 @@ describe('썸네일 장면', () => {
     expect(longer.texts[0].x - longer.texts[0].width / 2).toBe(400)
     expect(longer.texts[0].themed).toEqual({ boxColor: 'soft' })
   })
+  it('직접 바꾼 이중 외곽선 색은 테마 연결을 끊고, 두께만 바꾸면 연결이 남는다', () => {
+    const style = { ...DEFAULT_TEXT_STYLE, outerStrokeWidth: 6 }
+    const scene = addText(emptyHistory().present, text({ style, themed: { outerStrokeColor: 'accent', color: 'onAccent' } }))
+    const recolored = updateSelectedText(scene, { text: '안녕', fontSize: 100, style: { ...style, outerStrokeColor: '#123456' }, width: 200, height: 130 })
+    expect(recolored.texts[0].themed).toEqual({ color: 'onAccent' })
+    const thicker = updateSelectedText(scene, { text: '안녕', fontSize: 100, style: { ...style, outerStrokeWidth: 9 }, width: 200, height: 130 })
+    expect(thicker.texts[0].themed).toEqual({ outerStrokeColor: 'accent', color: 'onAccent' })
+  })
   it('레이아웃 적용은 스티커를 두고 템플릿 부분만 바꾸며 잘못된 값은 거부한다', () => {
     const scene = { ...emptyHistory().present, stickers: [{ id: 'k', assetId: 'a', x: 1, y: 1, width: 1, height: 1, rotation: 0, zOrder: 0 }] }
     const applied = applyLayout(scene, { background: { ...DEFAULT_BACKGROUND }, shapes: [shape()], texts: [text()], template: 'p-newpost' })
@@ -163,5 +184,80 @@ describe('썸네일 값 검증', () => {
     expect(validMyTemplates([mine])).toBe(true)
     for (const bad of [{ ...mine, preview: 'data:image/png;base64,AA==' }, { ...mine, layout: { ...mine.layout, background: { ...DEFAULT_BACKGROUND, photoId: 'x'.repeat(36) } } },
       { ...mine, theme: 'neon' }, { ...mine, layout: { ...mine.layout, texts: [text({ fontSize: 1 })] } }]) expect(validMyTemplates([bad])).toBe(false)
+  })
+  it('어둡게 위치: 키 없는 예전 배경과 네 가지 값을 받고 잘못된 값을 거부한다', () => {
+    expect(DIM_STYLES).toEqual(['solid', 'bottom', 'top', 'both'])
+    expect('dimStyle' in DEFAULT_BACKGROUND).toBe(false)
+    expect(validBackground({ ...DEFAULT_BACKGROUND })).toBe(true)
+    for (const dimStyle of DIM_STYLES) expect(validBackground({ ...DEFAULT_BACKGROUND, dimStyle }), dimStyle).toBe(true)
+    for (const dimStyle of ['gradient', '', 'BOTTOM', true, 1]) expect(validBackground({ ...DEFAULT_BACKGROUND, dimStyle }), String(dimStyle)).toBe(false)
+    const mine = { id: 'm', name: '내 템플릿', preview: 'data:image/jpeg;base64,AA==', layout: { background: { ...DEFAULT_BACKGROUND, dimStyle: 'both' }, shapes: [], texts: [] } }
+    expect(validMyTemplates([mine])).toBe(true)
+    expect(validMyTemplates([{ ...mine, layout: { ...mine.layout, background: { ...DEFAULT_BACKGROUND, dimStyle: 'left' } } }])).toBe(false)
+  })
+})
+
+describe('어둡게 그리기', () => {
+  const dims = (dimStyle: DimStyle | undefined, dim = 40) => ({ ...DEFAULT_BACKGROUND, photoId: 'x'.repeat(36), dim, ...(dimStyle ? { dimStyle } : {}) })
+  it('전체(또는 예전 저장값)는 검은 사각형 한 장, 아래·위·위·아래는 세로 그라데이션이다', () => {
+    for (const style of [undefined, 'solid'] as const) {
+      const mock = mockContext()
+      drawBackground(mock.context, dims(style), photo)
+      expect(mock.createLinearGradient).not.toHaveBeenCalled()
+      // Background color, then the full black overlay.
+      expect(mock.fills).toEqual(['#2b2f38', 'rgba(0, 0, 0, 0.4)'])
+    }
+    const gradient = (style: DimStyle, height = 500) => {
+      const mock = mockContext()
+      drawBackground(mock.context, dims(style), photo, 700, height)
+      return mock
+    }
+    const bottom = gradient('bottom')
+    expect(bottom.createLinearGradient).toHaveBeenCalledWith(0, 0, 0, 500)
+    expect(bottom.gradient.addColorStop.mock.calls).toEqual([[0, 'rgba(0, 0, 0, 0)'], [0.35, 'rgba(0, 0, 0, 0)'], [1, 'rgba(0, 0, 0, 0.4)']])
+    expect(bottom.fills).toEqual(['#2b2f38', bottom.gradient])
+    expect(bottom.context.fillRect).toHaveBeenCalledWith(0, 0, 700, 500)
+    const top = gradient('top')
+    expect(top.gradient.addColorStop.mock.calls).toEqual([[0, 'rgba(0, 0, 0, 0.4)'], [0.65, 'rgba(0, 0, 0, 0)'], [1, 'rgba(0, 0, 0, 0)']])
+    const both = gradient('both')
+    expect(both.gradient.addColorStop.mock.calls).toEqual([[0, 'rgba(0, 0, 0, 0.4)'], [0.4, 'rgba(0, 0, 0, 0)'], [0.6, 'rgba(0, 0, 0, 0)'], [1, 'rgba(0, 0, 0, 0.4)']])
+  })
+  it('어둡게 0%나 사진이 없으면 어둡게 층을 그리지 않고, 사진이 있으면 사진 위에 그린다', () => {
+    const none = mockContext()
+    drawBackground(none.context, dims('both', 0), photo)
+    expect(none.createLinearGradient).not.toHaveBeenCalled()
+    expect(none.fills).toEqual(['#2b2f38'])
+    // No photo: only the color, even with a dim style.
+    const noPhoto = mockContext()
+    drawBackground(noPhoto.context, { ...dims('bottom'), photoId: null }, null)
+    expect(noPhoto.fills).toEqual(['#2b2f38'])
+    // With a photo: the color, the photo, then the gradient layer.
+    const photoMock = mockContext()
+    drawBackground(photoMock.context, dims('bottom'), photo)
+    expect(photoMock.context.drawImage).toHaveBeenCalledTimes(1)
+    expect(photoMock.fills).toEqual(['#2b2f38', photoMock.gradient])
+  })
+})
+
+describe('템플릿 배경·이중 외곽선', () => {
+  it('템플릿의 어둡게 위치와 이중 외곽선(테마 색 포함)이 배경·글자로 옮겨진다', () => {
+    const template = { ...templateById('p-cute')!, dimStyle: 'bottom' as const, texts: [
+      { slot: 'title', text: '제목', font: 'jua' as const, size: 100, color: 'accent', x: 540, top: 400, outerStroke: ['#ffffff', 6] as [string, number] },
+      { slot: 'sub', text: '부제', font: 'jua' as const, size: 60, color: 'accent', x: 540, top: 600, outerStroke: ['onAccent', 4] as [string, number] }] }
+    const colors = palette('pink')!
+    expect(templateBase(template, colors, keep, id).background).toMatchObject({ dimStyle: 'bottom' })
+    const texts = templateTexts(template, colors, {}, id)
+    expect(texts[0].item.style).toMatchObject({ outerStrokeColor: '#ffffff', outerStrokeWidth: 6 })
+    expect(texts[0].item.themed).toEqual({ color: 'accent' })
+    expect(texts[1].item.style).toMatchObject({ outerStrokeColor: colors.onAccent, outerStrokeWidth: 4 })
+    expect(texts[1].item.themed).toEqual({ color: 'accent', outerStrokeColor: 'onAccent' })
+    for (const spec of texts) expect(validTextItem({ ...spec.item, x: 0, y: 0, width: 10, height: 10 })).toBe(true)
+    // Themes recolor the linked outer stroke like the other colors.
+    const scene = addText(emptyHistory().present, { ...texts[1].item, x: 0, y: 0, width: 10, height: 10 })
+    expect(applyTheme(scene, palette('green')!).texts[0].style).toMatchObject({ outerStrokeColor: '#ffffff', color: '#1fae74' })
+    // No dimStyle / outerStroke in a template: nothing extra on the background or the texts.
+    const plain = templateBase(templateById('p-newpost')!, colors, keep, id)
+    expect(plain.background).not.toHaveProperty('dimStyle')
+    expect(templateTexts(templateById('p-newpost')!, colors, {}, id).every(spec => spec.item.style.outerStrokeWidth === 0 && spec.item.themed?.outerStrokeColor === undefined)).toBe(true)
   })
 })

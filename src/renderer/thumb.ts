@@ -36,7 +36,20 @@ export function drawBackground(context: Context2D, background: ThumbBackground, 
   const place = coverPlacement(photo.width, photo.height, background, width, height)
   context.imageSmoothingEnabled = true; context.imageSmoothingQuality = 'high'
   context.drawImage(photo, place.x, place.y, place.width, place.height)
-  if (background.dim > 0) { context.fillStyle = `rgba(0, 0, 0, ${background.dim / 100})`; context.fillRect(0, 0, width, height) }
+  if (background.dim > 0) {
+    const style = background.dimStyle ?? 'solid', alpha = background.dim / 100
+    if (style === 'solid') context.fillStyle = `rgba(0, 0, 0, ${alpha})`
+    else {
+      const gradient = context.createLinearGradient(0, 0, 0, height)
+      const clear = 'rgba(0, 0, 0, 0)', dark = `rgba(0, 0, 0, ${alpha})`
+      // Stops in gradient space (0 = top, 1 = bottom): the dark edge reaches full strength at the photo edge.
+      if (style === 'bottom') { gradient.addColorStop(0, clear); gradient.addColorStop(0.35, clear); gradient.addColorStop(1, dark) }
+      else if (style === 'top') { gradient.addColorStop(0, dark); gradient.addColorStop(0.65, clear); gradient.addColorStop(1, clear) }
+      else { gradient.addColorStop(0, dark); gradient.addColorStop(0.4, clear); gradient.addColorStop(0.6, clear); gradient.addColorStop(1, dark) }
+      context.fillStyle = gradient
+    }
+    context.fillRect(0, 0, width, height)
+  }
 }
 /** The background as a canvas-size bitmap (thumb-ratio.ts): the editor shows it as the "photo" and the export composes on top of it. */
 export function renderBackground(background: ThumbBackground, photo: ImageBitmap | null, size: { width: number; height: number } = { width: THUMB_SIZE, height: THUMB_SIZE }): ImageBitmap {

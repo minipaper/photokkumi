@@ -1,5 +1,5 @@
 import type { FontRef } from './fonts'
-import { THEME_SLOTS, palette, type Palette, type ShapeItem, type ThemeSlot, type ThumbBackground } from './shapes'
+import { THEME_SLOTS, palette, type DimStyle, type Palette, type ShapeItem, type ThemeSlot, type ThumbBackground } from './shapes'
 import { DEFAULT_TEXT_STYLE, type TextAlign, type TextItem, type TextStyle } from './text'
 import type { TemplateSlot } from './thumb-slots'
 
@@ -19,9 +19,9 @@ interface TShape { ellipse?: true; x: number; y: number; w: number; h: number; f
  * `after` puts the left edge `x` px after another slot (tags in a row). Text wider than `max` (or taller than `maxH`) shrinks to fit.
  */
 interface TText { slot: string; text: string; font: FontRef; size: number; bold?: boolean; color: Paint; align?: TextAlign; x: number; top: Top; v?: 'center' | 'bottom'
-  after?: string; max?: number; maxH?: number; stroke?: [Paint, number]; box?: [Paint, number, boolean?]; shadow?: true; rot?: number }
+  after?: string; max?: number; maxH?: number; stroke?: [Paint, number]; outerStroke?: [Paint, number]; box?: [Paint, number, boolean?]; shadow?: true; rot?: number }
 /** `slots`: 누끼 자리 (thumb-slots.ts) — boxes 사진 누끼 넣기 fills in order; such templates are listed under 누끼형. */
-export interface ThumbTemplate { id: string; name: string; kind: 'photo' | 'card'; palette: string; bg: Paint; dim?: number; shapes: TShape[]; texts: TText[]; slots?: TemplateSlot[] }
+export interface ThumbTemplate { id: string; name: string; kind: 'photo' | 'card'; palette: string; bg: Paint; dim?: number; dimStyle?: DimStyle; shapes: TShape[]; texts: TText[]; slots?: TemplateSlot[] }
 
 const C = 540, L = 90
 const BG = '#2b2f38', INK = '#222222', GRAY = '#777777'
@@ -292,6 +292,7 @@ const paint = (value: Paint, colors: Palette) => isSlot(value) ? colors[value] :
 export function templateBase(template: ThumbTemplate, colors: Palette, keep: Pick<ThumbBackground, 'photoId' | 'zoom' | 'focusX' | 'focusY'>, newId: () => string): { background: ThumbBackground; shapes: ShapeItem[] } {
   const background: ThumbBackground = { photoId: keep.photoId, zoom: keep.zoom, focusX: keep.focusX, focusY: keep.focusY, color: paint(template.bg, colors), dim: template.kind === 'photo' ? template.dim ?? 40 : 0 }
   if (template.kind === 'card') background.hidePhoto = true
+  if (template.dimStyle !== undefined) background.dimStyle = template.dimStyle
   if (isSlot(template.bg)) background.colorSlot = template.bg
   const shapes = template.shapes.map((shape): ShapeItem => {
     const themed: ShapeItem['themed'] = {}
@@ -308,10 +309,12 @@ export function templateTexts(template: ThumbTemplate, colors: Palette, contents
   return template.texts.map(spec => {
     const style: TextStyle = { ...DEFAULT_TEXT_STYLE, font: spec.font, bold: !!spec.bold, color: paint(spec.color, colors), align: spec.align ?? 'left',
       strokeColor: paint(spec.stroke?.[0] ?? '#000000', colors), strokeWidth: spec.stroke?.[1] ?? 0,
+      outerStrokeColor: paint(spec.outerStroke?.[0] ?? '#ffffff', colors), outerStrokeWidth: spec.outerStroke?.[1] ?? 0,
       boxColor: paint(spec.box?.[0] ?? '#000000', colors), boxOpacity: spec.box?.[1] ?? 0, boxRound: spec.box?.[2] ?? true, shadow: !!spec.shadow }
     const themed: TextItem['themed'] = {}
     if (isSlot(spec.color)) themed.color = spec.color
     if (spec.stroke && isSlot(spec.stroke[0])) themed.strokeColor = spec.stroke[0]
+    if (spec.outerStroke && isSlot(spec.outerStroke[0])) themed.outerStrokeColor = spec.outerStroke[0]
     if (spec.box && isSlot(spec.box[0])) themed.boxColor = spec.box[0]
     const item = { id: newId(), slot: spec.slot, text: contents[spec.slot] ?? spec.text, fontSize: spec.size, style, rotation: spec.rot ?? 0, ...(Object.keys(themed).length ? { themed } : {}) }
     const align = spec.align ?? 'left'

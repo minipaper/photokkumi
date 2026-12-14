@@ -73,6 +73,13 @@ export function drawText(context: Context2D, item: TextItem) {
   const x = lineAnchor(style.align, width, layout)
   const top = -height / 2 + layout.padY + layout.stroke
   const lineY = (index: number) => top + layout.lineHeight * (index + 0.5)
+  // Each pass strokes every line (so overlaps stay even) and the fill on top stays crisp.
+  const strokeAll = (color: string, lineWidth: number) => {
+    context.strokeStyle = color
+    context.lineWidth = lineWidth
+    layout.lines.forEach((line, index) => context.strokeText(line, x, lineY(index)))
+    context.shadowColor = 'transparent'
+  }
   if (style.shadow) {
     // Shadow values are in device pixels and ignore the transform, so scale them by it (and keep the offset "below" the text).
     const matrix = context.getTransform(), scale = Math.hypot(matrix.a, matrix.b)
@@ -82,13 +89,9 @@ export function drawText(context: Context2D, item: TextItem) {
     context.shadowOffsetX = matrix.c * offset
     context.shadowOffsetY = matrix.d * offset
   }
-  if (layout.stroke > 0) {
-    context.strokeStyle = style.strokeColor
-    context.lineWidth = layout.stroke * 2
-    layout.lines.forEach((line, index) => context.strokeText(line, x, lineY(index)))
-    // One shadow under the outline is enough; the fill on top stays crisp.
-    context.shadowColor = 'transparent'
-  }
+  // Outer first (it also covers the inner outline's area), then the inner outline, then the fill.
+  if (layout.outerStroke > 0) strokeAll(style.outerStrokeColor ?? '#ffffff', (layout.innerStroke + layout.outerStroke) * 2)
+  if (layout.innerStroke > 0) strokeAll(style.strokeColor, layout.innerStroke * 2)
   context.fillStyle = style.color
   layout.lines.forEach((line, index) => context.fillText(line, x, lineY(index)))
   context.restore()

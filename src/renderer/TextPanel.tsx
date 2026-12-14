@@ -53,7 +53,7 @@ function Sample({ look }: { look: TextStyle }) {
     background: look.boxOpacity > 0 ? `${look.boxColor}${Math.round(look.boxOpacity * 2.55).toString(16).padStart(2, '0')}` : undefined,
     borderRadius: look.boxOpacity > 0 && !look.boxRound ? 0 : undefined,
     WebkitTextStroke: look.strokeWidth > 0 ? `${Math.max(2, look.strokeWidth / 4)}px ${look.strokeColor}` : undefined,
-    textShadow: look.shadow ? '0 1px 3px rgba(0,0,0,.7)' : undefined }}>가</span>
+    textShadow: [look.shadow ? '0 1px 3px rgba(0,0,0,.7)' : '', look.outerStrokeWidth ? `0 0 ${Math.max(2, look.outerStrokeWidth / 4)}px ${look.outerStrokeColor ?? '#ffffff'}` : ''].filter(Boolean).join(', ') || undefined }}>가</span>
 }
 export function TextPanel({ photoOpen, busy, texts, selected, style, fontSize, maxFontSize, systemFonts, myPresets, textArea, onAdd, onSelect, onText, onStyle, onFontSize, onCommit, onClear, onSaveMine, onApplyMine, onDeleteMine, children }: Props) {
   // Chips preview their own fonts: load the template and saved-style faces once they are listed.
@@ -122,6 +122,12 @@ export function TextPanel({ photoOpen, busy, texts, selected, style, fontSize, m
         <input type="range" aria-label="외곽선 두께" min="0" max="30" step="1" disabled={off} value={style.strokeWidth}
           onChange={e => onStyle({ strokeWidth: e.target.valueAsNumber }, true)} onPointerUp={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
         <span className="slider-value" aria-hidden="true">{style.strokeWidth}</span>
+      </label>
+      <label title="이중 외곽선: 외곽선 바깥에 한 겹 더 두르는 테두리, 두께는 글자 크기의 %, 0이면 없음">이중 외곽선
+        <ColorField label="이중 외곽선 색" value={style.outerStrokeColor ?? '#ffffff'} disabled={off} onLive={outerStrokeColor => onStyle({ outerStrokeColor }, true)} onCommit={onCommit} />
+        <input type="range" aria-label="이중 외곽선 두께" min="0" max="30" step="1" disabled={off} value={style.outerStrokeWidth ?? 0}
+          onChange={e => onStyle({ outerStrokeWidth: e.target.valueAsNumber }, true)} onPointerUp={onCommit} onKeyUp={onCommit} onBlur={onCommit} />
+        <span className="slider-value" aria-hidden="true">{style.outerStrokeWidth ?? 0}</span>
       </label>
       <label title="배경 상자 불투명도: 0이면 상자 없음">배경
         <ColorField label="배경 상자 색" value={style.boxColor} disabled={off} onLive={boxColor => onStyle({ boxColor }, true)} onCommit={onCommit} />

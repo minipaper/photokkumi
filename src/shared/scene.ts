@@ -274,7 +274,7 @@ export function applySavedLayout(scene: Scene, layout: Parameters<typeof applyLa
 }
 /** Recolors every theme-linked color with the palette's colors. */
 export function applyTheme(scene: Scene, theme: Palette): Scene {
-  const pick = <K extends string>(item: Record<K, unknown>, themed: Partial<Record<K, keyof Palette>> | undefined) =>
+  const pick = <K extends string>(item: Partial<Record<K, unknown>>, themed: Partial<Record<K, keyof Palette>> | undefined) =>
     themed ? Object.fromEntries(Object.entries(themed).map(([key, slot]) => [key, theme[slot as keyof Palette]])) as Partial<Record<K, string>> : {}
   const background = scene.background && (scene.background.colorSlot ? { ...scene.background, color: theme[scene.background.colorSlot] } : scene.background)
   return {

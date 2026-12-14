@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
-import { MAX_SHAPES, PALETTES, palette, validBackground, validShapeItem, type ShapeItem, type ShapeStyle, type ThumbBackground } from '../shared/shapes'
+import { DIM_STYLES, MAX_SHAPES, PALETTES, palette, validBackground, validShapeItem, type DimStyle, type ShapeItem, type ShapeStyle, type ThumbBackground } from '../shared/shapes'
 import { THUMB_TEMPLATES, type ThumbTemplate } from '../shared/thumb-templates'
 import { THUMB_RATIOS, validThumbRatio, type ThumbRatio } from '../shared/thumb-ratio'
 import type { PhotoInfo } from '../shared/model'
@@ -104,6 +104,10 @@ export function TemplateGallery({ filter, onFilter, theme, current, ratio, photo
   </section>
 }
 
+const DIM_LABELS: Record<DimStyle, string> = { solid: '전체', bottom: '아래', top: '위', both: '위·아래' }
+/** Where the dark overlay sits; gradients are pointless at 0 %, so picking one raises it to a visible 55 %. */
+const dimChange = (background: ThumbBackground, dimStyle: DimStyle): Partial<ThumbBackground> =>
+  ({ dimStyle, ...(dimStyle !== 'solid' && background.dim === 0 ? { dim: 55 } : {}) })
 interface BackgroundProps {
   background: ThumbBackground
   ratio: ThumbRatio
@@ -148,6 +152,13 @@ export function BackgroundPanel({ background, ratio, onRatio, photos, busy, onCh
       {slider('focusX', '좌우 위치', 0, 100, '')}
       {slider('focusY', '위아래 위치', 0, 100, '')}
       {slider('dim', '어둡게', 0, 90, '%')}
+      <div className="field-row dim-row">
+        <span>어둡게 위치</span>
+        <div className="segmented four" role="radiogroup" aria-label="어둡게 위치">
+          {DIM_STYLES.map(style => <button key={style} role="radio" aria-checked={(background.dimStyle ?? 'solid') === style} disabled={busy || !shown}
+            title={`${DIM_LABELS[style]} 어둡게`} onClick={() => onChange(dimChange(background, style))}>{DIM_LABELS[style]}</button>)}
+        </div>
+      </div>
       <label>배경색<ColorField label="배경색" value={background.color} disabled={busy} onLive={color => onChange({ color }, true)} onCommit={onCommit} /><span className="hint">사진이 없을 때·사진 아래</span></label>
     </div>
     <p className="hint">{hasPhoto ? '배경은 고른 사진 한 장입니다. 목록의 ×(또는 Delete)는 목록에서 빼고, 사진 빼기는 배경만 비웁니다. 확대한 뒤 좌우·위아래 위치로 보일 부분을 고르세요.' : '사진 편집에서 연 사진을 누르거나 사진 열기로 배경 사진을 넣으세요. 사진을 이 창에 끌어 놓아도 됩니다.'}</p>

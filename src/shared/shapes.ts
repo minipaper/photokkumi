@@ -57,6 +57,9 @@ export type ShapeStyle = Pick<ShapeItem, typeof SHAPE_STYLE_KEYS[number]>
 /** Corner radius in logical pixels for a rect of this size. */
 export const cornerRadius = (shape: Pick<ShapeItem, 'width' | 'height' | 'radius'>) => Math.min(shape.width, shape.height) * shape.radius / 100
 
+/** Where the dark overlay sits: the whole photo, or a gradient from the bottom, the top, or both edges. */
+export type DimStyle = 'solid' | 'bottom' | 'top' | 'both'
+export const DIM_STYLES: readonly DimStyle[] = ['solid', 'bottom', 'top', 'both']
 /** Thumbnail background: a solid color, optionally covered by a photo cropped to the square and darkened. */
 export interface ThumbBackground {
   color: string
@@ -69,6 +72,8 @@ export interface ThumbBackground {
   focusY: number
   /** Black overlay over the photo, 0~90 %. */
   dim: number
+  /** Shape of the overlay (absent = 'solid'); saved templates from before it existed have none. */
+  dimStyle?: DimStyle
   /** The color follows the color theme. */
   colorSlot?: ThemeSlot
   /** Card-news templates keep the chosen photo for later template swaps but do not show it. */
@@ -91,6 +96,7 @@ export function validBackground(value: unknown): value is ThumbBackground {
   return !!v && typeof v === 'object' && typeof v.color === 'string' && COLOR.test(v.color)
     && (v.photoId === null || (typeof v.photoId === 'string' && v.photoId.length === 36))
     && intIn(v.zoom, 100, 400) && intIn(v.focusX, 0, 100) && intIn(v.focusY, 0, 100) && intIn(v.dim, 0, 90)
+    && (v.dimStyle === undefined || DIM_STYLES.includes(v.dimStyle as DimStyle))
     && (v.colorSlot === undefined || THEME_SLOTS.includes(v.colorSlot as ThemeSlot))
     && (v.hidePhoto === undefined || v.hidePhoto === true)
 }

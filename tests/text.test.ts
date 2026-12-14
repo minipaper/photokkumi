@@ -1,14 +1,27 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { DEFAULT_TEXT_STYLE, MAX_MY_PRESETS, MAX_TEXTS, TEXT_PRESETS, layoutText, samePreset, validMyPresets, lineAnchor, scaleText, validTextItem, validTextStyle, type TextItem } from '../src/shared/text'
+import { DEFAULT_TEXT_STYLE, MAX_MY_PRESETS, MAX_TEXTS, TEXT_PRESETS, layoutText, samePreset, validMyPresets, lineAnchor, scaleText, validTextItem, validTextStyle, type TextItem, type TextStyle } from '../src/shared/text'
 import { BUNDLED_FONTS, fontFamilyList, systemFont, validFontRef } from '../src/shared/fonts'
 import { addInstance, addText, clearTexts, commitScene, duplicateSelected, emptyHistory, removeSelected, undoScene, updateSelected, updateSelectedText } from '../src/shared/scene'
+import { drawText } from '../src/renderer/text'
 import { allowedPermission, bundleFileType } from '../src/main/security'
 
 const text = (id: string, extra: Partial<TextItem> = {}): TextItem => ({ id, text: '안녕', fontSize: 100, style: { ...DEFAULT_TEXT_STYLE }, x: 500, y: 400, width: 200, height: 146, rotation: 0, ...extra })
 // Every character is 50 units wide at the given size; enough to check the box arithmetic.
 const measure = (line: string) => line.length * 50
+// A saved style from before the outer outline existed: no outerStrokeColor / outerStrokeWidth keys.
+const legacyStyle = Object.fromEntries(Object.entries(DEFAULT_TEXT_STYLE).filter(([key]) => !key.startsWith('outerStroke'))) as TextStyle
+/** Canvas stand-in: properties are recorded as set, drawing calls as `name(args)`. */
+function mockContext() {
+  const log: string[] = [], properties: Record<string, unknown> = {}
+  const target: Record<string, unknown> = { measureText: (line: string) => ({ width: line.length * 50 }) }
+  const context = new Proxy(target, {
+    get: (object, key: string) => key in object ? object[key] : (...args: unknown[]) => { log.push(`${key}(${args.map(arg => typeof arg === 'number' ? +arg.toFixed(4) : String(arg)).join(',')})`) },
+    set: (object, key: string, value) => { properties[key] = value; log.push(`${key}=${String(value)}`); return true }
+  })
+  return { context: context as unknown as CanvasRenderingContext2D, log, properties }
+}
 
 describe('글자 레이아웃', () => {
   it('여러 줄·외곽선·배경 상자를 글자 크기 기준으로 계산한다', () => {
@@ -20,6 +33,14 @@ describe('글자 레이아웃', () => {
     expect(boxed).toMatchObject({ padX: 40, padY: 20, width: 180, height: 170 })
     // An empty text keeps a grabbable box.
     expect(layoutText({ text: '', fontSize: 100, style: DEFAULT_TEXT_STYLE }, measure).width).toBeGreaterThan(0)
+  })
+  it('이중 외곽선은 안쪽 외곽선 바깥에 더해져 상자와 기준선이 둘 다 늘어난다', () => {
+    const style = { ...DEFAULT_TEXT_STYLE, strokeWidth: 10, outerStrokeWidth: 6, boxOpacity: 0 }
+    const both = layoutText({ text: '가나', fontSize: 100, style }, measure)
+    expect(both).toMatchObject({ innerStroke: 10, outerStroke: 6, stroke: 16, width: 100 + 2 * 16, height: 130 + 2 * 16 })
+    const inner = layoutText({ text: '가나', fontSize: 100, style: { ...style, outerStrokeWidth: 0 } }, measure)
+    expect(inner).toMatchObject({ innerStroke: 10, outerStroke: 0, stroke: 10, width: 120 })
+    expect(lineAnchor('left', both.width, both)).toBe(-(both.width / 2 - both.padX - 16))
   })
   it('정렬 기준선은 상자 안쪽 여백과 외곽선만큼 들어온다', () => {
     const layout = { padX: 40, stroke: 10 }
@@ -47,6 +68,18 @@ describe('글자 값 검증', () => {
     expect(validTextItem(text('t', { fontSize: 2 }))).toBe(false)
     expect(validTextItem(text('t', { text: 'x'.repeat(501) }))).toBe(false)
   })
+  it('이중 외곽선: 예전 저장값(키 없음)과 유효한 값을 받고 잘못된 색·두께를 거부한다', () => {
+    expect(validTextStyle(legacyStyle)).toBe(true)
+    expect(validMyPresets([{ id: 'm', style: legacyStyle, relSize: 0.1 }])).toBe(true)
+    expect(validTextItem(text('t', { style: legacyStyle }))).toBe(true)
+    for (const outerStrokeWidth of [0, 1, 30]) expect(validTextStyle({ ...legacyStyle, outerStrokeColor: '#a0B1C2', outerStrokeWidth })).toBe(true)
+    for (const bad of [{ outerStrokeWidth: 31 }, { outerStrokeWidth: -1 }, { outerStrokeWidth: 1.5 }, { outerStrokeColor: 'red' }, { outerStrokeColor: '#fff' }, { outerStrokeColor: 5 }]) {
+      expect(validTextStyle({ ...legacyStyle, ...bad }), JSON.stringify(bad)).toBe(false)
+    }
+    expect(validMyPresets([{ id: 'm', style: { ...legacyStyle, outerStrokeWidth: 31 }, relSize: 0.1 }])).toBe(false)
+    expect(validTextItem(text('t', { themed: { outerStrokeColor: 'accent' } }))).toBe(true)
+    expect(validTextItem(text('t', { themed: { outerStrokeColor: 'neon' } as never }))).toBe(false)
+  })
   it('PC 글꼴 이름은 CSS 글꼴 문자열을 깨뜨리는 문자를 거부한다', () => {
     expect(validFontRef('pretendard')).toBe(true)
     expect(validFontRef(systemFont('맑은 고딕'))).toBe(true)
@@ -72,6 +105,47 @@ describe('빠른 스타일과 내 스타일', () => {
     expect(samePreset(mine, { style: { ...DEFAULT_TEXT_STYLE }, relSize: 0.1004 })).toBe(true)
     expect(samePreset(mine, { style: { ...DEFAULT_TEXT_STYLE }, relSize: 0.12 })).toBe(false)
     expect(samePreset(mine, { style: { ...DEFAULT_TEXT_STYLE, shadow: true }, relSize: 0.1 })).toBe(false)
+  })
+  it('같은 스타일: 키 없는 예전 이중 외곽선은 두께 0과 같고, 켜진 이중 외곽선은 색까지 구별한다', () => {
+    const base = { style: legacyStyle, relSize: 0.1 }
+    expect(samePreset(base, { style: { ...legacyStyle, outerStrokeWidth: 0, outerStrokeColor: '#ffffff' }, relSize: 0.1 })).toBe(true)
+    // Hidden outer color (width 0) does not count.
+    expect(samePreset({ style: { ...legacyStyle, outerStrokeWidth: 0, outerStrokeColor: '#ff0000' }, relSize: 0.1 }, base)).toBe(true)
+    // One side defines the optional keys only.
+    expect(samePreset({ style: { ...legacyStyle, outerStrokeWidth: 8, outerStrokeColor: '#ffffff' }, relSize: 0.1 }, { style: legacyStyle, relSize: 0.1 })).toBe(false)
+    expect(samePreset({ style: { ...legacyStyle, outerStrokeWidth: 8, outerStrokeColor: '#ffffff' }, relSize: 0.1 }, { style: { ...legacyStyle, outerStrokeWidth: 8, outerStrokeColor: '#000000' }, relSize: 0.1 })).toBe(false)
+    expect(samePreset({ style: { ...legacyStyle, outerStrokeWidth: 8 }, relSize: 0.1 }, { style: { ...legacyStyle, outerStrokeWidth: 8 }, relSize: 0.1 })).toBe(true)
+  })
+  it('빠른 스타일은 이중 외곽선을 꺼서 이전 이중 외곽선을 지운다', () => {
+    for (const preset of TEXT_PRESETS) if ((preset.style.strokeWidth ?? 8) === 0 || preset.name === '노란 자막') expect(preset.style.outerStrokeWidth, preset.name).toBe(0)
+  })
+  it('그리기는 이중 외곽선을 안쪽 외곽선보다 먼저, 둘의 합만큼의 두께로 긋고 그다음 글자를 채운다', () => {
+    // measureLayout builds its measurer once from OffscreenCanvas; the stand-in measures 50 per character.
+    class FakeOffscreenCanvas { getContext() { return mockContext().context } }
+    vi.stubGlobal('OffscreenCanvas', FakeOffscreenCanvas)
+    const { context, log, properties } = mockContext()
+    drawText(context, text('t', { style: { ...DEFAULT_TEXT_STYLE, strokeWidth: 10, strokeColor: '#000000', outerStrokeWidth: 5, outerStrokeColor: '#ff0000', boxOpacity: 0 } }))
+    const strokes = log.filter(entry => entry.startsWith('strokeText('))
+    expect(strokes).toHaveLength(2)
+    // Both outlines are stroked at the same line position (the fill sits on top).
+    expect(strokes[0]).toBe(strokes[1])
+    const [outer, inner] = log.filter(entry => entry.startsWith('strokeStyle='))
+    expect([outer, inner]).toEqual(['strokeStyle=#ff0000', 'strokeStyle=#000000'])
+    const widths = log.filter(entry => entry.startsWith('lineWidth='))
+    expect(widths).toEqual(['lineWidth=30', 'lineWidth=20'])
+    // Outer stroke → inner stroke → fill.
+    expect(log.filter(entry => entry.startsWith('strokeText(') || entry.startsWith('fillText(')).map(entry => entry.slice(0, 9))).toEqual(['strokeTex', 'strokeTex', 'fillText('])
+    expect(properties.shadowColor).toBe('transparent')
+    // Inner outline only: one stroke pass; outer only: one pass with its own width and the default white.
+    const innerOnly = mockContext()
+    drawText(innerOnly.context, text('t', { style: { ...DEFAULT_TEXT_STYLE, strokeWidth: 8, outerStrokeWidth: 0 } }))
+    expect(innerOnly.log.filter(entry => entry.startsWith('strokeText('))).toHaveLength(1)
+    const outerOnly = mockContext()
+    drawText(outerOnly.context, text('t', { style: { ...DEFAULT_TEXT_STYLE, strokeWidth: 0, outerStrokeWidth: 4 } }))
+    expect(outerOnly.log.filter(entry => entry.startsWith('strokeText('))).toHaveLength(1)
+    expect(outerOnly.log).toContain('strokeStyle=#ffffff')
+    expect(outerOnly.log).toContain('lineWidth=8')
+    vi.unstubAllGlobals()
   })
 })
 

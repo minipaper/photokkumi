@@ -1,6 +1,6 @@
 # 포토꾸미 · PhotoKkumi — 개발 문서
 
-> 앱 소개·설치 안내는 저장소 첫 화면의 [README](../README.md)에 있습니다. 이 문서는 개발 범위·명령·검증 상태를 다룹니다. README 스크린샷은 `npm run build && npm run shots`로 합성 이미지에서 다시 만듭니다(ffmpeg·macOS sips 필요).
+> 앱 소개·설치 안내는 저장소 첫 화면의 [README](../README.md)와 [GitHub Pages 소개 페이지](https://minipaper.github.io/photokkumi/)에 있습니다. 이 문서는 개발 범위·명령·검증 상태를 다룹니다. README·랜딩 스크린샷은 `npm run build && node scripts/readme-shots.mjs --strict-photos`로 갱신하며(`--with-ai` / `--ai-only`로 온디맨드 ONNX 모델 추론 컷 포함, `ffmpeg`·`sips` 사용), 정적 랜딩 페이지는 `node scripts/build-site.mjs --out site-dist`로 빌드합니다(`.github/workflows/pages.yml`에서 자동 배포).
 
 > 내 스티커로 꾸미고, 다음 사진으로.
 

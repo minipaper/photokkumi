@@ -6,7 +6,7 @@
 
 - 프로젝트 코드의 오픈소스 라이선스는 아직 정하지 않았습니다. 공개 저장소라도 코드·이미지 재사용 허가를 뜻하지 않습니다.
 - 앱에 기본으로 들어 있는 동물·꾸미기 스티커(`resources/default-stickers/`)는 AI 이미지 생성 도구로 제작했습니다.
-- `이모티콘 만들기`에 내장된 가족 캐릭터 이모티콘 167종(`src/renderer/public/emoticons/`)은 작성자(minipaper)가 AI 도구(Gemini·ChatGPT)를 활용해 제작한 창작물입니다. 포토꾸미로 만든 이모티콘은 개인·수익 블로그와 SNS 글에 자유롭게 게시할 수 있지만, 캐릭터 그림 파일 자체를 추출해 재배포·판매하거나 이모티콘 마켓 등록·AI 학습에 사용하는 것은 금지합니다([이용 안내](../src/renderer/public/emoticons/LICENSE.md)).
+- `이모티콘 만들기`에 내장된 가족 캐릭터 이모티콘 179종(`src/renderer/public/emoticons/`)은 작성자(minipaper)가 AI 도구(Gemini·ChatGPT)를 활용해 제작한 창작물입니다. 포토꾸미로 만든 이모티콘은 개인·수익 블로그와 SNS 글에 자유롭게 게시할 수 있지만, 캐릭터 그림 파일 자체를 추출해 재배포·판매하거나 이모티콘 마켓 등록·AI 학습에 사용하는 것은 금지합니다([이용 안내](../src/renderer/public/emoticons/LICENSE.md)).
 
 ## 내장 글꼴 (SIL Open Font License 1.1)
 
@@ -55,9 +55,9 @@ AI 변환은 아래 실행 파일과 모델을 사용합니다. 앱 설치 파�
 - 화풍 15장: 체리 팬케이크 `photo-1624462966542-73575ac06d69`
 - 배경 22장: 갈색 유리병 `photo-1608571423902-eed4a5ad8108`
 
-## README 스크린샷 샘플 사진 출처 (Unsplash License)
+## README · 랜딩 페이지 스크린샷 샘플 사진 출처 (Unsplash License)
 
-`docs/images/*.png` 스크린샷(`illust.png`·`product-studio.png`는 Windows 실제 앱 화면)은 [Unsplash License](https://unsplash.com/license)(상업·비상업 무료) 사진들을 `scripts/readme-shots.mjs` 실행 시 임시로 불러와 앱 화면만 캡처했습니다(원본 사진 파일은 저장소에 포함하지 않음).
+`docs/images/*.png` 스크린샷(`illust.png`·`product-studio.png`는 Windows 실제 앱 화면, `demoire.png`·`demoire-before.png`·`demoire-after.png`는 직접 그린 가상 키오스크 예시 화면에 실제 `esdnet.onnx` 모아레 지우기를 적용한 결과)은 [Unsplash License](https://unsplash.com/license)(상업·비상업 무료) 사진들을 `scripts/readme-shots.mjs` 실행 시 임시로 불러와 앱 화면과 결과물(`thumb-result.png`, `eraser-before.png`, `eraser-after.png`)만 캡처해 README와 GitHub Pages 소개 페이지에서 함께 사용합니다(원본 사진 파일은 저장소에 포함하지 않음).
 
 - 공원 커플 사진: `photo-1763739906424-757c3635e3e9` (Phuong Nguyen, Unsplash)
 - 거리 주차 차량 사진: `photo-1763268265028-1631360c07dd` (Unsplash)

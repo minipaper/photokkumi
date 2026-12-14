@@ -21,3 +21,11 @@ docs/images-raw/
 # Claude Code local worktrees and settings
 .claude/worktrees/
 .claude/settings.local.json
+
+# Generated GitHub Pages site
+/site-dist/
+
+# Local agent design skills (installed via npx skills add)
+/.agents/
+/.impeccable/
+/skills-lock.json

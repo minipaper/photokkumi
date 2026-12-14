@@ -1,0 +1,163 @@
+@font-face {
+  font-family: "SUIT";
+  src: url("./fonts/suit/SUIT-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "SUIT";
+  src: url("./fonts/suit/SUIT-Bold.woff2") format("woff2");
+  font-weight: 600 700;
+  font-style: normal;
+  font-display: swap;
+}
+:root {
+  --paper: #fff;
+  --subtle: #f8f9fb;
+  --line: #d9dde5;
+  --ink: #171a21;
+  --muted: #4b5565;
+  --accent: #2546d0;
+  --hover: #1d39b0;
+  font: 100%/1.65 "SUIT", "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  letter-spacing: -.01em;
+  font-variant-numeric: tabular-nums;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  background: #f3f4f6;
+  color: var(--ink);
+  accent-color: var(--accent);
+  caret-color: var(--accent);
+  scrollbar-color: var(--muted) var(--subtle);
+  scroll-padding-top: 72px;
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+::selection { color: white; background: var(--accent) }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px }
+body, figure, h1, h2, h3, p, dl, dd, ol { margin: 0 }
+.wrap { width: min(94%, 1120px); margin-inline: auto }
+h1, h2, h3 { letter-spacing: -.025em; line-height: 1.35; text-wrap: balance }
+h1 { font-size: clamp(1.85rem, 2.8vw, 2.375rem) }
+h2 { font-size: 1.55rem; margin-bottom: 18px }
+h3 { font-size: 1.16rem }
+p { color: var(--muted); text-wrap: pretty }
+strong { color: var(--ink) }
+a { color: var(--accent); text-underline-offset: 3px }
+a:hover { color: var(--hover); text-decoration-thickness: 2px }
+button { font: inherit; letter-spacing: inherit; color: inherit; cursor: pointer; background: none; border: 0 }
+svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round }
+img { display: block; max-width: 100%; height: auto }
+.skip { position: absolute; left: 16px; top: -100px; padding: 16px; background: white; z-index: 5 }
+.skip:focus { top: 0 }
+
+header { background: var(--paper); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 4 }
+nav, footer, .intro, .panel figcaption, .labels, .pixels figcaption { display: flex; align-items: center; justify-content: space-between }
+nav { min-height: 52px; gap: 28px; font-size: .92rem }
+nav a { color: var(--ink); text-decoration: none; font-weight: 600 }
+.brand, .download, #copy, .expand, [role=tab] { display: inline-flex; align-items: center; justify-content: center; gap: 8px }
+.brand { margin-right: auto; font-size: 1.2rem; font-weight: 700 }
+.download { min-height: 50px; padding-inline: 24px; color: white; background: var(--accent); border-radius: 6px; font-weight: 700; text-decoration: none }
+.download:hover { color: white; background: var(--hover) }
+.download:focus-visible { outline-color: var(--ink) }
+.compact { min-height: 36px; padding-inline: 18px }
+.intro { gap: 24px; padding-block: clamp(32px, 3.4vw, 48px) }
+.intro p { margin-top: 10px; max-width: 40em; line-height: 1.55; text-wrap: balance }
+.actions { flex: none; text-align: center }
+.actions small { display: block; font-size: .84rem; color: var(--muted); margin-top: 9px }
+.mobile, .short { display: none }
+#copy { color: var(--accent); min-height: 44px; text-decoration: underline; text-underline-offset: 3px }
+output { display: block; user-select: all }
+
+#features { padding: 16px; background: var(--paper); border-radius: 12px; box-shadow: 0 6px 22px #171a2114; overflow: hidden }
+[role=tablist] { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); background: var(--subtle); border-bottom: 1px solid var(--line) }
+[role=tab] { padding: 16px; min-height: 52px; color: var(--muted); line-height: 1.3 }
+[role=tab] + [role=tab] { border-left: 1px solid var(--line) }
+[role=tab]:hover { color: var(--hover); background: white }
+[role=tab][aria-selected=true] { color: white; background: var(--accent); font-weight: 700 }
+[role=tab]:focus-visible, .panel:focus-visible { outline-offset: -4px }
+[role=tab][aria-selected=true]:focus-visible { outline-color: white }
+.panel h2 { padding: 20px; margin: 0 }
+.panel[role=tabpanel] h2 { display: none }
+.panel img { width: 100%; aspect-ratio: 16 / 10 }
+.panel figcaption { padding: 16px 22px; gap: 20px; border-top: 1px solid var(--line); font-size: .93rem }
+.expand { flex: none; font-weight: 600 }
+.expand svg { width: 16px }
+
+.block { margin-top: clamp(40px, 5vw, 68px) }
+.columns, .examples, ol { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px }
+.surface { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 24px }
+.columns p, .examples p { margin-top: 6px; font-size: .95rem }
+.columns p { min-height: 3.3em }
+.labels, .pixels figcaption { font-size: .9rem; font-weight: 600; padding-block: 16px }
+.compare { display: grid; grid-template-columns: 1fr 1fr; position: relative; --split: 68%; overflow: hidden }
+.compare img { width: 100% }
+.compare.interactive { display: block }
+.interactive img:first-child { position: absolute; inset: 0; clip-path: inset(0 calc(100% - var(--split)) 0 0) }
+.divider { position: absolute; inset: 0 auto 0 var(--split); display: grid; place-items: center; width: 2px; margin-left: -1px; background: white }
+.divider svg { position: absolute; width: 40px; height: 40px; padding: 7px; background: white; border-radius: 50%; color: var(--accent) }
+.compare input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: ew-resize; margin: 0; touch-action: pan-y }
+.compare:focus-within { outline: 3px solid var(--accent); outline-offset: 4px }
+.pixels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px }
+.pixels figure { overflow: hidden }
+.crop { display: grid; place-content: start; overflow: hidden; aspect-ratio: 3 / 4; max-height: 390px }
+.crop img { max-width: none }
+@media (min-width: 801px) {
+  .crop { width: calc(100% + 6px) }
+}
+.pixels figcaption a { font-weight: 400 }
+.examples { grid-template-columns: 1.6fr 1fr }
+.examples figure { display: flex; flex-direction: column; justify-content: space-between; gap: 16px }
+.examples img { width: 100%; outline: 1px solid var(--line); outline-offset: -1px }
+
+dl { display: grid; grid-template-columns: 19% 1fr }
+dt, dd { padding: 16px 0 }
+dt { font-weight: 700 }
+dd { color: var(--muted) }
+dd ~ dt, dd ~ dd, details + details, ol + details { border-top: 1px solid var(--line) }
+ol { grid-template-columns: repeat(3, 1fr); padding: 0 0 24px 22px; gap: 40px; color: var(--muted) }
+li::marker { font-weight: 700; color: var(--accent) }
+li strong { display: block; margin-bottom: 6px }
+details { padding: 16px 0 }
+summary { cursor: pointer; font-weight: 600 }
+summary:hover, summary::marker { color: var(--accent) }
+details p { max-width: 70ch; padding-top: 16px }
+code { font-size: .98em; word-break: break-word }
+footer { gap: 20px; flex-wrap: wrap; font-size: .9rem; color: var(--muted); padding-block: 36px }
+footer a:first-child { margin-left: auto }
+@media (max-width: 960px) {
+  .intro { align-items: flex-start; flex-direction: column; gap: 18px }
+  .actions { display: flex; align-items: center; gap: 16px }
+  .actions small { margin: 0 }
+  [role=tab] { font-size: .92rem; padding-inline: 4px }
+  .surface { padding: 16px }
+  nav { gap: 16px }
+}
+@media (max-width: 800px) {
+  .columns, .examples, ol { grid-template-columns: 1fr; gap: 24px }
+  .columns p { min-height: 0 }
+  .examples figure:last-child img { max-width: 420px }
+  .panel figcaption { flex-wrap: wrap; gap: 8px }
+  .panel figcaption { padding: 16px 0 0 }
+  [role=tab] svg { display: none }
+  nav a:not(.brand, .compact) { display: none }
+  dl { grid-template-columns: 24% 1fr }
+}
+@media (max-width: 640px) {
+  h1 { font-size: clamp(1.55rem, 6.5vw, 1.95rem) }
+  h2 { font-size: 1.3rem }
+  .intro { padding-block: 26px; align-items: center; text-align: center }
+  .intro p { font-size: .94rem; padding-inline: 8px }
+  .actions { display: block; width: 100% }
+  .actions small { margin-top: 8px }
+  .mobile { display: block; font-size: .88rem; margin-top: 12px; color: var(--muted) }
+  #copy { margin-inline: auto }
+  .short { display: inline }
+  .long { display: none }
+  [role=tab] { min-height: 48px; padding-inline: 0; font-size: .86rem }
+  dl { grid-template-columns: 5.8em minmax(0, 1fr); font-size: .92rem }
+  .pixels figcaption { flex-wrap: wrap; gap: 4px; font-size: .83rem }
+  footer { gap: 12px; justify-content: center }
+  footer a:first-child { margin-left: 0 }
+}

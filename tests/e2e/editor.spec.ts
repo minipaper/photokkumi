@@ -1660,7 +1660,7 @@ test('글자: T키·패널 입력·내장 글꼴·배경 상자·크기 undo·�
   await page.getByLabel('글자색', { exact: true }).fill('#ff0000')
   await page.getByLabel('배경 상자 색', { exact: true }).fill('#ff0000')
   await page.getByRole('slider', { name: '배경 불투명도' }).fill('100')
-  await page.getByRole('slider', { name: '외곽선 두께' }).fill('0')
+  await page.getByRole('slider', { name: '외곽선 두께', exact: true }).fill('0')
   // Default size is 8% of the short edge (800 px).
   expect(await value('글자 크기')).toBe(64)
   await field('글자 크기', 100)
@@ -1750,7 +1750,7 @@ test('글자 스타일: 빠른 스타일 21개·글꼴 템플릿·내 스타일 
   expect(await hint.evaluate(element => element.scrollHeight <= element.clientHeight + 1 && element.scrollWidth <= element.clientWidth + 1)).toBe(true)
   // Last look and size (relative to the photo) carry over; the content does not.
   await expect(page.getByRole('combobox', { name: '글꼴' })).toHaveValue('blackhansans')
-  await expect(page.getByRole('slider', { name: '외곽선 두께' })).toHaveValue('10')
+  await expect(page.getByRole('slider', { name: '외곽선 두께', exact: true })).toHaveValue('10')
   await expect(page.getByRole('button', { name: '내 스타일 1', exact: true })).toBeVisible()
   await select(source); await page.getByRole('button', { name: '사진 열기', exact: true }).click()
   await expect(page.getByRole('button', { name: '저장하고 다음' })).toBeEnabled()

@@ -365,16 +365,15 @@ test('온디맨드 AI 모델 다운로드·AI 지우개·AI 배경 제거(투명
   await page.getByRole('button', { name: '모델 삭제', exact: true }).click()
   await expect(page.getByTestId('ai-model-card-ormbg')).toBeVisible()
 
-  // 8. 모아레 지우기 서브탭 → ESDNet 다운로드 → 모아레 지우기 실행 → 저장 픽셀(+0.3) → Ctrl+Z 되돌리기
+  // 8. 모아레 지우기 서브탭 → ESDNet 다운로드 → 모아레 지우기 실행(전체 + 영역 지정) → 저장 픽셀 → Ctrl+Z 되돌리기
   await page.getByRole('radio', { name: /^모아레/ }).click()
   await expect(page.getByTestId('ai-model-card-esdnet')).toBeVisible()
   await page.getByTestId('ai-model-card-esdnet').getByRole('button', { name: /모델 다운로드/ }).click()
   await expect(page.getByTestId('ai-demoire-controls')).toBeVisible()
-  // 작업 크기 버튼이 패널 밖으로 삐져나오지 않는다(Windows 글꼴은 더 넓음 — 글자 넘침도 함께 검사)
+  // 처리 방식·적용 범위 버튼이 패널 밖으로 삐져나오지 않는다(Windows 글꼴은 더 넓음 — 글자 넘침도 함께 검사)
   const demoireOverflow = await page.getByTestId('ai-demoire-controls').evaluate(root => {
     const box = root.getBoundingClientRect()
-    const group = root.querySelector('[role=radiogroup]') as HTMLElement
-    const buttons = [...group.querySelectorAll('button')]
+    const buttons = [...root.querySelectorAll('[role=radiogroup] button')]
     return {
       outside: [...root.querySelectorAll('*')].filter(el => el.getBoundingClientRect().right > box.right + 0.5).length,
       clipped: buttons.filter(button => button.scrollWidth > button.clientWidth + 1).length
@@ -382,6 +381,7 @@ test('온디맨드 AI 모델 다운로드·AI 지우개·AI 배경 제거(투명
   })
   expect(demoireOverflow).toEqual({ outside: 0, clipped: 0 })
   await expect(page.getByRole('radio', { name: '기본', exact: true })).toHaveAttribute('title', /1024px/)
+  await expect(page.getByRole('radio', { name: '정밀', exact: true })).toHaveAttribute('title', /원해상도/)
 
   // 이전 배경 제거를 되돌려 순수 모아레 출력 픽셀 검증
   await page.locator('[data-testid=canvas-area]').focus()
@@ -407,7 +407,42 @@ test('온디맨드 AI 모델 다운로드·AI 지우개·AI 배경 제거(투명
   expect(Math.abs(demoireCorner[2] - 40)).toBeLessThan(8)
   expect(demoireCorner[3]).toBe(255)
 
-  // Ctrl+Z로 모아레 지우기 되돌리기
+  // Ctrl+Z로 전체 모아레 되돌리기 후, 영역 지정 모드로 하단 좌측 줄무늬 영역만 처리 검증
+  await page.locator('[data-testid=canvas-area]').focus()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
+  await expect(page.getByRole('button', { name: '모아레 복원', exact: true })).toHaveCount(0)
+
+  await page.getByRole('radio', { name: '영역 지정', exact: true }).click()
+  await expect(page.getByTestId('demoire-region-status')).toContainText('드래그')
+  await expect(page.getByRole('button', { name: '모아레 지우기', exact: true })).toBeDisabled()
+
+  // 사진 하단 좌측 줄무늬 영역(x: 0..90, y: 210..300)만 드래그 선택
+  const demoireFrame = await page.locator('[data-testid=canvas-frame]').boundingBox()
+  expect(demoireFrame).not.toBeNull()
+  await page.mouse.move(demoireFrame!.x + demoireFrame!.width * 0.02, demoireFrame!.y + demoireFrame!.height * 0.72)
+  await page.mouse.down()
+  await page.mouse.move(demoireFrame!.x + demoireFrame!.width * 0.30, demoireFrame!.y + demoireFrame!.height * 0.98, { steps: 5 })
+  await page.mouse.up()
+  await expect(page.getByTestId('demoire-region-status')).toContainText('선택 영역')
+  await expect(page.getByRole('button', { name: '모아레 지우기', exact: true })).toBeEnabled()
+
+  await page.getByRole('button', { name: '모아레 지우기', exact: true }).click()
+  await expect(page.getByRole('status')).toContainText('선택한 화면 영역의 모아레 지우기를 적용했습니다')
+
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+s' : 'Control+s')
+  await expect(page.getByRole('status')).toContainText('저장 완료 · subject_kkumi_4.png')
+  const regionPng = PNG.sync.read(await readFile(join(outDir, 'subject_kkumi_4.png')))
+  // Selected bottom-left striped region has reduced contrast
+  const regHigh = rgbaAt(regionPng, 40, 260)[0]
+  const regLow = rgbaAt(regionPng, 40, 262)[0]
+  expect(Math.abs(regHigh - regLow)).toBeLessThan(45)
+  // Outside the selected region: 100% pixel-identical to original!
+  expect(rgbaAt(regionPng, 15, 15)).toEqual([10, 20, 40, 255])
+  expect(rgbaAt(regionPng, 150, 150)).toEqual([255, 255, 255, 255])
+
+  // 초기화 버튼으로 선택 영역 해제 후 Ctrl+Z로 모아레 되돌리기
+  await page.getByTestId('demoire-region-status').getByRole('button', { name: '초기화', exact: true }).click()
+  await expect(page.getByTestId('demoire-region-status')).toContainText('드래그')
   await page.locator('[data-testid=canvas-area]').focus()
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+z' : 'Control+z')
   await expect(page.getByRole('button', { name: '모아레 복원', exact: true })).toHaveCount(0)

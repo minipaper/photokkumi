@@ -5,7 +5,7 @@ import { isColorRegionStyle, type BlurRegion, type PhotoExif, type Placement, ty
 import { buildRegionPatch, drawColorRegion, regionPath, regionKey, type RegionPatch } from './regions'
 import { releaseCanvas } from './filters'
 import { isNeutral } from '../shared/filters'
-import type { BrushStroke } from '../shared/ai-edit'
+import type { BrushStroke, PatchRect } from '../shared/ai-edit'
 import type { AiLayerEntry } from './ai-engine'
 import { hasAiEdits, renderPhotoBase, renderPhotoBaseAsync } from './ai-compose'
 import type { Scene } from '../shared/scene'
@@ -60,6 +60,10 @@ interface Props {
   eraserRadius?: number
   eraserStrokes?: readonly BrushStroke[]
   onAddEraserStroke?(stroke: BrushStroke): void
+  /** AI Demoire region selection mode: dragging draws a screen rectangle in photo coordinates; items are locked. */
+  demoireRegionMode?: boolean
+  demoireRegion?: PatchRect | null
+  onDemoireRegionChange?(rect: PatchRect | null): void
   /** Empty 누끼 자리 of a thumbnail template (photo pixels): editor-only dashed boxes, never part of the scene or the saved image. */
   slotHints?: readonly SlotHint[]
   /** The label button of an empty slot was clicked (opens 사진 누끼 넣기). */
@@ -70,7 +74,15 @@ interface Props {
 export interface SlotHint { index: number; x: number; y: number; w: number; h: number; rot?: number }
 type Point = { x: number; y: number }
 type Draft = { start: Point; end: Point; circle: boolean; client: Point; moved: boolean }
+type RectDraft = { start: Point; end: Point; client: Point; moved: boolean }
 type AnnotationDraft = { tool: AnnotationKind; start: Point; end: Point; circle: boolean; client: Point; moved: boolean }
+function draftRectBounds(draft: Pick<RectDraft, 'start' | 'end'>): PatchRect {
+  const x0 = Math.round(Math.min(draft.start.x, draft.end.x))
+  const y0 = Math.round(Math.min(draft.start.y, draft.end.y))
+  const x1 = Math.round(Math.max(draft.start.x, draft.end.x))
+  const y1 = Math.round(Math.max(draft.start.y, draft.end.y))
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+}
 /** Points are already clamped to the photo, so a drag that starts or ends outside snaps to the photo edge. */
 function draftPlacement(draft: Pick<Draft, 'start' | 'end' | 'circle'>): Placement {
   let width = Math.abs(draft.end.x - draft.start.x), height = Math.abs(draft.end.y - draft.start.y)
@@ -116,10 +128,11 @@ function buildDraftAnnotation(
     }
   }
 }
-export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, annotationTool = null, onAddAnnotation, onUpdateAnnotation, selectionTools, crop, cropEdit, watermark, watermarkBitmap, exif, aiLayers, aiLayerVersion = 0, eraserMode: eraserRequested = false, eraserRadius = 32, eraserStrokes = [], onAddEraserStroke, slotHints, onSlotClick, allowCompare = false }: Props) {
+export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChange, info, drawMode: drawRequested = false, drawShape = 'ellipse', onDraw, annotationTool = null, onAddAnnotation, onUpdateAnnotation, selectionTools, crop, cropEdit, watermark, watermarkBitmap, exif, aiLayers, aiLayerVersion = 0, eraserMode: eraserRequested = false, eraserRadius = 32, eraserStrokes = [], onAddEraserStroke, demoireRegionMode: demoireRegionRequested = false, demoireRegion = null, onDemoireRegionChange, slotHints, onSlotClick, allowCompare = false }: Props) {
   const drawMode = drawRequested && !cropEdit
   const eraserMode = eraserRequested && !drawMode && !cropEdit
-  const annotationMode = !!annotationTool && !drawMode && !eraserMode && !cropEdit
+  const demoireRegionMode = demoireRegionRequested && !drawMode && !eraserMode && !cropEdit
+  const annotationMode = !!annotationTool && !drawMode && !eraserMode && !demoireRegionMode && !cropEdit
   const annotations = useMemo(() => scene.annotations ?? [], [scene.annotations])
   // The visible part of the photo, in photo pixels: the crop (or all of it while cropping).
   const frame = cropArea(cropEdit ? undefined : crop, photo)
@@ -154,6 +167,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   const [annotationDraft, setAnnotationDraft] = useState<AnnotationDraft | null>(null)
   const [annotationLive, setAnnotationLive] = useState<AnnotationItem | null>(null)
   const [eraserDraft, setEraserDraft] = useState<BrushStroke | null>(null)
+  const [demoireDraft, setDemoireDraft] = useState<RectDraft | null>(null)
   const [moving, setMoving] = useState<string | null>(null)
   const [snapGuides, setSnapGuides] = useState<SnapGuide[]>([])
   const [comparing, setComparing] = useState(false)
@@ -282,7 +296,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   const selectedShape = scene.shapes.some(item => item.id === scene.selectedId)
   const selectedAnnotation = annotations.find(item => item.id === scene.selectedId) ?? null
   const selectedCallout = selectedAnnotation?.kind === 'callout'
-  const selectedOnLayer = !!scene.selectedId && !eraserMode && (
+  const selectedOnLayer = !!scene.selectedId && !eraserMode && !demoireRegionMode && (
     drawMode ? selectedRegion
       : annotationMode ? !!selectedAnnotation
       : [...scene.stickers, ...scene.shapes, ...scene.texts, ...annotations].some(item => item.id === scene.selectedId)
@@ -414,6 +428,38 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', finish) }
   }, [eraserDrafting, onAddEraserStroke])
   useEffect(() => { if (!eraserMode) { eraserDraftRef.current = null; setEraserDraft(null) } }, [eraserMode])
+  const demoireDraftRef = useRef<RectDraft | null>(null)
+  const startDemoireDraft = (event: MouseEvent) => {
+    const point = toPhoto(event.clientX, event.clientY)
+    if (!point) return
+    const next: RectDraft = { start: point, end: point, client: { x: event.clientX, y: event.clientY }, moved: false }
+    demoireDraftRef.current = next
+    setDemoireDraft(next)
+  }
+  const demoireDrafting = !!demoireDraft
+  useEffect(() => {
+    if (!demoireDrafting) return
+    const move = (event: MouseEvent) => {
+      const current = demoireDraftRef.current, end = toPhoto(event.clientX, event.clientY)
+      if (!current || !end) return
+      const moved = current.moved || Math.hypot(event.clientX - current.client.x, event.clientY - current.client.y) > 4
+      const next: RectDraft = { ...current, end, moved }
+      demoireDraftRef.current = next
+      setDemoireDraft(next)
+    }
+    const finish = () => {
+      const current = demoireDraftRef.current
+      demoireDraftRef.current = null
+      setDemoireDraft(null)
+      if (!current || !current.moved) return
+      const rect = draftRectBounds(current)
+      if (rect.width >= 16 && rect.height >= 16) onDemoireRegionChange?.(rect)
+    }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', finish)
+    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', finish) }
+  }, [demoireDrafting, onDemoireRegionChange])
+  useEffect(() => { if (!demoireRegionMode) { demoireDraftRef.current = null; setDemoireDraft(null) } }, [demoireRegionMode])
   // Entering/leaving the crop tool or changing the crop shows the new area fitted.
   useEffect(() => { setZoom(null); setPan({ x: 0, y: 0 }) }, [frameKey])
   // The crop tool keeps a margin around the photo so handles on the photo's edge stay whole and easy to grab.
@@ -450,11 +496,11 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
     toolbarAt = { left: Math.max(90, Math.min(viewport.width - 90, cx)), top: y }
   }
   const deselect = (event: Konva.KonvaEventObject<Event>) => {
-    if (!disabled && !panMode && !drawMode && !eraserMode && !annotationMode && !cropEdit && event.target === event.target.getStage()) onSelect(null)
+    if (!disabled && !panMode && !drawMode && !eraserMode && !demoireRegionMode && !annotationMode && !cropEdit && event.target === event.target.getStage()) onSelect(null)
   }
-  const interactive = !disabled && !panMode && !drawMode && !eraserMode && !annotationMode && !cropEdit
+  const interactive = !disabled && !panMode && !drawMode && !eraserMode && !demoireRegionMode && !annotationMode && !cropEdit
   const regionsInteractive = !disabled && !panMode && drawMode
-  const annotationsInteractive = !disabled && !panMode && !drawMode && !eraserMode && !cropEdit
+  const annotationsInteractive = !disabled && !panMode && !drawMode && !eraserMode && !demoireRegionMode && !cropEdit
   const hoverCursor = (cursor: string) => (event: Konva.KonvaEventObject<MouseEvent>) => { const container = event.target.getStage()?.container(); if (container) container.style.cursor = cursor }
   const applyDragSnap = (id: string, width: number, height: number, rotation: number, event: Konva.KonvaEventObject<DragEvent>) => {
     if (event.evt?.altKey) {
@@ -710,15 +756,16 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
   }
   return <section className="canvas-editor">
     <div ref={area} className="canvas-area" data-testid="canvas-area" tabIndex={0} aria-label="사진 편집 캔버스"
-    style={{ cursor: (drawMode || annotationMode || eraserMode) && !disabled ? 'crosshair' : undefined }}
+    style={{ cursor: (drawMode || annotationMode || eraserMode || demoireRegionMode) && !disabled ? 'crosshair' : undefined }}
     onMouseDownCapture={() => area.current?.focus({ preventScroll: true })}
     onMouseDown={event => {
       if (disabled || event.button !== 0 || event.target !== area.current) return
       if (drawMode) startDraft(event.nativeEvent)
       else if (eraserMode) startEraserDraft(event.nativeEvent)
+      else if (demoireRegionMode) startDemoireDraft(event.nativeEvent)
       else if (annotationMode && (annotationTool?.tool === 'arrow' || annotationTool?.tool === 'callout')) startAnnotationDraft(event.nativeEvent)
     }}>
-    <div className={`canvas-frame${cropEdit ? ' cropping' : ''}`} data-testid="canvas-frame" data-scale={scale} data-pan-x={position.x} data-pan-y={position.y} data-frame={frameKey} data-slot-hints={slotHints?.length ?? 0} data-comparing={showingOriginal ? '1' : '0'} style={{ cursor: panMode ? 'grab' : (drawMode || annotationMode || eraserMode) ? 'crosshair' : undefined }}>
+    <div className={`canvas-frame${cropEdit ? ' cropping' : ''}`} data-testid="canvas-frame" data-scale={scale} data-pan-x={position.x} data-pan-y={position.y} data-frame={frameKey} data-slot-hints={slotHints?.length ?? 0} data-comparing={showingOriginal ? '1' : '0'} data-demoire-region={demoireRegion ? `${demoireRegion.x},${demoireRegion.y},${demoireRegion.width},${demoireRegion.height}` : ''} style={{ cursor: panMode ? 'grab' : (drawMode || annotationMode || eraserMode || demoireRegionMode) ? 'crosshair' : undefined }}>
       {showingOriginal && <div className="compare-badge" data-testid="original-badge" aria-live="polite">원본</div>}
       {toolbarAt && <div className="selection-bar" role="toolbar" aria-label="선택 항목 도구" style={{ left: toolbarAt.left, top: toolbarAt.top }}
         onMouseDown={event => event.stopPropagation()}>{selectionTools}</div>}
@@ -732,6 +779,7 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
         }} onMouseDown={event => {
           if (drawMode && !disabled && !panMode && event.evt.button === 0) { if (event.target === stage.current) startDraft(event.evt); return }
           if (eraserMode && !disabled && !panMode && event.evt.button === 0) { startEraserDraft(event.evt); return }
+          if (demoireRegionMode && !disabled && !panMode && event.evt.button === 0) { startDemoireDraft(event.evt); return }
           if (annotationMode && !disabled && !panMode && event.evt.button === 0) { if (event.target === stage.current) startAnnotationDraft(event.evt); return }
           deselect(event)
         }}
@@ -843,6 +891,35 @@ export function EditorCanvas({ photo, assets, scene, disabled, onSelect, onChang
             </Group>
           )}
           {cropEdit && cropOverlay(cropEdit)}
+          {!cropEdit && !showingOriginal && (demoireDraft?.moved || demoireRegion) && (() => {
+            const box = demoireDraft?.moved ? draftRectBounds(demoireDraft) : demoireRegion!
+            return (
+              <Group x={mat.photoX - frame.x} y={mat.photoY - frame.y} listening={false}>
+                <Rect
+                  name="demoire-region-outline"
+                  x={box.x}
+                  y={box.y}
+                  width={box.width}
+                  height={box.height}
+                  fill={demoireDraft?.moved ? 'rgba(91, 69, 201, 0.14)' : 'transparent'}
+                  stroke="rgba(15, 23, 42, 0.78)"
+                  strokeWidth={3}
+                  strokeScaleEnabled={false}
+                />
+                <Rect
+                  name="demoire-region-dash"
+                  x={box.x}
+                  y={box.y}
+                  width={box.width}
+                  height={box.height}
+                  stroke="#ffffff"
+                  strokeWidth={1.6}
+                  dash={[7, 5]}
+                  strokeScaleEnabled={false}
+                />
+              </Group>
+            )
+          })()}
           {!showingOriginal && annotationOverlay()}
           <Transformer ref={transformer} enabledAnchors={selectedRegion || selectedShape || selectedCallout ? ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'] : ['top-left', 'top-right', 'bottom-left', 'bottom-right']}
             rotateAnchorCursor={rotationCursor}

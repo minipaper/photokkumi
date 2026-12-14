@@ -1,8 +1,10 @@
 import type { AiModelId } from '../shared/ai-models'
 import {
   DEFAULT_DEMOIRE_MAX_SIDE,
+  DEFAULT_DEMOIRE_MODE,
   DemoireAccumulator,
   ESDNET_SINGLE_PASS_MAX_PIXELS,
+  ESDNET_SIZE_MULTIPLE,
   ESDNET_TILE_OVERLAP,
   ESDNET_TILE_SIZE,
   LAMA_INPUT_SIZE,
@@ -10,15 +12,20 @@ import {
   ORMBG_INPUT_SIZE,
   applyDemoireColorFix,
   applyDemoireResidual,
+  blendDemoireRegion,
   buildFeatheredInpaintRgba,
   cropPaddedDemoireRgba,
+  extractSubRgba,
   padRgbaForDemoire,
+  planDemoireCoarseSize,
+  planDemoireRegion,
   planDemoireTiles,
   planDemoireWorkSize,
   planInpaintPatch,
   type BrushStroke,
-  type DemoireMaxSide,
-  type InpaintPatch
+  type DemoireMode,
+  type InpaintPatch,
+  type PatchRect
 } from '../shared/ai-edit'
 
 type WorkerReply =
@@ -263,7 +270,8 @@ export class DemoireCancelledError extends Error {
 }
 
 export interface RunDemoireOptions {
-  maxLongSide?: DemoireMaxSide
+  mode?: DemoireMode
+  region?: PatchRect | null
   signal?: AbortSignal
   onProgress?: (done: number, total: number) => void
 }
@@ -271,8 +279,9 @@ export interface RunDemoireOptions {
 function readCanvasRgba(
   source: CanvasImageSource & { width: number; height: number },
   targetWidth: number,
-  targetHeight: number
-): Uint8ClampedArray {
+  targetHeight: number,
+  crop?: PatchRect
+): Uint8ClampedArray<ArrayBuffer> {
   const canvas = document.createElement('canvas')
   canvas.width = targetWidth
   canvas.height = targetHeight
@@ -280,17 +289,137 @@ function readCanvasRgba(
   if (!ctx) throw new Error('모아레 처리 캔버스를 만들 수 없습니다.')
   ctx.imageSmoothingEnabled = true
   ctx.imageSmoothingQuality = 'high'
-  ctx.drawImage(source, 0, 0, source.width, source.height, 0, 0, targetWidth, targetHeight)
+  if (crop) {
+    ctx.drawImage(source, crop.x, crop.y, crop.width, crop.height, 0, 0, targetWidth, targetHeight)
+  } else {
+    ctx.drawImage(source, 0, 0, source.width, source.height, 0, 0, targetWidth, targetHeight)
+  }
   const data = new Uint8ClampedArray(ctx.getImageData(0, 0, targetWidth, targetHeight).data)
   canvas.width = 0
   canvas.height = 0
   return data
 }
 
+function downsampleRgba(
+  rgba: Uint8ClampedArray<ArrayBuffer>,
+  srcWidth: number,
+  srcHeight: number,
+  dstWidth: number,
+  dstHeight: number
+): Uint8ClampedArray<ArrayBuffer> {
+  const srcCanvas = document.createElement('canvas')
+  srcCanvas.width = srcWidth
+  srcCanvas.height = srcHeight
+  const srcCtx = srcCanvas.getContext('2d')
+  if (!srcCtx) throw new Error('모아레 축소 캔버스를 만들 수 없습니다.')
+  srcCtx.putImageData(new ImageData(rgba, srcWidth, srcHeight), 0, 0)
+
+  const dstCanvas = document.createElement('canvas')
+  dstCanvas.width = dstWidth
+  dstCanvas.height = dstHeight
+  const dstCtx = dstCanvas.getContext('2d', { willReadFrequently: true })
+  if (!dstCtx) {
+    srcCanvas.width = 0
+    srcCanvas.height = 0
+    throw new Error('모아레 축소 캔버스를 만들 수 없습니다.')
+  }
+  try {
+    dstCtx.imageSmoothingEnabled = true
+    dstCtx.imageSmoothingQuality = 'high'
+    dstCtx.drawImage(srcCanvas, 0, 0, srcWidth, srcHeight, 0, 0, dstWidth, dstHeight)
+    return new Uint8ClampedArray(dstCtx.getImageData(0, 0, dstWidth, dstHeight).data)
+  } finally {
+    srcCanvas.width = 0
+    srcCanvas.height = 0
+    dstCanvas.width = 0
+    dstCanvas.height = 0
+  }
+}
+
+function demoireGridTiles(width: number, height: number) {
+  const useSinglePass = width * height <= ESDNET_SINGLE_PASS_MAX_PIXELS
+  const singleSize = Math.ceil(Math.max(width, height) / ESDNET_SIZE_MULTIPLE) * ESDNET_SIZE_MULTIPLE
+  const tiles = useSinglePass
+    ? planDemoireTiles(width, height, singleSize, 0)
+    : planDemoireTiles(width, height, ESDNET_TILE_SIZE, ESDNET_TILE_OVERLAP)
+  return { tiles, overlap: useSinglePass ? 0 : ESDNET_TILE_OVERLAP }
+}
+
+async function runEsdnetGrid(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  signal: AbortSignal | undefined,
+  onStep: () => void,
+  colorFixPerTile = false
+): Promise<Uint8ClampedArray<ArrayBuffer>> {
+  const { tiles, overlap } = demoireGridTiles(width, height)
+  if (!tiles.length) throw new Error('모아레 처리 타일을 계산할 수 없습니다.')
+  const accumulator = new DemoireAccumulator(width, height, overlap)
+
+  for (const tile of tiles) {
+    if (signal?.aborted) throw new DemoireCancelledError()
+    const rawRgba = tiles.length === 1 && tile.width === width && tile.height === height
+      ? rgba
+      : extractSubRgba(rgba, width, tile.x, tile.y, tile.width, tile.height)
+    const padded = padRgbaForDemoire(rawRgba, tile.width, tile.height, tile)
+    let reply: WorkerReply
+    try {
+      reply = await callWorker(
+        { kind: 'demoire', image: padded.buffer, width: tile.paddedWidth, height: tile.paddedHeight },
+        [padded.buffer]
+      )
+    } catch (error) {
+      if (signal?.aborted) throw new DemoireCancelledError()
+      throw error
+    }
+    if (signal?.aborted) throw new DemoireCancelledError()
+    if (!reply.ok || reply.kind !== 'demoire') throw new Error('모아레 지우기에 실패했습니다.')
+    const cropped = cropPaddedDemoireRgba(new Uint8ClampedArray(reply.rgba), tile)
+    // Align each tile's low-frequency YCbCr exposure & tint before cosine blending so adjacent tiles
+    // with different bright/dark content (e.g. monitor bezel vs white card) never produce seams.
+    const tileOutput = colorFixPerTile && tiles.length > 1
+      ? applyDemoireColorFix(rawRgba, cropped, tile.width, tile.height)
+      : cropped
+    accumulator.addTile(tile, tileOutput)
+    onStep()
+  }
+  return accumulator.finish() as Uint8ClampedArray<ArrayBuffer>
+}
+
 /**
- * Runs local ESDNet moire removal at working resolution (default max 1024px long side),
- * applies low-frequency color preservation, and restores full original resolution via
- * bilinear residual upsampling (keeping original sharp text strokes untouched).
+ * Runs 2-pass multi-scale native ESDNet on an RGBA buffer:
+ * Pass 1 removes fine screen-door grids directly at 1:1 native pixel scale (preserving sharp text);
+ * Pass 2 (when long side > 384px) applies a fast single-tile coarse residual pass to remove
+ * medium/wide luminance waves, with YCbCr chroma-focused color preservation on both passes.
+ */
+async function runNativeTwoPassDemoire(
+  origRgba: Uint8ClampedArray<ArrayBuffer>,
+  width: number,
+  height: number,
+  signal: AbortSignal | undefined,
+  onStep: () => void
+): Promise<Uint8ClampedArray<ArrayBuffer>> {
+  const pass1Out = await runEsdnetGrid(origRgba, width, height, signal, onStep, true)
+  if (signal?.aborted) throw new DemoireCancelledError()
+  const pass1Fix = applyDemoireColorFix(origRgba, pass1Out, width, height)
+
+  const coarse = planDemoireCoarseSize(width, height)
+  if (!coarse) return pass1Fix
+
+  const inCoarse = downsampleRgba(pass1Fix, width, height, coarse.width, coarse.height)
+  const outCoarse = await runEsdnetGrid(inCoarse, coarse.width, coarse.height, signal, onStep)
+  if (signal?.aborted) throw new DemoireCancelledError()
+  const fixCoarse = applyDemoireColorFix(inCoarse, outCoarse, coarse.width, coarse.height)
+  return applyDemoireResidual(pass1Fix, width, height, inCoarse, fixCoarse, coarse.width, coarse.height)
+}
+
+/**
+ * Runs local ESDNet moire removal:
+ * - When `region` is provided: runs native 1:1 (+ coarse 2-pass) ONLY on the padded screen region
+ *   and cosine-feathers it back into the untouched original photo.
+ * - Full photo `detail` mode: runs native 1:1 tiling + coarse 2-pass residual on the whole photo.
+ * - Full photo `standard` mode: fast 1024px single-pass + YCbCr color fix + residual upsampling.
  */
 export async function runAiDemoire(
   source: CanvasImageSource & { width: number; height: number },
@@ -302,71 +431,86 @@ export async function runAiDemoire(
     throw new Error('사진 해상도가 너무 커서 모아레 지우기 메모리 한도를 초과합니다.')
   }
 
-  const { maxLongSide = DEFAULT_DEMOIRE_MAX_SIDE, signal, onProgress } = options
+  const { mode = DEFAULT_DEMOIRE_MODE, region = null, signal, onProgress } = options
   if (signal?.aborted) throw new DemoireCancelledError()
 
-  const work = planDemoireWorkSize(width, height, maxLongSide)
-  const useSinglePass = work.width * work.height <= ESDNET_SINGLE_PASS_MAX_PIXELS
-  const tiles = useSinglePass
-    ? planDemoireTiles(work.width, work.height, Math.max(work.width, work.height), 0)
-    : planDemoireTiles(work.width, work.height, ESDNET_TILE_SIZE, ESDNET_TILE_OVERLAP)
-  if (!tiles.length) throw new Error('모아레 처리 타일을 계산할 수 없습니다.')
+  const regionPlan = region ? planDemoireRegion(region, { width, height }) : null
+  if (region && !regionPlan) throw new Error('선택한 화면 영역이 너무 작습니다. 더 넓게 드래그해 주세요.')
 
   const onAbort = () => { stopAiWorker() }
   signal?.addEventListener('abort', onAbort, { once: true })
 
-  const workCanvas = document.createElement('canvas')
-  workCanvas.width = work.width
-  workCanvas.height = work.height
-  const workCtx = workCanvas.getContext('2d', { willReadFrequently: true })
-  if (!workCtx) {
-    signal?.removeEventListener('abort', onAbort)
-    throw new Error('모아레 처리 캔버스를 만들 수 없습니다.')
+  let completed = 0
+  let totalSteps = 1
+  const bump = () => {
+    completed += 1
+    onProgress?.(completed, totalSteps)
   }
-  workCtx.imageSmoothingEnabled = true
-  workCtx.imageSmoothingQuality = 'high'
-  workCtx.drawImage(source, 0, 0, width, height, 0, 0, work.width, work.height)
-  const inLowRgba = new Uint8ClampedArray(workCtx.getImageData(0, 0, work.width, work.height).data)
-
-  const accumulator = new DemoireAccumulator(work.width, work.height, useSinglePass ? 0 : ESDNET_TILE_OVERLAP)
-  onProgress?.(0, tiles.length)
 
   try {
-    for (let i = 0; i < tiles.length; i++) {
+    if (regionPlan) {
+      const { padded, region: target } = regionPlan
+      const pass1Count = demoireGridTiles(padded.width, padded.height).tiles.length
+      const hasCoarse = !!planDemoireCoarseSize(padded.width, padded.height)
+      totalSteps = pass1Count + (hasCoarse ? 1 : 0)
+      onProgress?.(0, totalSteps)
+
+      const origPadded = readCanvasRgba(source, padded.width, padded.height, padded)
+      const processedPadded = await runNativeTwoPassDemoire(origPadded, padded.width, padded.height, signal, bump)
       if (signal?.aborted) throw new DemoireCancelledError()
-      const tile = tiles[i]
-      const rawRgba = workCtx.getImageData(tile.x, tile.y, tile.width, tile.height).data
-      const padded = padRgbaForDemoire(rawRgba, tile.width, tile.height, tile)
-      let reply: WorkerReply
-      try {
-        reply = await callWorker(
-          { kind: 'demoire', image: padded.buffer, width: tile.paddedWidth, height: tile.paddedHeight },
-          [padded.buffer]
-        )
-      } catch (error) {
-        if (signal?.aborted) throw new DemoireCancelledError()
-        throw error
+
+      const blendedRegion = blendDemoireRegion(origPadded, processedPadded, regionPlan)
+      const outCanvas = document.createElement('canvas')
+      outCanvas.width = width
+      outCanvas.height = height
+      const outCtx = outCanvas.getContext('2d')
+      if (!outCtx) {
+        outCanvas.width = 0
+        outCanvas.height = 0
+        throw new Error('모아레 결과 캔버스를 만들 수 없습니다.')
       }
-      if (signal?.aborted) throw new DemoireCancelledError()
-      if (!reply.ok || reply.kind !== 'demoire') throw new Error('모아레 지우기에 실패했습니다.')
-      const cropped = cropPaddedDemoireRgba(new Uint8ClampedArray(reply.rgba), tile)
-      accumulator.addTile(tile, cropped)
-      onProgress?.(i + 1, tiles.length)
+      try {
+        outCtx.drawImage(source, 0, 0)
+        outCtx.putImageData(new ImageData(blendedRegion, target.width, target.height), target.x, target.y)
+        const bitmap = await createImageBitmap(outCanvas)
+        return { layerId: crypto.randomUUID(), layer: { bitmap, width, height } }
+      } finally {
+        outCanvas.width = 0
+        outCanvas.height = 0
+      }
     }
+
+    if (mode === 'detail') {
+      const pass1Count = demoireGridTiles(width, height).tiles.length
+      const hasCoarse = !!planDemoireCoarseSize(width, height)
+      totalSteps = pass1Count + (hasCoarse ? 1 : 0)
+      onProgress?.(0, totalSteps)
+
+      const origRgba = readCanvasRgba(source, width, height)
+      const finalRgba = await runNativeTwoPassDemoire(origRgba, width, height, signal, bump)
+      if (signal?.aborted) throw new DemoireCancelledError()
+
+      const bitmap = await createImageBitmap(new ImageData(finalRgba, width, height))
+      return { layerId: crypto.randomUUID(), layer: { bitmap, width, height } }
+    }
+
+    // Fast standard mode (max 1024px single-pass + chroma-focused color fix + residual upsample)
+    const work = planDemoireWorkSize(width, height, DEFAULT_DEMOIRE_MAX_SIDE)
+    totalSteps = demoireGridTiles(work.width, work.height).tiles.length
+    onProgress?.(0, totalSteps)
+
+    const inLowRgba = readCanvasRgba(source, work.width, work.height)
+    const outLowRgba = await runEsdnetGrid(inLowRgba, work.width, work.height, signal, bump)
+    if (signal?.aborted) throw new DemoireCancelledError()
+
+    const fixLowRgba = applyDemoireColorFix(inLowRgba, outLowRgba, work.width, work.height)
+    const finalRgba = work.scaled
+      ? applyDemoireResidual(readCanvasRgba(source, width, height), width, height, inLowRgba, fixLowRgba, work.width, work.height)
+      : fixLowRgba
+
+    const bitmap = await createImageBitmap(new ImageData(finalRgba, width, height))
+    return { layerId: crypto.randomUUID(), layer: { bitmap, width, height } }
   } finally {
     signal?.removeEventListener('abort', onAbort)
-    workCanvas.width = 0
-    workCanvas.height = 0
   }
-
-  if (signal?.aborted) throw new DemoireCancelledError()
-  const outLowRgba = accumulator.finish()
-  const fixLowRgba = applyDemoireColorFix(inLowRgba, outLowRgba, work.width, work.height)
-
-  const finalRgba = work.scaled
-    ? applyDemoireResidual(readCanvasRgba(source, width, height), width, height, inLowRgba, fixLowRgba, work.width, work.height)
-    : fixLowRgba
-
-  const bitmap = await createImageBitmap(new ImageData(finalRgba, width, height))
-  return { layerId: crypto.randomUUID(), layer: { bitmap, width, height } }
 }

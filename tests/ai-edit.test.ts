@@ -2,11 +2,15 @@ import { describe, expect, it } from 'vitest'
 import {
   applyDemoireColorFix,
   applyDemoireResidual,
+  blendDemoireRegion,
   blendDemoireTiles,
   buildFeatheredInpaintRgba,
   cropPaddedDemoireRgba,
+  extractSubRgba,
   featherMaskAlpha,
   padRgbaForDemoire,
+  planDemoireCoarseSize,
+  planDemoireRegion,
   planDemoireTiles,
   planDemoireWorkSize,
   planInpaintPatch,
@@ -139,6 +143,12 @@ describe('Scene AI edits, undo/redo, rotation, and layer reference tracking', ()
       hasRight: false
     })
 
+    // Single-pass ceiling (non-multiple-of-32 long side like 662x1132) must stay 1 tile, never split with overlap=0
+    const singleLong = Math.ceil(Math.max(662, 1132) / 32) * 32
+    const singleKiosk = planDemoireTiles(662, 1132, singleLong, 0, 32)
+    expect(singleKiosk).toHaveLength(1)
+    expect(singleKiosk[0]).toMatchObject({ x: 0, y: 0, width: 662, height: 1132, paddedWidth: 672, paddedHeight: 1152 })
+
     // Large photo splits into overlapping tiles covering every pixel with no gaps
     const tiles = planDemoireTiles(1000, 600, 512, 64, 32)
     expect(tiles.length).toBe(6) // 3 cols x 2 rows
@@ -267,6 +277,124 @@ describe('Scene AI edits, undo/redo, rotation, and layer reference tracking', ()
     expect(Math.abs(fixed[c1 + 2] - 230)).toBeLessThanOrEqual(4)
     // Stripe amplitude remains near zero (<= 3 instead of original 40)
     expect(Math.abs(fixed[c1] - fixed[c2])).toBeLessThanOrEqual(3)
+  })
+
+  it('preserves ESDNet removal of medium-period gray luminance waves instead of pulling them back', () => {
+    // Regression test for iPhone cafe menu photo: medium-period (32px) gray luminance bands
+    // used to be pulled ~50% back toward the original by RGB ratio colorFix (r = 0.023).
+    const w = 256, h = 256
+    const input = new Uint8ClampedArray(w * h * 4)
+    const output = new Uint8ClampedArray(w * h * 4)
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4
+        const wave = Math.round(28 * Math.sin((2 * Math.PI * x) / 32))
+        // Input: neutral gray 190 with +/-28 medium-period luminance moire bands
+        input[i] = 190 + wave
+        input[i + 1] = 190 + wave
+        input[i + 2] = 190 + wave
+        input[i + 3] = 255
+        // ESDNet removed the gray bands cleanly, with a slight global exposure + purple tint drift
+        output[i] = 188
+        output[i + 1] = 172
+        output[i + 2] = 192
+        output[i + 3] = 255
+      }
+    }
+    const fixed = applyDemoireColorFix(input, output, w, h)
+    // Measure residual peak-to-peak luminance wave in the interior row y=128
+    let minLuma = 255
+    let maxLuma = 0
+    for (let x = 64; x < 192; x++) {
+      const o = (128 * w + x) * 4
+      const luma = 0.299 * fixed[o] + 0.587 * fixed[o + 1] + 0.114 * fixed[o + 2]
+      if (luma < minLuma) minLuma = luma
+      if (luma > maxLuma) maxLuma = luma
+    }
+    // Original wave was 56 peak-to-peak; YCbCr colorFix must leave it virtually flat (<= 3)
+    expect(maxLuma - minLuma).toBeLessThanOrEqual(3)
+    // Broad purple tint & global exposure drift are still corrected back to neutral gray ~190
+    const mid = (128 * w + 128) * 4
+    expect(Math.abs(fixed[mid] - 190)).toBeLessThanOrEqual(4)
+    expect(Math.abs(fixed[mid + 1] - 190)).toBeLessThanOrEqual(4)
+    expect(Math.abs(fixed[mid + 2] - 190)).toBeLessThanOrEqual(4)
+  })
+
+  it('exercises strided low-frequency color fix cleanly on large native-resolution buffers', () => {
+    const w = 960, h = 640
+    const input = new Uint8ClampedArray(w * h * 4)
+    const output = new Uint8ClampedArray(w * h * 4)
+    for (let i = 0; i < w * h; i++) {
+      const o = i * 4
+      input[o] = 70; input[o + 1] = 130; input[o + 2] = 220; input[o + 3] = 255
+      output[o] = 115; output[o + 1] = 105; output[o + 2] = 205; output[o + 3] = 255
+    }
+    const fixed = applyDemoireColorFix(input, output, w, h)
+    const center = (320 * w + 480) * 4
+    expect(Math.abs(fixed[center] - 70)).toBeLessThanOrEqual(2)
+    expect(Math.abs(fixed[center + 1] - 130)).toBeLessThanOrEqual(2)
+    expect(Math.abs(fixed[center + 2] - 220)).toBeLessThanOrEqual(2)
+  })
+
+  it('plans coarse Pass-2 resolution for 2-pass multi-scale demoire', () => {
+    expect(planDemoireCoarseSize(300, 300)).toBeNull()
+    expect(planDemoireCoarseSize(384, 256)).toBeNull()
+    const crop = planDemoireCoarseSize(704, 704)
+    expect(crop).toEqual({ width: 352, height: 352, scaled: true })
+    const full4k = planDemoireCoarseSize(4032, 3024)
+    expect(full4k).toEqual({ width: 1024, height: 768, scaled: true })
+  })
+
+  it('plans padded screen region and feathers interior borders while keeping edges crisp', () => {
+    expect(planDemoireRegion({ x: 10, y: 10, width: 10, height: 10 }, { width: 400, height: 300 })).toBeNull()
+
+    // Interior region gets context padding and all 4 interior feather ramps
+    const interior = planDemoireRegion({ x: 100, y: 80, width: 200, height: 160 }, { width: 600, height: 400 })
+    expect(interior).not.toBeNull()
+    expect(interior!.region).toEqual({ x: 100, y: 80, width: 200, height: 160 })
+    expect(interior!.padded.x).toBeLessThan(100)
+    expect(interior!.padded.y).toBeLessThan(80)
+    expect(interior!.padded.x + interior!.padded.width).toBeGreaterThan(300)
+    expect(interior!.padded.y + interior!.padded.height).toBeGreaterThan(240)
+    expect(interior!.fadeLeft && interior!.fadeRight && interior!.fadeTop && interior!.fadeBottom).toBe(true)
+
+    // Region touching top-left photo edge disables fadeLeft and fadeTop
+    const corner = planDemoireRegion({ x: -10, y: 0, width: 120, height: 100 }, { width: 400, height: 300 })
+    expect(corner).not.toBeNull()
+    expect(corner!.region).toEqual({ x: 0, y: 0, width: 110, height: 100 })
+    expect(corner!.fadeLeft).toBe(false)
+    expect(corner!.fadeTop).toBe(false)
+    expect(corner!.fadeRight).toBe(true)
+    expect(corner!.fadeBottom).toBe(true)
+
+    // blendDemoireRegion smoothly transitions from original (50) at interior border to processed (200) inside
+    const plan = interior!
+    const pw = plan.padded.width, ph = plan.padded.height
+    const orig = new Uint8ClampedArray(pw * ph * 4)
+    const proc = new Uint8ClampedArray(pw * ph * 4)
+    for (let i = 0; i < pw * ph; i++) {
+      const o = i * 4
+      orig[o] = orig[o + 1] = orig[o + 2] = 50; orig[o + 3] = 240
+      proc[o] = proc[o + 1] = proc[o + 2] = 200; proc[o + 3] = 255
+    }
+    const blended = blendDemoireRegion(orig, proc, plan)
+    // Center is 100% processed (200) with original alpha preserved (240)
+    const centerIdx = (Math.floor(plan.region.height / 2) * plan.region.width + Math.floor(plan.region.width / 2)) * 4
+    expect(blended[centerIdx]).toBe(200)
+    expect(blended[centerIdx + 3]).toBe(240)
+    // Outer interior border row/col stays close to original (50)
+    const edgeIdx = (Math.floor(plan.region.height / 2) * plan.region.width + 0) * 4
+    expect(blended[edgeIdx]).toBeLessThan(70)
+    // Monotonically non-decreasing across the left feather ramp
+    const midRow = Math.floor(plan.region.height / 2) * plan.region.width
+    for (let x = 0; x < plan.featherPx; x++) {
+      expect(blended[(midRow + x + 1) * 4]).toBeGreaterThanOrEqual(blended[(midRow + x) * 4])
+    }
+
+    // extractSubRgba extracts exact sub-rectangle
+    const sub = extractSubRgba(orig, pw, 2, 3, 4, 2)
+    expect(sub.length).toBe(4 * 2 * 4)
+    expect([sub[0], sub[1], sub[2], sub[3]]).toEqual([50, 50, 50, 240])
   })
 
   it('applies residual upsampling that subtracts low-res moire while preserving sharp high-res edges', () => {

@@ -5,11 +5,12 @@ import {
   BG_REMOVAL_MODE_LABELS,
   DEFAULT_BG_BLUR,
   DEFAULT_BG_COLOR,
-  DEMOIRE_MAX_SIDES,
+  DEMOIRE_MODES,
   MAX_INPAINT_PATCHES,
   type BgRemoval,
   type BgRemovalMode,
-  type DemoireMaxSide
+  type DemoireMode,
+  type PatchRect
 } from '../shared/ai-edit'
 
 export type AiSubTab = 'eraser' | 'bg' | 'demoire'
@@ -46,8 +47,12 @@ interface Props {
   onSwitchOutputPng(): void
   // Moire Removal
   demoireApplied: boolean
-  demoireMaxSide: DemoireMaxSide
-  onDemoireMaxSideChange(side: DemoireMaxSide): void
+  demoireMode: DemoireMode
+  onDemoireModeChange(mode: DemoireMode): void
+  demoireRegionMode: boolean
+  onDemoireRegionModeChange(enabled: boolean): void
+  demoireRegion: PatchRect | null
+  onClearDemoireRegion(): void
   demoireProgress: { done: number; total: number } | null
   onRunDemoire(): void
   onCancelDemoire(): void
@@ -83,8 +88,12 @@ export function AiPanel({
   onClearBgRemoval,
   onSwitchOutputPng,
   demoireApplied,
-  demoireMaxSide,
-  onDemoireMaxSideChange,
+  demoireMode,
+  onDemoireModeChange,
+  demoireRegionMode,
+  onDemoireRegionModeChange,
+  demoireRegion,
+  onClearDemoireRegion,
   demoireProgress,
   onRunDemoire,
   onCancelDemoire,
@@ -324,7 +333,7 @@ export function AiPanel({
             <button
               type="button"
               className="primary ai-action-btn"
-              disabled={busy || aiWorking || !photoOpen}
+              disabled={busy || aiWorking || !photoOpen || (demoireRegionMode && !demoireRegion)}
               onClick={onRunDemoire}
             >
               {aiWorking
@@ -341,23 +350,71 @@ export function AiPanel({
           </div>
           <div className="ai-fields">
             <div className="field-row">
-              <span>작업 크기</span>
-              <div className="segmented" role="radiogroup" aria-label="모아레 작업 해상도">
-                {DEMOIRE_MAX_SIDES.map(side => (
+              <span>처리 방식</span>
+              <div className="segmented" role="radiogroup" aria-label="모아레 처리 방식">
+                {DEMOIRE_MODES.map(mode => (
                   <button
-                    key={side}
+                    key={mode}
                     type="button"
                     role="radio"
-                    aria-checked={demoireMaxSide === side}
-                    disabled={busy || aiWorking}
-                    title={side === 1024 ? '긴 변 1024px로 분석 — 굵은 물결 줄무늬에 적합' : '긴 변 1536px로 분석 — 잔 격자무늬에 적합'}
-                    onClick={() => onDemoireMaxSideChange(side)}
+                    aria-checked={demoireRegionMode ? mode === 'detail' : demoireMode === mode}
+                    disabled={busy || aiWorking || demoireRegionMode}
+                    title={
+                      mode === 'standard'
+                        ? '긴 변 1024px로 빠르게 분석 — 굵은 물결 줄무늬에 적합'
+                        : '원해상도(1:1) + 2단계 분석 — 키오스크·모니터 모기장 격자와 물결 줄무늬를 함께 제거'
+                    }
+                    onClick={() => onDemoireModeChange(mode)}
                   >
-                    {side === 1024 ? '기본' : '세밀'}
+                    {mode === 'standard' ? '기본' : '정밀'}
                   </button>
                 ))}
               </div>
             </div>
+            <div className="field-row">
+              <span>적용 범위</span>
+              <div className="segmented" role="radiogroup" aria-label="모아레 적용 범위">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={!demoireRegionMode}
+                  disabled={busy || aiWorking}
+                  title="사진 전체에 모아레 지우기를 적용합니다"
+                  onClick={() => onDemoireRegionModeChange(false)}
+                >
+                  전체
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={demoireRegionMode}
+                  disabled={busy || aiWorking || !photoOpen}
+                  title="키오스크·모니터 화면만 드래그해 원해상도(1:1)로 빠르게 지우고 바깥은 원본을 유지합니다"
+                  onClick={() => onDemoireRegionModeChange(true)}
+                >
+                  영역 지정
+                </button>
+              </div>
+            </div>
+            {demoireRegionMode && (
+              <div className="ai-region-row" data-testid="demoire-region-status">
+                {demoireRegion ? (
+                  <>
+                    <span>선택 영역 <strong>{Math.round(demoireRegion.width)}×{Math.round(demoireRegion.height)}</strong></span>
+                    <button
+                      type="button"
+                      className="link"
+                      disabled={busy || aiWorking}
+                      onClick={onClearDemoireRegion}
+                    >
+                      초기화
+                    </button>
+                  </>
+                ) : (
+                  <span>사진에서 화면 부분을 드래그해 지정하세요.</span>
+                )}
+              </div>
+            )}
           </div>
           {aiWorking && demoireProgress && demoireProgress.total > 0 && (
             <div className="ai-progress-box">
@@ -377,9 +434,13 @@ export function AiPanel({
             </div>
           )}
           <p className="hint">
-            {photoOpen
-              ? '모니터·키오스크 화면의 물결 줄무늬를 지우면서 원본 해상도의 글자 선명도와 색감을 유지합니다. Ctrl+Z로 되돌릴 수 있습니다.'
-              : '사진을 열면 모아레 지우기를 사용할 수 있습니다.'}
+            {!photoOpen
+              ? '사진을 열면 모아레 지우기를 사용할 수 있습니다.'
+              : demoireRegionMode
+                ? '키오스크·모니터 화면만 드래그하면 원해상도(1:1)로 빠르게 지우고 바깥은 원본 그대로 유지합니다. Esc로 취소, Ctrl+Z로 되돌리기.'
+                : demoireMode === 'detail'
+                  ? '원해상도(1:1) 2단계 분석으로 모기장 격자와 물결 줄무늬를 함께 지웁니다. 큰 사진은 [영역 지정]으로 화면만 고르면 훨씬 빠릅니다.'
+                  : '모니터·키오스크 화면의 물결 줄무늬를 빠르게 지우며 색감과 글자 선명도를 유지합니다. 잔 격자가 남으면 [정밀] 또는 [영역 지정]을 사용하세요.'}
           </p>
         </div>
       )}

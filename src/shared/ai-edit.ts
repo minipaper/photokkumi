@@ -3,13 +3,15 @@ import { validPlacement, validRegionColor, type Placement } from './model'
 export const MAX_INPAINT_PATCHES = 30
 export const LAMA_INPUT_SIZE = 512
 export const ORMBG_INPUT_SIZE = 1024
-export const ESDNET_TILE_SIZE = 512
-export const ESDNET_TILE_OVERLAP = 64
+export const ESDNET_TILE_SIZE = 768
+export const ESDNET_TILE_OVERLAP = 128
 export const ESDNET_SIZE_MULTIPLE = 32
 export const ESDNET_SINGLE_PASS_MAX_PIXELS = 1024 * 1024
 export const DEFAULT_DEMOIRE_MAX_SIDE = 1024
-export const DEMOIRE_MAX_SIDES = [1024, 1536] as const
-export type DemoireMaxSide = (typeof DEMOIRE_MAX_SIDES)[number]
+export const DEMOIRE_COARSE_MIN_SIDE = 384
+export const DEMOIRE_MODES = ['standard', 'detail'] as const
+export type DemoireMode = (typeof DEMOIRE_MODES)[number]
+export const DEFAULT_DEMOIRE_MODE: DemoireMode = 'standard'
 export const MAX_AI_LAYER_PIXELS = 48_000_000
 
 export interface InpaintPatch extends Placement {
@@ -421,6 +423,16 @@ export interface DemoireWorkSize {
   scaled: boolean
 }
 
+export interface DemoireRegionPlan {
+  region: PatchRect
+  padded: PatchRect
+  featherPx: number
+  fadeLeft: boolean
+  fadeRight: boolean
+  fadeTop: boolean
+  fadeBottom: boolean
+}
+
 /**
  * Computes the working inference resolution for ESDNet by capping the long side
  * (default 1024px) and rounding scaled dimensions to multiples of 32 so wide-period
@@ -443,9 +455,124 @@ export function planDemoireWorkSize(
   return { width: Math.min(width, ww), height: Math.min(height, wh), scaled: true }
 }
 
+/**
+ * Computes the coarse Pass-2 resolution for 2-pass multi-scale demoire:
+ * halves the long side (capped at 1024px) so medium/wide luminance waves fit inside
+ * ESDNet's receptive field in a single fast tile after Pass 1 removes fine screen-door grids.
+ * Returns null when the input is already compact (long side <= 384px).
+ */
+export function planDemoireCoarseSize(
+  width: number,
+  height: number,
+  maxLongSide = DEFAULT_DEMOIRE_MAX_SIDE,
+  multiple = ESDNET_SIZE_MULTIPLE
+): DemoireWorkSize | null {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) return null
+  const longSide = Math.max(width, height)
+  if (longSide <= DEMOIRE_COARSE_MIN_SIDE) return null
+  const targetLong = Math.min(maxLongSide, Math.max(multiple * 4, Math.round(longSide * 0.5)))
+  const work = planDemoireWorkSize(width, height, targetLong, multiple)
+  if (!work.scaled || work.width <= 0 || work.height <= 0) return null
+  if (work.width === width && work.height === height) return null
+  return work
+}
+
+/**
+ * Normalizes a user-selected screen rectangle to integer photo bounds, expands it with
+ * surrounding context padding for clean ESDNet inference, and computes inward feather ramps
+ * along interior borders (edges touching the photo boundary stay unfeathered).
+ */
+export function planDemoireRegion(
+  rect: PatchRect,
+  imageSize: { width: number; height: number }
+): DemoireRegionPlan | null {
+  const { width: photoW, height: photoH } = imageSize
+  if (!Number.isInteger(photoW) || !Number.isInteger(photoH) || photoW <= 0 || photoH <= 0) return null
+  if (![rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) return null
+
+  const x0 = Math.max(0, Math.min(photoW, Math.round(rect.x)))
+  const y0 = Math.max(0, Math.min(photoH, Math.round(rect.y)))
+  const x1 = Math.max(0, Math.min(photoW, Math.round(rect.x + rect.width)))
+  const y1 = Math.max(0, Math.min(photoH, Math.round(rect.y + rect.height)))
+  const rw = x1 - x0
+  const rh = y1 - y0
+  if (rw < 16 || rh < 16) return null
+
+  const shortSide = Math.min(rw, rh)
+  const pad = Math.min(32, Math.max(8, Math.round(shortSide * 0.04)))
+  const px0 = Math.max(0, x0 - pad)
+  const py0 = Math.max(0, y0 - pad)
+  const px1 = Math.min(photoW, x1 + pad)
+  const py1 = Math.min(photoH, y1 + pad)
+
+  const featherPx = Math.min(24, Math.max(4, Math.floor(shortSide * 0.04)), Math.floor(shortSide / 3))
+  return {
+    region: { x: x0, y: y0, width: rw, height: rh },
+    padded: { x: px0, y: py0, width: px1 - px0, height: py1 - py0 },
+    featherPx,
+    fadeLeft: x0 > 0,
+    fadeRight: x1 < photoW,
+    fadeTop: y0 > 0,
+    fadeBottom: y1 < photoH
+  }
+}
+
+/** Extracts a rectangular sub-buffer from an RGBA image without touching the DOM canvas. */
+export function extractSubRgba(
+  rgba: Uint8ClampedArray,
+  fullWidth: number,
+  x: number,
+  y: number,
+  width: number,
+  height: number
+): Uint8ClampedArray<ArrayBuffer> {
+  const out = new Uint8ClampedArray(width * height * 4)
+  const rowBytes = width * 4
+  for (let row = 0; row < height; row++) {
+    const srcOffset = ((y + row) * fullWidth + x) * 4
+    out.set(rgba.subarray(srcOffset, srcOffset + rowBytes), row * rowBytes)
+  }
+  return out
+}
+
+/**
+ * Cosine-feathers a demoired padded crop back into the original pixels over `plan.region`,
+ * returning an exact `region.width × region.height` RGBA buffer so pixels outside `plan.region`
+ * remain 100% untouched.
+ */
+export function blendDemoireRegion(
+  origPaddedRgba: Uint8ClampedArray,
+  processedPaddedRgba: Uint8ClampedArray,
+  plan: DemoireRegionPlan
+): Uint8ClampedArray<ArrayBuffer> {
+  const { region, padded, featherPx, fadeLeft, fadeRight, fadeTop, fadeBottom } = plan
+  const wx = buildCosineWeights(region.width, featherPx, fadeLeft, fadeRight)
+  const wy = buildCosineWeights(region.height, featherPx, fadeTop, fadeBottom)
+  const offsetX = region.x - padded.x
+  const offsetY = region.y - padded.y
+  const out = new Uint8ClampedArray(region.width * region.height * 4)
+
+  for (let ry = 0; ry < region.height; ry++) {
+    const yWeight = wy[ry]
+    const srcRow = (offsetY + ry) * padded.width + offsetX
+    const dstRow = ry * region.width
+    for (let rx = 0; rx < region.width; rx++) {
+      const w = yWeight * wx[rx]
+      const inv = 1 - w
+      const si = (srcRow + rx) * 4
+      const di = (dstRow + rx) * 4
+      out[di] = Math.max(0, Math.min(255, Math.round(origPaddedRgba[si] * inv + processedPaddedRgba[si] * w)))
+      out[di + 1] = Math.max(0, Math.min(255, Math.round(origPaddedRgba[si + 1] * inv + processedPaddedRgba[si + 1] * w)))
+      out[di + 2] = Math.max(0, Math.min(255, Math.round(origPaddedRgba[si + 2] * inv + processedPaddedRgba[si + 2] * w)))
+      out[di + 3] = origPaddedRgba[si + 3]
+    }
+  }
+  return out
+}
+
 /** 3-pass separable box blur approximating a Gaussian blur on a single float channel. */
 function blurChannelFloat(src: Float32Array, width: number, height: number, radius: number): Float32Array {
-  const r = Math.max(1, Math.min(128, Math.round(radius)))
+  const r = Math.max(1, Math.min(512, Math.round(radius)))
   const len = width * height
   let current = new Float32Array(src)
   const temp = new Float32Array(len)
@@ -484,39 +611,125 @@ function blurChannelFloat(src: Float32Array, width: number, height: number, radi
 }
 
 /**
- * Low-frequency color preservation for ESDNet output:
- *   fix = out * (gauss(in, r) + eps) / (gauss(out, r) + eps)
- * Eliminates blue->purple tint drift while leaving moire removal intact.
+ * Fast low-frequency 3-pass box blur: when radius is wide (>= 48px), averages into an integer
+ * stride grid so effective blur radius stays ~24..48px, blurs on the compact grid, and bilinearly
+ * upsamples back to full size. Keeps multi-megapixel native passes fast with negligible error.
+ */
+function blurLowFreqDelta(src: Float32Array, width: number, height: number, radius: number): Float32Array {
+  const r = Math.max(1, Math.min(Math.max(width, height), Math.round(radius)))
+  const stride = r >= 48 && Math.min(width, height) >= 96 ? Math.min(16, Math.floor(r / 24)) : 1
+  if (stride <= 1) return blurChannelFloat(src, width, height, r)
+
+  const sw = Math.max(1, Math.ceil(width / stride))
+  const sh = Math.max(1, Math.ceil(height / stride))
+  const small = new Float32Array(sw * sh)
+  for (let sy = 0; sy < sh; sy++) {
+    const y0 = sy * stride
+    const y1 = Math.min(height, y0 + stride)
+    for (let sx = 0; sx < sw; sx++) {
+      const x0 = sx * stride
+      const x1 = Math.min(width, x0 + stride)
+      let sum = 0
+      for (let y = y0; y < y1; y++) {
+        const row = y * width
+        for (let x = x0; x < x1; x++) sum += src[row + x]
+      }
+      small[sy * sw + sx] = sum / ((y1 - y0) * (x1 - x0))
+    }
+  }
+
+  const blurred = blurChannelFloat(small, sw, sh, Math.max(1, Math.round(r / stride)))
+  const out = new Float32Array(width * height)
+  const maxSx = sw - 1
+  const maxSy = sh - 1
+  const scaleX = sw / width
+  const scaleY = sh / height
+
+  for (let y = 0; y < height; y++) {
+    const sy = Math.max(0, Math.min(maxSy, (y + 0.5) * scaleY - 0.5))
+    const y0 = Math.floor(sy)
+    const y1 = Math.min(maxSy, y0 + 1)
+    const fy = sy - y0
+    const r0 = y0 * sw
+    const r1 = y1 * sw
+    const dstRow = y * width
+    for (let x = 0; x < width; x++) {
+      const sx = Math.max(0, Math.min(maxSx, (x + 0.5) * scaleX - 0.5))
+      const x0 = Math.floor(sx)
+      const x1 = Math.min(maxSx, x0 + 1)
+      const fx = sx - x0
+      out[dstRow + x] =
+        blurred[r0 + x0] * (1 - fx) * (1 - fy) +
+        blurred[r0 + x1] * fx * (1 - fy) +
+        blurred[r1 + x0] * (1 - fx) * fy +
+        blurred[r1 + x1] * fx * fy
+    }
+  }
+  return out
+}
+
+/**
+ * Chroma-focused low-frequency YCbCr color preservation for ESDNet output:
+ * - Matches broad Cb/Cr tint shifts (default r = 6% of long side) to eliminate blue->purple drift.
+ * - Matches only ultra-low-frequency Y exposure shifts (default r = 12% of long side) so ESDNet's
+ *   removal of medium-period gray luminance moire waves is NOT pulled back to the original.
  */
 export function applyDemoireColorFix(
   inputRgba: Uint8ClampedArray,
   outputRgba: Uint8ClampedArray,
   width: number,
   height: number,
-  radius = Math.max(4, Math.round(Math.max(width, height) * 0.023)),
-  eps = 1e-3
+  chromaRadius = Math.max(8, Math.round(Math.max(width, height) * 0.06)),
+  lumaRadius = Math.max(16, Math.round(Math.max(width, height) * 0.12))
 ): Uint8ClampedArray<ArrayBuffer> {
   const pixels = width * height
   if (pixels <= 0) return new Uint8ClampedArray(0)
-  // 3-pass box blur sigma is sqrt(3 * (2r+1)^2 / 12) ≈ r -> matches GaussianBlur(radius)
-  const boxRadius = Math.max(1, Math.round(radius))
-  const out = new Uint8ClampedArray(pixels * 4)
 
-  const inCh = new Float32Array(pixels)
-  const outCh = new Float32Array(pixels)
-  for (let c = 0; c < 3; c++) {
-    for (let i = 0; i < pixels; i++) {
-      inCh[i] = inputRgba[i * 4 + c] / 255
-      outCh[i] = outputRgba[i * 4 + c] / 255
-    }
-    const blurIn = blurChannelFloat(inCh, width, height, boxRadius)
-    const blurOut = blurChannelFloat(outCh, width, height, boxRadius)
-    for (let i = 0; i < pixels; i++) {
-      const fixed = outCh[i] * ((blurIn[i] + eps) / (blurOut[i] + eps))
-      out[i * 4 + c] = Math.max(0, Math.min(255, Math.round(fixed * 255)))
-    }
+  const dY = new Float32Array(pixels)
+  const dCb = new Float32Array(pixels)
+  const dCr = new Float32Array(pixels)
+
+  for (let i = 0; i < pixels; i++) {
+    const o = i * 4
+    const ri = inputRgba[o] / 255
+    const gi = inputRgba[o + 1] / 255
+    const bi = inputRgba[o + 2] / 255
+    const ro = outputRgba[o] / 255
+    const go = outputRgba[o + 1] / 255
+    const bo = outputRgba[o + 2] / 255
+
+    const dr = ri - ro
+    const dg = gi - go
+    const db = bi - bo
+    dY[i] = 0.299 * dr + 0.587 * dg + 0.114 * db
+    dCb[i] = -0.168736 * dr - 0.331264 * dg + 0.5 * db
+    dCr[i] = 0.5 * dr - 0.418688 * dg - 0.081312 * db
   }
-  for (let i = 0; i < pixels; i++) out[i * 4 + 3] = 255
+
+  const bY = blurLowFreqDelta(dY, width, height, Math.max(1, Math.round(lumaRadius)))
+  const bCb = blurLowFreqDelta(dCb, width, height, Math.max(1, Math.round(chromaRadius)))
+  const bCr = blurLowFreqDelta(dCr, width, height, Math.max(1, Math.round(chromaRadius)))
+
+  const out = new Uint8ClampedArray(pixels * 4)
+  for (let i = 0; i < pixels; i++) {
+    const o = i * 4
+    const ro = outputRgba[o] / 255
+    const go = outputRgba[o + 1] / 255
+    const bo = outputRgba[o + 2] / 255
+
+    const y = 0.299 * ro + 0.587 * go + 0.114 * bo + bY[i]
+    const cb = -0.168736 * ro - 0.331264 * go + 0.5 * bo + bCb[i]
+    const cr = 0.5 * ro - 0.418688 * go - 0.081312 * bo + bCr[i]
+
+    const r = y + 1.402 * cr
+    const g = y - 0.344136 * cb - 0.714136 * cr
+    const b = y + 1.772 * cb
+
+    out[o] = Math.max(0, Math.min(255, Math.round(r * 255)))
+    out[o + 1] = Math.max(0, Math.min(255, Math.round(g * 255)))
+    out[o + 2] = Math.max(0, Math.min(255, Math.round(b * 255)))
+    out[o + 3] = inputRgba[o + 3]
+  }
   return out
 }
 
@@ -586,7 +799,7 @@ export function applyDemoireResidual(
       out[o] = Math.max(0, Math.min(255, Math.round(origRgba[o] + dr)))
       out[o + 1] = Math.max(0, Math.min(255, Math.round(origRgba[o + 1] + dg)))
       out[o + 2] = Math.max(0, Math.min(255, Math.round(origRgba[o + 2] + db)))
-      out[o + 3] = 255
+      out[o + 3] = origRgba[o + 3]
     }
   }
   return out

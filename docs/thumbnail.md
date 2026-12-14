@@ -94,3 +94,15 @@
 - 스크린샷 확인(760×580·1024×768·1180×820): 누끼형 목록(넓은 글꼴 포함), 빈 자리 점선, 누끼 2개 채움, 다른 템플릿으로 바꾼 뒤, 누끼형 8개 각각.
 - 미검증: Windows 실제 화면(맑은 고딕 필터 줄·단추 글자·DPI), 실제 ORMBG 누끼로 만든 결과물의 보기 좋음(합성 누끼는 흰 상자).
 - 제한: 자리를 잃은 스티커는 제자리에 남으므로 새 템플릿의 글자와 겹칠 수 있다(사용자가 옮기거나 지운다). 템플릿 바꾸기 전 자리 없던 누끼만 빈 자리를 채운다.
+
+## 블로그형 썸네일 강화 1차 (2026-12-14)
+실제 네이버 블로그 썸네일 표본 분석을 바탕으로 1차 기능을 추가했다.
+- **배경 그라데이션 어둡게 (`dimStyle`)**: `ThumbBackground`에 선택 필드 `dimStyle?: 'solid' | 'bottom' | 'top' | 'both'`를 추가했다(생략 시 기존 `'solid'`로 100% 하위 호환). 배경 탭 `어둡게 위치`(`전체·아래·위·위·아래`)에서 선택하며, `dim === 0`에서 그라데이션을 고르면 바로 보이도록 `55%`로 올린다. 미리보기·저장이 같은 `drawBackground`를 쓴다.
+- **글자 이중 외곽선 (`outerStrokeColor`, `outerStrokeWidth`)**: `TextStyle`에 선택 필드(`#rrggbb`, 0~30%)를 추가해 기존 `localStorage` 프리셋·내 템플릿과 하위 호환을 유지한다. `layoutText`는 `stroke = innerStroke + outerStroke`로 상자 여백을 계산해 외곽선이 잘리지 않고, `drawText`가 바깥 외곽선 → 안쪽 외곽선 → 채우기 순으로 그린다. 테마 색 연결(`themed.outerStrokeColor`)과 수동 색 변경 시 연결 해제도 지원한다.
+- **블로그형 1:1 템플릿 10종 추가 (총 44종: 사진형 31 + 카드뉴스 13 = 70.5%)**:
+  - 사진형 7종: `더블 테두리 상단`(`p-double-top`), `더블 테두리 하단`(`p-double-bottom`), `체크리스트`(`p-checklist`), `A vs B 비교`(`p-compare-vs`), `감성 손글씨 카드`(`p-book-note`), `알약 3단 제목`(`p-pill-stack`), `전시·방문 안내`(`p-info-badge`).
+  - 카드뉴스 3종: `체크 포인트`(`c-check-card`), `비교 카드`(`c-vs-card`), `핵심 4가지`(`c-summary-4`).
+- **검증 (macOS arm64)**:
+  - `npm run typecheck`, `npm run lint`, `npm test` 57개 파일 504개 통과(그라데이션 딤·이중 외곽선·하위 호환·10종 템플릿 1080×1080 경계 검사 포함).
+  - Playwright E2E: `collage.spec.ts` 4개(합치기→썸네일 보내기 + `더블 테두리 하단` PNG 픽셀 검증 포함), `thumb-ratio.spec.ts` 1개, `layout.spec.ts` 3개(760×580·1024×768·1180×820 정렬·오버플로 없음), `editor.spec.ts` 썸네일·보안 검증 통과.
+  - 미검증: Windows 실제 화면(맑은 고딕·DPI).

@@ -30,11 +30,11 @@ describe('누끼 자리 데이터', () => {
     const slotted = THUMB_TEMPLATES.filter(item => item.slots)
     expect(slotted).toEqual([])
     expect(filterTemplates('cutout')).toEqual([])
-    expect(filterTemplates('all')).toHaveLength(34)
+    expect(filterTemplates('all')).toHaveLength(44)
     expect(filterTemplates('photo').some(item => item.slots)).toBe(false)
     expect(filterTemplates('card').some(item => item.slots)).toBe(false)
-    expect(filterTemplates('photo')).toHaveLength(24)
-    expect(filterTemplates('card')).toHaveLength(10)
+    expect(filterTemplates('photo')).toHaveLength(31)
+    expect(filterTemplates('card')).toHaveLength(13)
   })
 
   it('글자 영역은 누끼 자리와 겹치지 않는다(글자 폭은 한글 1em·기타 0.62em으로 넉넉히 어림)', () => {

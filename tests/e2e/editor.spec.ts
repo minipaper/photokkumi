@@ -1772,9 +1772,9 @@ test('썸네일: 템플릿·편집 중 사진 배경·제목 유지 템플릿 �
   await expect(saveThumb).toBeEnabled()
   await expect(page.getByRole('button', { name: '템플릿: NEW POST 왼쪽' })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('radio', { name: '누끼형' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: /^템플릿: / })).toHaveCount(34)
+  await expect(page.getByRole('button', { name: /^템플릿: / })).toHaveCount(44)
   await page.getByRole('radio', { name: '카드뉴스' }).click()
-  await expect(page.getByRole('button', { name: /^템플릿: / })).toHaveCount(10)
+  await expect(page.getByRole('button', { name: /^템플릿: / })).toHaveCount(13)
   await page.getByRole('radio', { name: '전체' }).click()
   // The photo open in the editor becomes the background.
   await page.getByRole('tab', { name: '배경' }).click()

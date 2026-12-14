@@ -26,9 +26,9 @@ function mockContext() {
 const photo = { width: 800, height: 600 } as ImageBitmap
 
 describe('썸네일 템플릿 목록', () => {
-  it('34개(누끼형 8종 주석 숨김), ID가 겹치지 않고 사진형 약 70%·카드뉴스 약 30%이며 모든 값이 유효하다', () => {
-    expect(THUMB_TEMPLATES).toHaveLength(34)
-    expect(new Set(THUMB_TEMPLATES.map(item => item.id)).size).toBe(34)
+  it('44개(누끼형 8종 주석 숨김), ID가 겹치지 않고 사진형 약 70%·카드뉴스 약 30%이며 모든 값이 유효하다', () => {
+    expect(THUMB_TEMPLATES).toHaveLength(44)
+    expect(new Set(THUMB_TEMPLATES.map(item => item.id)).size).toBe(44)
     const photo = THUMB_TEMPLATES.filter(item => item.kind === 'photo').length
     expect(photo / THUMB_TEMPLATES.length).toBeGreaterThanOrEqual(0.65)
     expect(photo / THUMB_TEMPLATES.length).toBeLessThanOrEqual(0.75)
@@ -259,5 +259,34 @@ describe('템플릿 배경·이중 외곽선', () => {
     const plain = templateBase(templateById('p-newpost')!, colors, keep, id)
     expect(plain.background).not.toHaveProperty('dimStyle')
     expect(templateTexts(templateById('p-newpost')!, colors, {}, id).every(spec => spec.item.style.outerStrokeWidth === 0 && spec.item.themed?.outerStrokeColor === undefined)).toBe(true)
+  })
+  it('새 블로그형 10종 템플릿은 그라데이션 어둡게·이중 외곽선을 활용하고 모든 글자가 1080×1080 캔버스 안에 놓인다', () => {
+    const added = ['p-double-top', 'p-double-bottom', 'p-checklist', 'p-compare-vs', 'p-book-note', 'p-pill-stack', 'p-info-badge', 'c-check-card', 'c-vs-card', 'c-summary-4']
+    const templates = added.map(tid => templateById(tid)!)
+    expect(templates.every(Boolean)).toBe(true)
+    expect(templates.some(t => t.dimStyle === 'top')).toBe(true)
+    expect(templates.some(t => t.dimStyle === 'bottom')).toBe(true)
+    expect(templates.some(t => t.dimStyle === 'both')).toBe(true)
+    expect(templates.some(t => t.texts.some(spec => !!spec.outerStroke))).toBe(true)
+    const glyph = (char: string) => /[ㄱ-힣★✓“”]/.test(char) ? 1 : char === ' ' ? 0.32 : 0.62
+    for (const template of templates) {
+      const specs = templateTexts(template, templateColors(template, undefined), {}, id)
+      const sized = specs.map(({ item, anchor }) => {
+        const lines = item.text.split('\n')
+        const stroke = item.fontSize * (item.style.strokeWidth + (item.style.outerStrokeWidth ?? 0)) / 100
+        let width = Math.max(...lines.map(line => [...line].reduce((sum, char) => sum + glyph(char), 0))) * item.fontSize + (item.style.boxOpacity ? item.fontSize * 0.8 : 0) + 2 * stroke
+        let height = lines.length * item.fontSize * 1.3 + (item.style.boxOpacity ? item.fontSize * 0.4 : 0) + 2 * stroke
+        const ratio = Math.min(1, anchor.max / width, anchor.maxH ? anchor.maxH / height : 1)
+        width *= ratio; height *= ratio
+        return { anchor, width, height }
+      })
+      const centers = arrangeTexts(sized)
+      sized.forEach(({ anchor, width, height }, index) => {
+        expect(centers[index].x - width / 2, `${template.id}/${anchor.slot} left`).toBeGreaterThanOrEqual(0)
+        expect(centers[index].x + width / 2, `${template.id}/${anchor.slot} right`).toBeLessThanOrEqual(1080)
+        expect(centers[index].y - height / 2, `${template.id}/${anchor.slot} top`).toBeGreaterThanOrEqual(0)
+        expect(centers[index].y + height / 2, `${template.id}/${anchor.slot} bottom`).toBeLessThanOrEqual(1080)
+      })
+    }
   })
 })

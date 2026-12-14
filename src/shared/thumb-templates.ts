@@ -152,6 +152,42 @@ export const THUMB_TEMPLATES: readonly ThumbTemplate[] = [
     T('title', '블로그 썸네일', P, 96, '#ffffff', C, g(8), { bold: true }),
     T('sub', SUB, P, 30, '#eeeeee', C, g(44)),
     T('handle', '@my_blog', P, 24, '#dddddd', C, g(30))] },
+  { id: 'p-double-top', name: '더블 테두리 상단', kind: 'photo', palette: 'yellow', bg: BG, dim: 55, dimStyle: 'top', shapes: [], texts: [
+    T('tag', 'BLOG', P, 30, 'onAccent', C, 78, { bold: true, box: ['accent', 100] }),
+    T('title', TITLE, 'jua', 124, 'accent', C, g(18), { stroke: [INK, 10], outerStroke: ['#ffffff', 6], shadow: true, max: 940 }),
+    T('sub', SUB, P, 34, '#ffffff', C, g(28), { bold: true, box: ['#1f1f1f', 82], max: 860 })] },
+  { id: 'p-double-bottom', name: '더블 테두리 하단', kind: 'photo', palette: 'pink', bg: BG, dim: 65, dimStyle: 'bottom', shapes: [], texts: [
+    T('tag', 'NEW POST', P, 30, 'onAccent', C, 990, { v: 'bottom', bold: true, box: ['accent', 100] }),
+    T('title', TITLE, 'jua', 128, 'accent', C, g(20), { stroke: [INK, 10], outerStroke: ['#ffffff', 6], shadow: true, max: 940 }),
+    T('sub', SUB, P, 34, '#ffffff', C, g(28), { bold: true, max: 860 })] },
+  { id: 'p-checklist', name: '체크리스트', kind: 'photo', palette: 'green', bg: BG, dim: 45, dimStyle: 'both',
+    shapes: [{ x: 36, y: 36, w: 1008, h: 1008, op: 0, line: '#ffffff', lw: 4 },
+      { x: 90, y: 650, w: 560, h: 310, fill: '#ffffff', op: 92, r: 14, shadow: true, attach: { slots: ['list'], edge: 'around', pad: [36, 26] } }], texts: [
+    T('title', '블로그 체크리스트', 'jua', 108, 'accent', C, 96, { stroke: [INK, 9], outerStroke: ['#ffffff', 5], shadow: true, max: 900 }),
+    T('list', '✓ 핵심 포인트 하나\n✓ 핵심 포인트 둘\n✓ 핵심 포인트 셋\n✓ 직접 써본 후기', P, 46, INK, 126, 686, { bold: true, max: 520 })] },
+  { id: 'p-compare-vs', name: 'A vs B 비교', kind: 'photo', palette: 'purple', bg: BG, dim: 45, dimStyle: 'bottom', shapes: [
+    { ellipse: true, x: 470, y: 260, w: 140, h: 140, fill: 'accent', line: '#ffffff', lw: 8, shadow: true }], texts: [
+    T('tag', 'A 타입', P, 32, 'onAccent', 270, 330, { align: 'center', v: 'center', bold: true, box: ['accent', 100], max: 360 }),
+    T('tag2', 'B 타입', P, 32, '#ffffff', 810, 330, { align: 'center', v: 'center', bold: true, box: ['#1f1f1f', 90], max: 360 }),
+    T('vs', 'VS', 'dohyeon', 68, 'onAccent', C, 330, { v: 'center', max: 120 }),
+    T('title', 'A vs B 비교', 'dohyeon', 124, '#ffffff', C, 680, { stroke: [INK, 10], outerStroke: ['#ffffff', 6], shadow: true, max: 940 }),
+    T('sub', '직접 비교해 봤어요', P, 36, '#ffffff', C, g(28), { bold: true, box: ['#1f1f1f', 80], max: 860 })] },
+  { id: 'p-book-note', name: '감성 손글씨 카드', kind: 'photo', palette: 'brown', bg: BG, dim: 15, dimStyle: 'top',
+    shapes: [{ x: 110, y: 200, w: 860, h: 520, fill: '#fff7ee', op: 90, r: 18, shadow: true },
+      { x: 420, y: 0, w: 240, h: 4, fill: 'accent', attach: { slots: ['title'], edge: 'bottom', gap: 24 } }], texts: [
+    T('kicker', '오늘의 책장', 'gamjaflower', 46, 'accent', C, 460, { v: 'center', bold: true, max: 760 }),
+    T('title', '천천히 읽는 하루', 'gaegu', 100, INK, C, g(12), { bold: true, max: 780 }),
+    T('sub', '마음에 남은 한 문장', 'gaegu', 42, INK, C, g(54), { box: ['accent', 32], max: 700 }),
+    T('handle', '@my_blog', 'gamjaflower', 30, '#ffffff', C, 770, { shadow: true })] },
+  { id: 'p-pill-stack', name: '알약 3단 제목', kind: 'photo', palette: 'sky', bg: BG, dim: 50, dimStyle: 'both', shapes: [], texts: [
+    T('kicker', '블로그', P, 54, 'onAccent', C, 540, { v: 'center', bold: true, box: ['accent', 96, true], max: 700 }),
+    T('title', '썸네일', 'dongle', 140, '#1f1f1f', C, g(20), { bold: true, box: ['#ffffff', 96, true], max: 700 }),
+    T('sub', '만들기', 'dongle', 110, '#ffffff', C, g(20), { bold: true, box: ['#1f1f1f', 88, true], max: 700 })] },
+  { id: 'p-info-badge', name: '전시·방문 안내', kind: 'photo', palette: 'blue', bg: BG, dim: 60, dimStyle: 'bottom',
+    shapes: [{ x: L, y: 0, w: 96, h: 6, fill: 'accent', attach: { slots: ['title'], edge: 'bottom', gap: 22 } }], texts: [
+    T('tag', '전시 · 서울', P, 32, 'onAccent', L, 90, { bold: true, box: ['accent', 100] }),
+    T('title', '지금 만나는\n특별한 전시', 'blackhansans', 112, '#ffffff', L, 560, { stroke: [INK, 9], outerStroke: ['#ffffff', 5], shadow: true, max: 900 }),
+    T('sub', '2026. 12. 14 – 2027. 1. 31 · 서울숲', P, 34, '#ffffff', L, g(52), { bold: true, max: 900 })] },
 
   { id: 'c-memo', name: '메모지', kind: 'card', palette: 'pink', bg: 'soft', shapes: [
     { x: 160, y: 150, w: 760, h: 780, fill: '#ffffff', r: 1, shadow: true, rot: -3 },
@@ -217,6 +253,32 @@ export const THUMB_TEMPLATES: readonly ThumbTemplate[] = [
     T('kicker', KICK, P, 48, 'onAccent', C, 560, { v: 'center', bold: true, max: 840 }),
     T('title', '블로그\n썸네일', BH, 160, 'onAccent', C, g(16), { max: 860 }),
     T('sub', SUB, P, 34, 'onAccent', C, g(30), { max: 840 })] },
+  { id: 'c-check-card', name: '체크 포인트', kind: 'card', palette: 'mint', bg: 'soft', shapes: [
+    { x: 120, y: 110, w: 840, h: 860, fill: '#ffffff', line: 'accent', lw: 6, r: 18, shadow: true }], texts: [
+    T('tag', '체크 포인트', P, 32, 'onAccent', C, 540, { v: 'center', bold: true, box: ['accent', 100] }),
+    T('title', '꼭 확인할 것', 'jua', 108, INK, C, g(30), { max: 720 }),
+    T('list', '✓ 핵심 포인트 하나\n✓ 핵심 포인트 둘\n✓ 핵심 포인트 셋\n✓ 직접 써본 후기', P, 48, INK, 210, g(48), { bold: true, max: 660 })] },
+  { id: 'c-vs-card', name: '비교 카드', kind: 'card', palette: 'orange', bg: '#ffffff', shapes: [
+    { x: 70, y: 280, w: 420, h: 520, fill: 'soft', r: 16, shadow: true },
+    { x: 590, y: 280, w: 420, h: 520, fill: '#f3f4f6', r: 16, shadow: true },
+    { ellipse: true, x: 470, y: 470, w: 140, h: 140, fill: 'accent', line: '#ffffff', lw: 8, shadow: true }], texts: [
+    T('kicker', '고민될 땐 비교', P, 40, 'accent', C, 62, { bold: true, max: 900 }),
+    T('title', '뭐가 더 좋을까?', 'dohyeon', 100, INK, C, g(12), { max: 940 }),
+    T('tag', 'A 타입', P, 46, INK, 280, 540, { align: 'center', v: 'center', bold: true, max: 360 }),
+    T('tag2', 'B 타입', P, 46, INK, 800, 540, { align: 'center', v: 'center', bold: true, max: 360 }),
+    T('vs', 'VS', 'dohyeon', 68, 'onAccent', C, 540, { v: 'center', max: 120 }),
+    T('sub', '직접 비교해 봤어요', P, 34, 'onAccent', C, 900, { v: 'center', bold: true, box: ['accent', 100], max: 720 })] },
+  { id: 'c-summary-4', name: '핵심 4가지', kind: 'card', palette: 'yellow', bg: 'soft', shapes: [
+    { x: 80, y: 380, w: 440, h: 250, fill: '#ffffff', line: 'accent', lw: 5, r: 16, shadow: true },
+    { x: 560, y: 380, w: 440, h: 250, fill: '#ffffff', line: 'accent', lw: 5, r: 16, shadow: true },
+    { x: 80, y: 680, w: 440, h: 250, fill: '#ffffff', line: 'accent', lw: 5, r: 16, shadow: true },
+    { x: 560, y: 680, w: 440, h: 250, fill: '#ffffff', line: 'accent', lw: 5, r: 16, shadow: true }], texts: [
+    T('tag', '한눈에 정리', P, 32, 'onAccent', C, 72, { bold: true, box: ['accent', 100] }),
+    T('title', '핵심 4가지', 'jua', 114, 'accent', C, g(20), { stroke: [INK, 9], outerStroke: ['#ffffff', 5], shadow: true, max: 900 }),
+    T('tag2', '01 핵심 포인트', P, 44, INK, 300, 505, { align: 'center', v: 'center', bold: true, max: 380 }),
+    T('tag3', '02 핵심 포인트', P, 44, INK, 780, 505, { align: 'center', v: 'center', bold: true, max: 380 }),
+    T('sub', '03 핵심 포인트', P, 44, INK, 300, 805, { align: 'center', v: 'center', bold: true, max: 380 }),
+    T('sub2', '04 핵심 포인트', P, 44, INK, 780, 805, { align: 'center', v: 'center', bold: true, max: 380 })] },
 
   // 누끼형 8종: 사용자 피드백으로 임시 숨김 (다시 보이게 하려면 아래 블록 주석과 ThumbPanel.tsx의 FILTERS 주석을 해제).
   /*

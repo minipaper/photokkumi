@@ -47,7 +47,7 @@ import { DEFAULT_ANNOTATION_SETTINGS, moveAnnotation, validAnnotationDefaults, t
 import { AnnotationPanel } from './AnnotationPanel'
 import { AiPanel, type AiSubTab } from './AiPanel'
 import type { AiModelId, AiModelInfo, AiModelProgress } from '../shared/ai-models'
-import { DEFAULT_BG_BLUR, DEFAULT_BG_COLOR, DEFAULT_DEMOIRE_MAX_SIDE, MAX_AI_LAYER_PIXELS, type BgRemoval, type BgRemovalMode, type BrushStroke, type DemoireMaxSide } from '../shared/ai-edit'
+import { DEFAULT_BG_BLUR, DEFAULT_BG_COLOR, DEFAULT_DEMOIRE_MODE, MAX_AI_LAYER_PIXELS, type BgRemoval, type BgRemovalMode, type BrushStroke, type DemoireMode, type PatchRect } from '../shared/ai-edit'
 import { DemoireCancelledError, resetAiModelSession, runAiBackgroundMatte, runAiDemoire, runAiInpaint, stopAiWorker, type AiLayerEntry } from './ai-engine'
 import { renderPhotoWithPatches } from './ai-compose'
 import { createPhotoSession, editPhotoSession, savePhotoSession, discardPhotoSession, sessionAiLayers, sessionAssets, isPhotoSaved, reorderPhotos, sortPhotos, type PhotoSession, type PhotoSortMode } from '../shared/photo-session'
@@ -190,7 +190,9 @@ function App() {
   const [aiProgress, setAiProgress] = useState<Partial<Record<AiModelId, AiModelProgress>>>({})
   const aiDownloadingRef = useRef(new Set<AiModelId>())
   const [aiWorking, setAiWorking] = useState(false)
-  const [demoireMaxSide, setDemoireMaxSide] = useState<DemoireMaxSide>(DEFAULT_DEMOIRE_MAX_SIDE)
+  const [demoireMode, setDemoireMode] = useState<DemoireMode>(DEFAULT_DEMOIRE_MODE)
+  const [demoireRegionMode, setDemoireRegionMode] = useState(false)
+  const [demoireRegion, setDemoireRegion] = useState<PatchRect | null>(null)
   const [demoireProgress, setDemoireProgress] = useState<{ done: number; total: number } | null>(null)
   const demoireAbortRef = useRef<AbortController | null>(null)
   const [eraserRadius, setEraserRadius] = useState(32)
@@ -223,7 +225,9 @@ function App() {
   // The region tab is the blur/mosaic tool: it stays on until another tab, Esc or the toolbar button.
   const drawMode = sideTab === 'regions' && mode === 'photo' && !!photo
   const lamaInstalled = !!aiModels.find(item => item.id === 'lama')?.installed
+  const esdnetInstalled = !!aiModels.find(item => item.id === 'esdnet')?.installed
   const eraserMode = sideTab === 'ai' && aiSubTab === 'eraser' && lamaInstalled && mode === 'photo' && !!photo && !aiWorking
+  const demoireSelectMode = sideTab === 'ai' && aiSubTab === 'demoire' && esdnetInstalled && demoireRegionMode && mode === 'photo' && !!photo && !aiWorking
   // The annotation tab draws arrows, callouts, numbered badges and loupes directly on the photo.
   const annotationMode = sideTab === 'annotations' && mode === 'photo' && !!photo
   // The crop tab is the crop tool: the canvas shows the whole photo with the crop box until the tab closes.
@@ -388,6 +392,7 @@ function App() {
     }
   }, [sideTab, libraryOpen])
   useEffect(() => { setEraserStrokes([]) }, [photo?.id, sideTab, aiSubTab])
+  useEffect(() => { setDemoireRegion(null) }, [photo?.id, photo?.width, photo?.height, scene.turn])
   const watermarkFontId = output.watermark?.enabled && output.watermark.kind === 'text' ? output.watermark.fontId : null
   useEffect(() => {
     if (watermarkFontId) void ensureWatermarkFont(output.watermark).catch(() => undefined)
@@ -831,16 +836,22 @@ function App() {
   }
   const runDemoire = () => run(async () => {
     if (!photo || photo.id === THUMB || mode !== 'photo') return
+    const activeRegion = demoireRegionMode ? demoireRegion : null
+    if (demoireRegionMode && !activeRegion) {
+      setStatus('사진에서 모아레를 지울 화면 영역을 먼저 드래그해 지정해 주세요.')
+      return
+    }
     commitLive()
     const targetId = photo.id
     const controller = new AbortController()
     demoireAbortRef.current = controller
     setAiWorking(true)
     setDemoireProgress({ done: 0, total: 1 })
-    setStatus('AI가 사진의 모아레(물결 줄무늬)를 지우는 중…')
+    setStatus(activeRegion ? 'AI가 선택한 화면 영역의 모아레를 지우는 중…' : 'AI가 사진의 모아레(물결 줄무늬)를 지우는 중…')
     try {
       const { layerId, layer } = await runAiDemoire(photo.bitmap, {
-        maxLongSide: demoireMaxSide,
+        mode: demoireMode,
+        region: activeRegion,
         signal: controller.signal,
         onProgress: (done, total) => {
           if (activeId.current !== targetId) return
@@ -853,7 +864,9 @@ function App() {
       aiLayers.current.set(layerId, layer)
       setAiLayerVersion(v => v + 1)
       editScene(setDemoire(currentHistory.current.present, { layerId, rotation: 0 }))
-      setStatus('모아레 지우기를 적용했습니다. 원본은 유지되며 Ctrl+Z로 되돌릴 수 있습니다.')
+      setStatus(activeRegion
+        ? '선택한 화면 영역의 모아레 지우기를 적용했습니다. 영역 바깥은 원본 그대로 유지됩니다.'
+        : '모아레 지우기를 적용했습니다. 원본은 유지되며 Ctrl+Z로 되돌릴 수 있습니다.')
     } catch (error) {
       if (error instanceof DemoireCancelledError || controller.signal.aborted) {
         setStatus('모아레 지우기를 취소했습니다.')
@@ -1096,6 +1109,7 @@ function App() {
     if (photo && mode === 'photo' && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'c' && !event.repeat) { event.preventDefault(); openTab('crop'); return }
     if (event.key === 'Escape' && drawMode) { event.preventDefault(); openTab('stickers'); return }
     if (event.key === 'Escape' && eraserMode) { event.preventDefault(); if (eraserStrokes.length) setEraserStrokes([]); else openTab('stickers'); return }
+    if (event.key === 'Escape' && demoireSelectMode) { event.preventDefault(); if (demoireRegion) setDemoireRegion(null); else setDemoireRegionMode(false); return }
     if (event.key === 'Escape' && annotationMode) { event.preventDefault(); if (currentHistory.current.present.selectedId) selectInstance(null); else openTab('stickers'); return }
     if (photo && mode === 'photo' && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 'b' && !event.repeat) { event.preventDefault(); openTab(sideTab === 'regions' ? 'stickers' : 'regions'); return }
     if (photo && !event.ctrlKey && !event.metaKey && !event.shiftKey && event.key.toLowerCase() === 't' && !event.repeat && !drawMode && !annotationMode) { event.preventDefault(); void addTextItem(); return }
@@ -2256,6 +2270,7 @@ function App() {
           annotationTool={annotationMode ? annotationDefaults : null} onAddAnnotation={addAnnotationItem} onUpdateAnnotation={item => updateAnnotationItem(item, false)}
           aiLayers={aiLayers.current} aiLayerVersion={aiLayerVersion}
           eraserMode={eraserMode} eraserRadius={eraserRadius} eraserStrokes={eraserStrokes} onAddEraserStroke={addEraserStroke}
+          demoireRegionMode={demoireSelectMode} demoireRegion={sideTab === 'ai' && aiSubTab === 'demoire' && demoireRegionMode ? demoireRegion : null} onDemoireRegionChange={setDemoireRegion}
           crop={scene.crop} cropEdit={cropMode && cropDraft?.photoId === photo.id ? { rect: cropDraft.crop, ratio: aspectRatio(cropDraft.crop.aspect, photo), onChange: changeCropRect } : undefined}
           watermark={output.watermark} watermarkBitmap={watermarkBitmap}
           exif={photos.find(item => item.id === photo.id)?.exif}
@@ -2357,8 +2372,12 @@ function App() {
           onClearBgRemoval={() => editScene(setBgRemoval(currentHistory.current.present, undefined))}
           onSwitchOutputPng={() => { setOutput(current => ({ ...current, format: 'png' })); setStatus('출력 형식을 PNG(투명 배경 유지)로 바꿨습니다.') }}
           demoireApplied={!!scene.demoire}
-          demoireMaxSide={demoireMaxSide}
-          onDemoireMaxSideChange={setDemoireMaxSide}
+          demoireMode={demoireMode}
+          onDemoireModeChange={setDemoireMode}
+          demoireRegionMode={demoireRegionMode}
+          onDemoireRegionModeChange={next => { setDemoireRegionMode(next); if (!next) setDemoireRegion(null) }}
+          demoireRegion={demoireRegion}
+          onClearDemoireRegion={() => setDemoireRegion(null)}
           demoireProgress={demoireProgress}
           onRunDemoire={() => void runDemoire()}
           onCancelDemoire={cancelDemoire}

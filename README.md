@@ -87,9 +87,17 @@
 ![정사각형으로 자른 동영상과 GIF 목표 용량 설정](docs/images/gif.png)
 
 <details>
-<summary>동영상 기능에 필요한 무료 도구 ffmpeg 설치하기</summary>
+<summary>동영상 기능에 필요한 무료 도구 ffmpeg 설치하기 (초보자용 안내)</summary>
 
-Windows 시작 메뉴에서 PowerShell을 열고 `winget install Gyan.FFmpeg`를 실행하세요. 설치 후 앱의 **동영상 → 다시 찾기**를 누르세요. 사진 편집에는 필요 없어요.
+1. 키보드 왼쪽 아래의 **Windows(⊞) 키**를 누르거나, 화면 맨 아래 **시작(⊞) 버튼**을 클릭하세요.
+2. 검색창에 한글로 **`파워쉘`**(또는 `PowerShell`)이라고 입력하고, **Windows PowerShell**(파란 창 아이콘)을 클릭해 여세요.
+3. 창이 열리면 아래 명령어 오른쪽 위의 **복사 버튼**을 누른 뒤, 파란(또는 검은) 창에 **`Ctrl+V`**(또는 마우스 오른쪽 클릭)로 붙여넣고 **`Enter`**를 누르세요.
+
+```powershell
+winget install Gyan.FFmpeg
+```
+
+4. 동의 여부를 묻는 글이 나오면 **`Y`**를 입력하고 **`Enter`**를 누르세요. 설치가 끝나면 포토꾸미의 **동영상 → 다시 찾기**를 누르면 바로 쓸 수 있어요. *(사진 편집·썸네일만 쓰실 때는 설치하지 않아도 돼요.)*
 </details>
 
 ### 5. 사진에 찍힌 물건과 화면 줄무늬를 줄여요
@@ -105,14 +113,20 @@ Windows 시작 메뉴에서 PowerShell을 열고 `winget install Gyan.FFmpeg`를
 ![인물 사진 배경 제거](docs/images/ai-bg.png)
 </details>
 
-<details>
-<summary>사진을 그림으로 바꾸거나 제품 배경 만들기 · 선택 설치 약 5GB</summary>
+### 6. 사진을 애니메이션·수채화 그림으로 바꾸고, 제품 배경도 만들어요 (Windows · 선택 설치)
 
-Windows용 **AI 변환**에서 사진을 수채화나 웹툰으로 바꾸거나 제품 사진에 어울리는 배경을 만들 수 있어요. 처음 사용할 때 실행 파일과 모델을 내려받으며 PC 사양에 따라 처리 시간이 달라져요.
+**AI 변환**에서 사진 한 장을 **애니메이션 셀 · 수채화 · 웹툰 · 여행 포스터 등 15가지 화풍**으로 바꾸고 타이틀을 얹을 수 있어요. **제품 스튜디오**는 제품 사진은 그대로 두고 돌 받침대·린넨·스튜디오·카페 등 **22가지 배경**과 그림자·반사를 만들어 줘요. *(처음 사용할 때만 약 5GB AI 파일을 내려받으며, 사진은 PC 밖으로 나가지 않아요.)*
 
-![사진을 그림으로 변환한 예](docs/images/illust.png)
-![제품 사진 배경 만들기](docs/images/product-studio.png)
-</details>
+<table>
+  <tr>
+    <td><img src="docs/images/illust.png" alt="체리 팬케이크 사진을 수채화 일러스트로 바꾸고 타이틀을 넣은 화면"></td>
+    <td><img src="docs/images/product-studio.png" alt="갈색 유리병 사진을 검은 유광 스튜디오 배경으로 바꾼 화면"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>그림으로 바꾸기</b> (애니메이션 셀·수채화·웹툰 등 15종)</td>
+    <td align="center"><b>제품 스튜디오</b> (스튜디오·받침대·린넨 등 22종 배경)</td>
+  </tr>
+</table>
 
 ## 개인정보와 도움말
 

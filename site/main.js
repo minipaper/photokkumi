@@ -68,3 +68,24 @@ function showVideoAnswer() {
 }
 window.addEventListener('hashchange', showVideoAnswer)
 showVideoAnswer()
+
+for (const button of document.querySelectorAll('[data-copy-target]')) {
+  const codeEl = document.getElementById(button.getAttribute('data-copy-target'))
+  const statusEl = document.querySelector(`output[for="${button.id}"]`)
+  const labelEl = button.querySelector('span')
+  if (!codeEl) continue
+  button.hidden = false
+  let resetTimer = 0
+  button.addEventListener('click', async () => {
+    const text = codeEl.textContent.trim()
+    try {
+      await navigator.clipboard.writeText(text)
+      if (labelEl) labelEl.textContent = '복사됨'
+      if (statusEl) statusEl.textContent = '명령어를 복사했어요. PowerShell 창에 Ctrl+V로 붙여넣고 Enter를 누르세요.'
+      window.clearTimeout(resetTimer)
+      resetTimer = window.setTimeout(() => { if (labelEl) labelEl.textContent = '복사' }, 2000)
+    } catch {
+      if (statusEl) statusEl.textContent = '자동 복사가 안 돼요. 위 명령어를 드래그해서 Ctrl+C로 복사해 주세요.'
+    }
+  })
+}

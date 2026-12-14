@@ -158,6 +158,27 @@
   </section>
 
   <section class="block">
+    <h2>사진을 애니메이션·그림으로 바꾸고, 제품 배경도 만들어요</h2>
+    <p class="lead">Windows 전용 선택 기능이에요. 처음 한 번만 약 5GB AI 파일을 내려받으면 사진이 PC 밖으로 나가지 않고 내 컴퓨터에서 바로 그림과 제품 배경을 만들 수 있어요.</p>
+    <div class="columns studio-grid">
+      <figure class="surface studio-card">
+        <figcaption>
+          <h3>그림으로 바꾸기 · 화풍 15종</h3>
+          <p>애니메이션 셀, 수채화, 웹툰, 여행 포스터 등 15가지 화풍을 견본 그림으로 고르고 한글로 추가 요청이나 타이틀을 넣을 수 있어요.</p>
+        </figcaption>
+        <a href="./images/illust.png"><img src="./images/illust.png" sizes="(max-width: 800px) 94vw, 520px" loading="lazy" alt="체리 팬케이크 사진을 수채화 일러스트로 바꾸고 타이틀을 넣은 화면 크게 보기"></a>
+      </figure>
+      <figure class="surface studio-card">
+        <figcaption>
+          <h3>제품 스튜디오 · 배경 22종</h3>
+          <p>제품 사진은 그대로 두고 돌 받침대, 린넨, 스튜디오, 카페 등 22가지 배경과 그림자·반사를 만들어요. 글로 원하는 부분만 수정할 수도 있어요.</p>
+        </figcaption>
+        <a href="./images/product-studio.png"><img src="./images/product-studio.png" sizes="(max-width: 800px) 94vw, 520px" loading="lazy" alt="갈색 유리병 사진을 검은 유광 스튜디오 배경으로 바꾼 화면 크게 보기"></a>
+      </figure>
+    </div>
+  </section>
+
+  <section class="block">
     <h2>지원 환경과 주요 기능</h2>
     <dl class="surface">
       <dt>지원 환경</dt><dd>Windows 10/11 64비트 PC</dd>
@@ -166,7 +187,7 @@
       <dt>저장·복사</dt><dd>JPG·PNG, 크기 조절, 여러 장 저장, 클립보드 복사(Ctrl+Shift+C)</dd>
       <dt>동영상</dt><dd>GIF 목표 용량 5MB, MP4 저장, 베스트 컷 추출 · <a href="#video">ffmpeg 별도 설치</a></dd>
       <dt>AI 기능</dt><dd>지우개, 배경 제거, 모아레 영역 지정 · 필요한 모델만 다운로드</dd>
-      <dt>AI 변환</dt><dd>사진을 그림으로 변환, 제품 배경 제작 · 약 5GB 선택 설치</dd>
+      <dt>AI 변환</dt><dd>애니메이션 셀·수채화·웹툰 등 화풍 15종 변환, 제품 배경 22종·프롬프트 수정 · 약 5GB 선택 설치</dd>
       <dt>이용 조건</dt><dd>무료, 로그인 없음, 강제 워터마크 없음</dd>
       <dt>개인정보</dt><dd>사진은 내 PC에서 처리하고 원본은 그대로 보관해요.</dd>
     </dl>
@@ -191,7 +212,25 @@
     <details><summary>무료로 저장하면 워터마크가 붙나요?</summary><p>무료로 저장해도 포토꾸미 로고가 붙지 않아요. 원하면 내 블로그 주소나 로고를 넣을 수 있어요.</p></details>
     <details><summary>인터넷 없이도 쓸 수 있나요?</summary><p>사진 편집과 저장은 오프라인에서도 가능해요. 사진은 내 PC에서 처리하며, 업데이트 확인과 다운로드, 선택한 AI 도구의 첫 설치에는 인터넷이 필요해요.</p></details>
     <details><summary>맥이나 휴대폰에서도 설치할 수 있나요?</summary><p>현재 설치 파일은 Windows 10/11 64비트 PC용이에요. 휴대폰에서 보고 있다면 이 페이지 주소를 복사해 Windows PC에서 열어 주세요.</p></details>
-    <details id="video"><summary>움짤을 만들려면 무엇을 설치해야 하나요?</summary><p>동영상 기능에는 ffmpeg가 필요해요. PowerShell에서 <code>winget install Gyan.FFmpeg</code>를 실행하고 앱에서 <strong>동영상 → 다시 찾기</strong>를 누르세요. 5MB는 GIF 목표 용량이며 영상에 따라 크기와 프레임 수가 달라져요.</p></details>
+    <details id="video"><summary>움짤을 만들려면 무엇을 설치해야 하나요? (초보자용 안내)</summary>
+      <p>동영상 자르기와 움짤(GIF) 만들기에는 무료 도구 <strong>ffmpeg</strong>가 한 번 필요해요. 사진 편집·썸네일만 쓰실 때는 설치하지 않아도 돼요.</p>
+      <ol class="guide-steps">
+        <li><strong>시작 메뉴 열기</strong>키보드 왼쪽 아래의 <strong>Windows(⊞) 키</strong>를 누르거나, 화면 맨 아래 <strong>시작(⊞) 버튼</strong>을 클릭하세요.</li>
+        <li><strong>파워쉘 실행하기</strong>검색창에 한글로 <strong>파워쉘</strong>(또는 <code>PowerShell</code>)이라고 치고, 검색 결과에 나오는 <strong>Windows PowerShell</strong>(파란 창 아이콘)을 클릭하세요.</li>
+        <li><strong>명령어 복사 → 붙여넣기 → Enter</strong>파란(또는 검은) 창이 열리면 아래 <strong>복사</strong> 버튼을 누른 뒤, 창 안에서 <strong>Ctrl+V</strong>(또는 마우스 오른쪽 클릭)로 붙여넣고 <strong>Enter</strong>를 누르세요.
+          <div class="cmd-box">
+            <pre><code id="ffmpeg-cmd">winget install Gyan.FFmpeg</code></pre>
+            <button type="button" class="cmd-copy" id="copy-ffmpeg" data-copy-target="ffmpeg-cmd" hidden>
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>복사</span>
+            </button>
+          </div>
+          <output class="cmd-status" for="copy-ffmpeg" aria-live="polite"></output>
+        </li>
+        <li><strong>설치 완료 후 앱에서 연결</strong>동의 여부를 묻는 글이 나오면 <strong>Y</strong>를 입력하고 <strong>Enter</strong>를 누르세요. 설치가 끝나면 포토꾸미의 <strong>동영상 → 다시 찾기</strong>를 누르면 바로 쓸 수 있어요.</li>
+      </ol>
+      <p class="guide-note">5MB는 GIF 목표 용량이며 영상 길이와 움직임에 따라 크기와 프레임 수가 자동으로 조절돼요.</p>
+    </details>
     <details><summary>사진을 그림으로 바꾸려면 5GB를 꼭 받아야 하나요?</summary><p>그림 변환과 제품 배경 만들기를 쓰려면 약 5GB를 추가로 받아요. 기본 사진 편집에는 필요 없고, 지우개와 배경 제거, 모아레 도구는 각각 더 작은 모델을 따로 사용해요.</p></details>
     </div>
   </section>

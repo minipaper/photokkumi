@@ -109,7 +109,31 @@ output { display: block; user-select: all }
 .pixels figcaption a { font-weight: 400 }
 .examples { grid-template-columns: 1.6fr 1fr }
 .examples figure { display: flex; flex-direction: column; justify-content: space-between; gap: 16px }
-.examples img { width: 100%; outline: 1px solid var(--line); outline-offset: -1px }
+.examples img, .studio-card img { width: 100%; outline: 1px solid var(--line); outline-offset: -1px }
+.lead { max-width: 68ch; margin: -6px 0 20px }
+.studio-card { display: flex; flex-direction: column; justify-content: space-between; gap: 16px }
+.studio-card p { min-height: 0; margin: 8px 0 0 }
+.studio-card a { display: block }
+
+.guide-steps { display: grid; grid-template-columns: 1fr; gap: 14px; padding: 14px 0 6px 22px; color: var(--muted) }
+.guide-steps li strong { display: inline; margin: 0 }
+.guide-steps li > strong:first-child { display: block; margin-bottom: 4px }
+.guide-note { padding-top: 10px; font-size: .92rem }
+.cmd-box {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 12px;
+  margin-top: 10px; padding: 12px 14px;
+  background: var(--subtle); border: 1px solid var(--line); border-radius: 8px;
+}
+.cmd-box pre { margin: 0; overflow-x: auto; font: 600 .9rem/1.45 ui-monospace, "Cascadia Mono", Consolas, monospace; color: var(--ink) }
+.cmd-copy {
+  flex: none; display: inline-flex; align-items: center; gap: 6px;
+  padding: 8px 12px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--paper);
+  color: var(--ink); font-size: .88rem; font-weight: 600;
+}
+.cmd-copy:hover { border-color: var(--accent); color: var(--accent) }
+.cmd-status { display: block; margin-top: 6px; font-size: .88rem; color: var(--accent) }
+.cmd-status:empty { display: none }
 
 dl { display: grid; grid-template-columns: 19% 1fr }
 dt, dd { padding: 16px 0 }

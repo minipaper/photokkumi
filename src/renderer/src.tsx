@@ -268,13 +268,13 @@ function App() {
   const [cardBusy, setCardBusy] = useState(false)
   const [makerOutput, setMakerOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false })
   const [emoticonOutput, setEmoticonOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false })
-  const [collageOutput, setCollageOutput] = useState({ canSave: false, canCopy: false, saving: false, copying: false, loading: false, saveLabel: '합친 사진 저장' })
+  const [collageOutput, setCollageOutput] = useState({ canSave: false, canCopy: false, canSendToThumb: false, saving: false, copying: false, sendingToThumb: false, loading: false, saveLabel: '합친 사진 저장' })
   const [gifFrameState, setGifFrameState] = useState({ canExtract: false, extracting: false })
   const gifActions = useRef({ extractFrame: () => {} })
   const [cardOutput, setCardOutput] = useState<InfoCardOutputState>({ canSave: false, canCopy: false, saving: false, copying: false, width: DEFAULT_INFO_CARD_WIDTH })
   const makerActions = useRef({ save: () => {}, copy: () => {} })
   const emoticonActions = useRef({ save: () => {}, copy: () => {} })
-  const collageActions = useRef({ save: () => {}, copy: () => {} })
+  const collageActions = useRef({ save: () => {}, copy: () => {}, sendToThumb: () => {} })
   const cardActions = useRef<InfoCardActions>({ save: () => {}, copy: () => {}, setWidth: () => {} })
   const showError = useCallback((text: string) => setError(text), [])
   const showStatus = useCallback((text: string) => setStatus(text), [])
@@ -1537,12 +1537,12 @@ function App() {
     return () => { alive = false }
     // thumbPhotoSource only reads refs and state setters.
   }, [background, thumbRatio])
-  async function openThumbSession() {
+  async function openThumbSession(preferredPhotoId?: string) {
     if (activeId.current && activeId.current !== THUMB) photoModeId.current = activeId.current
     let session = sessions.current.get(THUMB)
     if (!session) {
-      // The first thumbnail starts from the first template, with the photo open in the editor as its background.
-      const layout = await layoutTemplate(THUMB_TEMPLATES[0], undefined, { ...DEFAULT_BACKGROUND, photoId: photoModeId.current }, [])
+      // The first thumbnail starts from the first template, with the photo open in the editor (or an incoming collage) as its background.
+      const layout = await layoutTemplate(THUMB_TEMPLATES[0], undefined, { ...DEFAULT_BACKGROUND, photoId: preferredPhotoId ?? photoModeId.current }, [])
       const created = createPhotoSession(), present = applyLayout(created.history.present, layout)
       session = { ...created, history: { present, past: [], future: [] }, checkpoint: present }
       sessions.current.set(THUMB, session)
@@ -1552,6 +1552,22 @@ function App() {
     setPhoto(null); setDirty(session.dirty)
     setStatus('템플릿을 고르고, 사진을 넣고, 글자를 눌러 바꾸세요. 캔버스 비율은 배경 탭에서 바꿉니다.')
   }
+  const openCollageInThumb = (imported: ExtractedFrameResult) => run(async () => {
+    for (const item of imported.photos) if (!sessions.current.has(item.id)) sessions.current.set(item.id, createPhotoSession())
+    setPhotos(current => {
+      const byId = new Map(imported.photos.map(item => [item.id, item]))
+      const kept = current.filter(item => byId.has(item.id)).map(item => byId.get(item.id)!)
+      const keptIds = new Set(kept.map(item => item.id))
+      return [...kept, ...imported.photos.filter(item => !keptIds.has(item.id))]
+    })
+    setSortMode(null)
+    const hadThumb = sessions.current.has(THUMB)
+    commitLive()
+    await openThumbSession(imported.photo.id)
+    if (hadThumb) changeBackground({ photoId: imported.photo.id, zoom: 100, focusX: 50, focusY: 50, hidePhoto: undefined })
+    setMode('thumb')
+    setStatus('합친 사진을 썸네일 배경으로 보냈습니다. 템플릿·글자를 골라 바로 꾸며 보세요.')
+  })
   async function restorePhotoSession() {
     activeId.current = null
     const id = photoModeId.current && sessions.current.has(photoModeId.current) ? photoModeId.current : photos[0]?.id
@@ -1995,6 +2011,7 @@ function App() {
       <div className="photo-tools" hidden={mode !== 'collage'}>
         <span className="toolbar-mode">사진 합치기</span>
         <div className="toolbar-spacer" />
+        <button className="toolbar-to-thumb" aria-label={collageOutput.sendingToThumb ? '썸네일로 보내는 중…' : '썸네일로 보내기'} disabled={!collageOutput.canSendToThumb || busy} onClick={() => collageActions.current.sendToThumb()} title={collageOutput.saveLabel === 'GIF로 저장' ? 'GIF는 파일로 저장해 사용하세요' : '합친 사진을 썸네일 배경으로 바로 보냅니다'}>{collageOutput.sendingToThumb ? '보내는 중…' : <><span className="label">썸네일로 보내기</span><span className="label-short">썸네일</span></>}</button>
         <button className="toolbar-copy" aria-label={collageOutput.copying ? '복사 중…' : '클립보드 복사'} disabled={!collageOutput.canCopy} onClick={() => collageActions.current.copy()} title={collageOutput.saveLabel === 'GIF로 저장' ? 'GIF는 파일로 저장해 사용하세요' : '합친 사진을 클립보드에 복사 (Ctrl+Shift+C · Ctrl+V로 붙여넣기)'}>{collageOutput.copying ? '복사 중…' : <><span className="label">클립보드 복사</span><span className="label-short">복사</span></>}</button>
         <button className="primary" aria-label={collageOutput.saving ? '저장 중…' : collageOutput.loading ? '사진 준비 중…' : collageOutput.saveLabel} disabled={!collageOutput.canSave} onClick={() => collageActions.current.save()} title="출력 폴더에 저장 (Ctrl+S)">{collageOutput.saving ? '저장 중…' : collageOutput.loading ? '사진 준비 중…' : collageOutput.saveLabel}</button>
       </div>
@@ -2237,7 +2254,7 @@ function App() {
     </div>
     <div className="gif-host" hidden={mode !== 'collage'}>
       <CollageMaker active={mode === 'collage'} photos={photos} outputFolder={outputFolder} editsOf={editsOf} turnOf={turnOf} renderPhoto={renderEditedPhoto}
-        actionsRef={collageActions} onOutputChange={setCollageOutput} onBusyChange={setCollageBusy} onSaved={setOutputFolder} onStatus={showStatus} onError={showError} />
+        actionsRef={collageActions} onOutputChange={setCollageOutput} onSendToThumb={openCollageInThumb} onBusyChange={setCollageBusy} onSaved={setOutputFolder} onStatus={showStatus} onError={showError} />
     </div>
     <div className="gif-host" hidden={mode !== 'card'}>
       <InfoCardMaker active={mode === 'card'} outputFolder={outputFolder} actionsRef={cardActions} onOutputChange={setCardOutput} onBusyChange={setCardBusy} onSaved={setOutputFolder}

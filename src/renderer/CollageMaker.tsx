@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MutableRefObject, type PointerEvent } from 'react'
-import type { PhotoInfo } from '../shared/model'
+import type { ExtractedFrameResult, PhotoInfo } from '../shared/model'
 import type { ToolStatus } from '../shared/gif'
 import {
   COLLAGE_BACKGROUNDS, COLLAGE_LAYOUTS, COLLAGE_WIDTHS, DEFAULT_AFTER_LABEL, DEFAULT_BEFORE_LABEL, DEFAULT_COLLAGE,
@@ -22,7 +22,7 @@ import { loadPref, savePref } from './remember'
 import { ensureFont } from './text'
 import { ColorField } from './TextPanel'
 
-export interface CollageOutputState { canSave: boolean; canCopy: boolean; saving: boolean; copying: boolean; loading: boolean; saveLabel: string }
+export interface CollageOutputState { canSave: boolean; canCopy: boolean; canSendToThumb: boolean; saving: boolean; copying: boolean; sendingToThumb: boolean; loading: boolean; saveLabel: string }
 interface Props {
   active: boolean
   photos: PhotoInfo[]
@@ -33,8 +33,9 @@ interface Props {
   turnOf(id: string): number | undefined
   /** The photo as the editor would save it (edits applied, original resolution). The caller closes the bitmap. */
   renderPhoto(id: string): Promise<ImageBitmap>
-  actionsRef?: MutableRefObject<{ save(): void; copy(): void }>
+  actionsRef?: MutableRefObject<{ save(): void; copy(): void; sendToThumb(): void }>
   onOutputChange?(state: CollageOutputState): void
+  onSendToThumb?(result: ExtractedFrameResult): void | Promise<void>
   onSaved(folderLabel: string): void
   onStatus(text: string): void
   onError(text: string): void
@@ -71,7 +72,7 @@ function LayoutIcon({ layout, size: box = 20 }: { layout: CollageLayoutId; size?
   </svg>
 }
 
-export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, renderPhoto, actionsRef, onOutputChange, onSaved, onStatus, onError, onBusyChange }: Props) {
+export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, renderPhoto, actionsRef, onOutputChange, onSendToThumb, onSaved, onStatus, onError, onBusyChange }: Props) {
   const api = window.photokkumi
   const [tab, setTab] = useState<CollageTab>('collage')
   const [options, setOptions] = useState<CollageOptions>(() => loadPref(OPTIONS_KEY, DEFAULT_COLLAGE, validCollageOptions))
@@ -89,10 +90,11 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
   const [tool, setTool] = useState<ToolStatus | null>(null)
   const [toolBusy, setToolBusy] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [work, setWork] = useState<'save' | 'copy' | null>(null)
+  const [work, setWork] = useState<'save' | 'copy' | 'thumb' | null>(null)
   const [, setVersion] = useState(0)
   const saving = work === 'save'
   const copying = work === 'copy'
+  const sendingToThumb = work === 'thumb'
   const busy = loading || work !== null
   useEffect(() => { onBusyChange(busy) }, [busy, onBusyChange])
   useEffect(() => { savePref(OPTIONS_KEY, options) }, [options])
@@ -357,6 +359,7 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
   const canSaveGif = !busy && !toolBusy && !!tool?.found && gifReady && photos.length >= 2
   const canSave = tab === 'collage' ? canSaveCollage : canSaveGif
   const canCopy = tab === 'collage' ? canSaveCollage : false
+  const canSendToThumb = canCopy
   const saveLabel = tab === 'gif' ? 'GIF로 저장' : '합친 사진 저장'
 
   const loadFullSource = async (id: string): Promise<CollageSource> => {
@@ -410,10 +413,23 @@ export function CollageMaker({ active, photos, outputFolder, editsOf, turnOf, re
     } catch (error) { onStatus(''); onError(error instanceof Error ? error.message : '클립보드에 복사하지 못했습니다.') }
     finally { setWork(null) }
   }
-  if (actionsRef) actionsRef.current = { save: () => void save(), copy: () => void copy() }
+  const sendToThumb = async () => {
+    if (!canSendToThumb || !plan) return
+    setWork('thumb'); onError('')
+    try {
+      onStatus('합친 사진을 썸네일로 보내는 중…')
+      await ensureFont(compare.font, true)
+      const png = await renderCollage(plan, options.background, cells, loadFullSource, options.layout === 'before-after' ? compare : undefined)
+      const result = await api.importCollagePhoto(png)
+      if (!result.ok) throw new Error(result.error)
+      await onSendToThumb?.(result.value)
+    } catch (error) { onStatus(''); onError(error instanceof Error ? error.message : '썸네일로 보내지 못했습니다.') }
+    finally { setWork(null) }
+  }
+  if (actionsRef) actionsRef.current = { save: () => void save(), copy: () => void copy(), sendToThumb: () => void sendToThumb() }
   useEffect(() => {
-    onOutputChange?.({ canSave, canCopy, saving, copying, loading, saveLabel })
-  }, [canSave, canCopy, saving, copying, loading, saveLabel, onOutputChange])
+    onOutputChange?.({ canSave, canCopy, canSendToThumb, saving, copying, sendingToThumb, loading, saveLabel })
+  }, [canSave, canCopy, canSendToThumb, saving, copying, sendingToThumb, loading, saveLabel, onOutputChange])
   const saveShortcut = useRef(save)
   saveShortcut.current = save
   useEffect(() => {

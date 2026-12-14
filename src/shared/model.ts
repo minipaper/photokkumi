@@ -142,6 +142,8 @@ export interface PhotoApi {
   saveThumbnail(request: ThumbSaveRequest): Promise<Result<SaveReceipt | null>>
   /** 사진 합치기: saves the collage as <first photo>_collage.jpg/png in the output folder (null when the folder choice is cancelled). */
   saveCollage(request: CollageSaveRequest): Promise<Result<SaveReceipt | null>>
+  /** 사진 합치기 → 썸네일: registers a rendered collage PNG as an app-owned session photo so it can become the thumbnail background. */
+  importCollagePhoto(png: Uint8Array): Promise<Result<ExtractedFrameResult>>
   saveIllust(request: IllustSaveRequest): Promise<Result<SaveReceipt | null>>
   /** 사진 합치기 움짤 GIF: encodes stopmotion/wipe PNG frames into a GIF via user-installed ffmpeg (<first photo>_motion.gif or _compare.gif). */
   savePhotoGif(request: PhotoGifSaveRequest): Promise<Result<GifReceipt | null>>

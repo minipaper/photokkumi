@@ -372,6 +372,11 @@ async function pastePhoto(): Promise<ExtractedFrameResult> {
   const list = await photos.addGenerated(name, bytes)
   return { photo: list.at(-1)!, photos: list }
 }
+async function importCollagePhoto(png: Uint8Array): Promise<ExtractedFrameResult> {
+  const bytes = Buffer.from(png.buffer, png.byteOffset, png.byteLength)
+  const list = await photos.addGenerated('합친사진.png', bytes)
+  return { photo: list.at(-1)!, photos: list }
+}
 
 const outputSaveContext: OutputSaveContext = {
   photos,
@@ -565,15 +570,16 @@ app.whenReady().then(() => {
     !!win && webContents?.id === win.webContents.id && allowedPermission(permission, origin, pageUrl))
   for (const [channel, action] of [
     ['photo:choose', choosePhotos], ['photo:folder', choosePhotoFolder], ['photo:paste', pastePhoto], ['output:folder', chooseOutputFolder], ['photo:save', save], ['photo:read', (id: string) => photos.read(id)],
-    ['photo:drop', dropFiles], ['photo:remove', removePhoto], ['thumb:save', saveThumbnail], ['collage:save', saveCollage], ['illust:save', saveIllust], ['card:save', saveInfoCard], ['clipboard:copy-image', copyImage]
+    ['photo:drop', dropFiles], ['photo:remove', removePhoto], ['thumb:save', saveThumbnail], ['collage:save', saveCollage], ['collage:import', importCollagePhoto], ['illust:save', saveIllust], ['card:save', saveInfoCard], ['clipboard:copy-image', copyImage]
   ] as const) {
     ipcMain.handle(channel, async (event, ...args: unknown[]): Promise<Result<unknown>> => {
       if (!win || !trustedSender(event.sender.id, win.webContents.id, event.senderFrame === win.webContents.mainFrame, event.senderFrame?.url ?? '', pageUrl)) {
         return { ok: false, error: '허용되지 않은 요청입니다.' }
       }
       if (busy) return { ok: false, error: '현재 작업이 끝난 뒤 다시 시도하세요.' }
-      if (!['photo:save', 'photo:read', 'photo:drop', 'photo:remove', 'thumb:save', 'collage:save', 'illust:save', 'card:save', 'clipboard:copy-image'].includes(channel) && args.length) return { ok: false, error: '유효하지 않은 요청입니다.' }
+      if (!['photo:save', 'photo:read', 'photo:drop', 'photo:remove', 'thumb:save', 'collage:save', 'collage:import', 'illust:save', 'card:save', 'clipboard:copy-image'].includes(channel) && args.length) return { ok: false, error: '유효하지 않은 요청입니다.' }
       if (channel === 'clipboard:copy-image' && (args.length !== 1 || !validCopyImageRequest(args[0]))) return { ok: false, error: '유효하지 않은 클립보드 이미지입니다.' }
+      if (channel === 'collage:import' && (args.length !== 1 || !validCopyImageRequest(args[0]))) return { ok: false, error: '유효하지 않은 합친 사진입니다.' }
       if (channel === 'thumb:save' && (args.length !== 1 || !validThumbSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }
       if (channel === 'collage:save' && (args.length !== 1 || !validCollageSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }
       if (channel === 'illust:save' && (args.length !== 1 || !validIllustSaveRequest(args[0]))) return { ok: false, error: '유효하지 않은 저장 요청입니다.' }

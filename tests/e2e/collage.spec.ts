@@ -578,3 +578,66 @@ test('비포/애프터 비교 카드·클립보드·움짤 GIF(스톱모션·와
   // Originals remain byte-for-byte unchanged.
   expect(await Promise.all(paths.map(async path => hash(await readFile(path))))).toEqual(before)
 })
+
+test('사진 합치기 → 썸네일로 보내기 + 그라데이션 어둡게·이중 외곽선 템플릿 픽셀 검증', async () => {
+  const files: [string, Buffer][] = [
+    ['1 빨강.png', makePng(600, 600, () => [...RED, 255])],
+    ['2 초록.png', makePng(600, 600, () => [...GREEN, 255])],
+    ['3 파랑.png', makePng(600, 600, () => [...BLUE, 255])],
+    ['4 노랑.png', makePng(600, 600, () => [...YELLOW, 255])]
+  ]
+  const paths = files.map(([name]) => join(directory, name))
+  for (const [index, [, bytes]] of files.entries()) await writeFile(paths[index], bytes)
+  const before = await Promise.all(paths.map(async path => hash(await readFile(path))))
+  const output = join(directory, '결과')
+  await mkdir(output)
+
+  await select(paths); await page.getByRole('button', { name: '사진 열기', exact: true }).click()
+  await expect(page.getByRole('button', { name: /^사진 4:/ })).toBeVisible()
+  await page.getByRole('tab', { name: '사진 합치기' }).click()
+  await page.getByRole('spinbutton', { name: '간격', exact: true }).fill('0')
+  await page.getByRole('checkbox', { name: /바깥 여백/ }).uncheck()
+
+  // Send 2×2 collage straight into Thumbnail mode.
+  const toThumb = page.locator('.toolbar').getByRole('button', { name: '썸네일로 보내기', exact: true })
+  await expect(toThumb).toBeEnabled()
+  await toThumb.click()
+  await expect(page.getByRole('tab', { name: /썸네일/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('status')).toContainText('합친 사진을 썸네일 배경으로 보냈습니다')
+
+  // Apply the new blog-style bottom-gradient + double-outline template.
+  await page.getByRole('button', { name: '템플릿: 더블 테두리 하단' }).click()
+  await expect(page.getByRole('button', { name: '템플릿: 더블 테두리 하단' })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByRole('tab', { name: '배경' }).click()
+  await expect(page.getByRole('radiogroup', { name: '어둡게 위치' }).getByRole('radio', { name: '아래', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByRole('button', { name: '배경 사진: 합친사진.png' })).toHaveAttribute('aria-pressed', 'true')
+
+  // Verify double outline controls appear in the Text tab.
+  await page.getByRole('tab', { name: /^글자/ }).click()
+  await expect(page.getByRole('slider', { name: '이중 외곽선 두께' })).toBeVisible()
+
+  // Export PNG and verify top stays bright RED/GREEN while bottom is darkened by the bottom gradient.
+  await page.getByRole('combobox', { name: '썸네일 형식' }).selectOption('png')
+  await select(output)
+  await page.getByRole('button', { name: '썸네일 저장' }).click()
+  await expect(page.getByRole('status')).toContainText('썸네일 저장 완료 · 합친사진_thumb.png (1080 × 1080)')
+  const saved = PNG.sync.read(await readFile(join(output, '합친사진_thumb.png')))
+  expect([saved.width, saved.height]).toEqual([1080, 1080])
+  // Top 35% of bottom-gradient dim has 0% darkening -> crisp RED (left) & GREEN (right).
+  near(rgb(saved, 120, 120), RED, 4)
+  near(rgb(saved, 960, 120), GREEN, 4)
+  // Bottom edge has 65% darkening -> BLUE/YELLOW scaled down to ~35%.
+  const bottomLeft = rgb(saved, 40, 1060), bottomRight = rgb(saved, 1040, 1060)
+  near(bottomLeft, BLUE.map(v => Math.round(v * 0.35)), 8)
+  near(bottomRight, YELLOW.map(v => Math.round(v * 0.35)), 8)
+
+  // Main refuses invalid collage:import payloads.
+  const badImports = await page.evaluate(async () => Promise.all([
+    window.photokkumi.importCollagePhoto(new Uint8Array(0)),
+    window.photokkumi.importCollagePhoto(new Uint8Array([1, 2, 3, 4])),
+    (window.photokkumi.importCollagePhoto as (value: unknown) => Promise<{ ok: boolean }>)('not-bytes')
+  ]))
+  expect(badImports.map(item => item.ok)).toEqual([false, false, false])
+
+  expect(await Promise.all(paths.map(async path => hash(await readFile(path))))).toEqual(before)
+})

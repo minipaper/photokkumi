@@ -450,10 +450,24 @@ dialog.emoticon-edit-dialog { width: min(320px, 90vw); padding: 14px; border: 1p
 @media (max-width: 860px) { .picture-body { grid-template-columns: minmax(0, 1fr) 230px; } }
 
 /* 사진 누끼 넣기 (썸네일 꾸미기): photo strip → original with target box | result on checker → edge slider → actions. Only the photo strip scrolls. */
-.cutout-row { flex: none; display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--line); }
-.cutout-row button { flex: 1 1 auto; min-width: 0; }
-.cutout-row .cutout-open { height: 34px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.cutout-row { flex: none; display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.cutout-row button { flex: 1 1 0; min-width: 0; }
+.cutout-row .cutout-open { height: 34px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .cutout-row .cutout-open:hover:not(:disabled) { background: #e3dcff; border-color: var(--accent); }
+.cutout-row .inset-open { border-color: var(--line); background: var(--surface); color: var(--text); }
+.cutout-row .inset-open:hover:not(:disabled) { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+dialog.inset-dialog { width: min(680px, 94vw); }
+.inset-body { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 12px; align-items: start; }
+.inset-preview { height: clamp(220px, calc(94vh - 280px), 360px); }
+.inset-preview canvas { max-height: calc(100% - 8px); }
+.inset-controls { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.inset-border-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.inset-swatches { display: flex; align-items: center; gap: 6px; }
+.inset-swatches .swatch { width: 22px; height: 22px; padding: 0; border-radius: 50%; border: 1.5px solid var(--line); }
+.inset-swatches .swatch[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.inset-caption-row { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.inset-caption-row input { width: 100%; height: 30px; padding: 0 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--text); font-size: 12.5px; }
+@media (max-width: 640px) { .inset-body { grid-template-columns: 1fr; } }
 dialog.cutout-dialog { width: min(780px, 94vw); max-width: 94vw; max-height: 94vh; padding: 14px 16px; overflow: hidden; --cutout-pane: clamp(130px, calc(94vh - 320px), 380px); }
 .cutout-import { display: flex; flex-direction: column; gap: 10px; }
 .cutout-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }

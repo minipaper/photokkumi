@@ -106,3 +106,12 @@
   - `npm run typecheck`, `npm run lint`, `npm test` 57개 파일 504개 통과(그라데이션 딤·이중 외곽선·하위 호환·10종 템플릿 1080×1080 경계 검사 포함).
   - Playwright E2E: `collage.spec.ts` 4개(합치기→썸네일 보내기 + `더블 테두리 하단` PNG 픽셀 검증 포함), `thumb-ratio.spec.ts` 1개, `layout.spec.ts` 3개(760×580·1024×768·1180×820 정렬·오버플로 없음), `editor.spec.ts` 썸네일·보안 검증 통과.
   - 미검증: Windows 실제 화면(맑은 고딕·DPI).
+
+## 블로그형 썸네일 강화 2차 (2026-12-14)
+- **손그림 장식 스티커 8종 추가 (기본 스티커 팩 3, 분류 `deco`)**: `강조선 3줄`, `지도 핀`, `체크 배지`, `작은 왕관`, `손그림 화살표`, `강조 따옴표`, `리본`, `강조 느낌표` 8종을 `resources/default-stickers/deco/`에 추가했다(`docs/default-stickers.md`).
+- **원형·둥근 사각·폴라로이드 액자 사진 넣기 (`PhotoInsetImport`)**:
+  - `꾸미기 > 누끼·스티커` 상단에 `＋ 원형·액자` 버튼을 추가해 AI 모델 없이도 다른 사진을 `원형`, `둥근 사각`, `폴라로이드`(하단 문구 최대 24자 포함) 액자로 잘라 흰/컬러 테두리·그림자와 함께 썸네일 위에 올릴 수 있다(`src/shared/photo-inset.ts`, `src/renderer/photo-inset.ts`, `src/renderer/PhotoInsetImport.tsx`).
+  - 기존 세션 전용 스티커 자산(`cutout-` 접두사·`CUTOUT_SESSION_PIXELS` 한도) 경로를 재사용해 이동·크기·회전·앞뒤 순서·실행 취소·라이브러리 저장·원본 해상도 내보내기가 그대로 동작한다.
+- **검증 (macOS arm64)**:
+  - `npm run typecheck`, `npm run lint`, 단위 테스트(`tests/photo-inset.test.ts` 4개, `tests/defaults.test.ts` 5개, `tests/thumb.test.ts` 18개), Playwright E2E `tests/e2e/photo-inset.spec.ts`(원형 흰 테두리·투명 모서리 PNG 픽셀 검증, 폴라로이드 문구 삽입·실행 취소, 760×580 한 줄 배치 검증).
+  - 미검증: Windows 실제 화면(맑은 고딕·DPI).

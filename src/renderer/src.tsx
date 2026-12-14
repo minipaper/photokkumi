@@ -6,6 +6,8 @@ import type { LibrarySticker, StickerMetadata } from '../shared/library'
 import { LibraryPanel } from './LibraryPanel'
 import { PictureImport, openPicture, type OpenedPicture } from './PictureImport'
 import { CutoutImport, type CutoutItem } from './CutoutImport'
+import { PhotoInsetImport, type PhotoInsetItem } from './PhotoInsetImport'
+import { insetName } from '../shared/photo-inset'
 import { bitmapPng, rgbaBitmap } from './cutout'
 import { CUTOUT_ASSET_PREFIX, CUTOUT_SESSION_PIXELS, cutoutName, cutoutPlacements, fitsCutoutBudget, isCutoutAssetId } from '../shared/cutout'
 import { EditorCanvas, type SlotHint } from './EditorCanvas'
@@ -343,7 +345,14 @@ function App() {
     if (cutoutOpen && dialog && !dialog.open) dialog.showModal()
     if (!cutoutOpen && dialog?.open) dialog.close()
   }, [cutoutOpen])
-  useEffect(() => { if (mode !== 'thumb') setCutoutOpen(false) }, [mode])
+  const [insetOpen, setInsetOpen] = useState(false)
+  const insetDialog = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = insetDialog.current
+    if (insetOpen && dialog && !dialog.open) dialog.showModal()
+    if (!insetOpen && dialog?.open) dialog.close()
+  }, [insetOpen])
+  useEffect(() => { if (mode !== 'thumb') { setCutoutOpen(false); setInsetOpen(false) } }, [mode])
   useEffect(() => () => {
     rawPhoto?.bitmap.close()
     const cached = turnCache.current
@@ -1665,6 +1674,27 @@ function App() {
     const filled = slotted.filter(spot => spot).length
     setStatus(`누끼 ${created.length}개를 넣었습니다.${filled ? ` ${filled}개는 누끼 자리에 맞췄습니다.` : ''}${empty ? ` 피사체를 찾지 못한 사진 ${empty}장은 뺐습니다.` : ''} 스티커처럼 옮기고 크기·회전을 바꿀 수 있습니다.`)
   }
+  /** Adds a framed circle/rounded/polaroid inset photo as a session-only sticker asset. */
+  async function insertPhotoInset(item: PhotoInsetItem) {
+    if (activeId.current !== THUMB) throw new Error('썸네일 만들기에서만 원형·액자 사진을 넣을 수 있습니다.')
+    const current = currentHistory.current.present
+    if (current.stickers.length + 1 > MAX_INSTANCES) throw new Error(`스티커·누끼는 최대 ${MAX_INSTANCES}개까지 넣을 수 있습니다.`)
+    if (!fitsCutoutBudget(assets.current.values(), [item.image])) {
+      throw new Error(`누끼·액자 메모리 한도(${(CUTOUT_SESSION_PIXELS / 10_000).toLocaleString('ko-KR')}만 화소)를 넘습니다. 썸네일을 저장하고 앱을 다시 시작해 주세요.`)
+    }
+    const assetId = `${CUTOUT_ASSET_PREFIX}${crypto.randomUUID()}`
+    const canvas = thumbCanvasSize(current.ratio), dx = (canvas.width - THUMB_SIZE) / 2, dy = (canvas.height - THUMB_SIZE) / 2
+    const place = cutoutPlacements([item.image], THUMB_SIZE, current.stickers.length)[0]
+    const next = addInstance(current, { id: crypto.randomUUID(), assetId, ...place, x: place.x + dx, y: place.y + dy, zOrder: 0 })
+    const bitmap = await rgbaBitmap(item.image)
+    if (currentHistory.current.present !== current || activeId.current !== THUMB) { bitmap.close(); throw new Error('썸네일이 바뀌어 사진 액자를 넣지 않았습니다. 다시 시도하세요.') }
+    assets.current.set(assetId, { id: assetId, name: insetName(item.photoName, item.shape), width: item.image.width, height: item.image.height, mime: 'image/png', bitmap })
+    editScene(next)
+    setInsetOpen(false)
+    setThumbTab('deco')
+    setDecoTab('stickers')
+    setStatus('원형·액자 사진을 썸네일에 넣었습니다. 위치·크기·회전을 자유롭게 조절하세요.')
+  }
   /** 라이브러리에 저장: the selected cutout goes through the same registration as 그림 가져오기 (category 누끼). */
   const saveCutoutToLibrary = () => run(async () => {
     const selected = currentHistory.current.present.stickers.find(item => item.id === currentHistory.current.present.selectedId)
@@ -1973,6 +2003,9 @@ function App() {
     </dialog>
     <dialog ref={cutoutDialog} className="cutout-dialog" aria-labelledby="cutout-title" onCancel={event => { event.preventDefault(); setCutoutOpen(false) }} onClose={() => setCutoutOpen(false)}>
       {cutoutOpen && <CutoutImport photos={photos} disabled={busy} readPhoto={readCutoutPhoto} openPhotos={openCutoutPhotos} onInsert={insertCutouts} onClose={() => setCutoutOpen(false)} />}
+    </dialog>
+    <dialog ref={insetDialog} className="cutout-dialog inset-dialog" aria-labelledby="inset-title" onCancel={event => { event.preventDefault(); setInsetOpen(false) }} onClose={() => setInsetOpen(false)}>
+      {insetOpen && <PhotoInsetImport photos={photos} disabled={busy} readPhoto={readCutoutPhoto} openPhotos={openCutoutPhotos} onInsert={insertPhotoInset} onClose={() => setInsetOpen(false)} />}
     </dialog>
     <dialog ref={switchDialog} aria-labelledby="switch-title" onCancel={event => { event.preventDefault(); if (!busy) cancelSwitch() }}>
       <h2 id="switch-title">사진을 바꾸기 전 저장</h2>
@@ -2304,10 +2337,13 @@ function App() {
             </div>
           </div>
           {decoTab === 'stickers' ? <>
-            <div className="cutout-row" role="group" aria-label="사진 누끼">
+            <div className="cutout-row" role="group" aria-label="사진 누끼 및 액자">
               <button className="cutout-open" aria-label="사진 누끼 넣기" disabled={busy || !scene.background} onClick={() => { commitLive(); setCutoutOpen(true) }} title="다른 사진의 피사체만 잘라 썸네일에 넣습니다 (내 PC의 AI로 처리)">
-                <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="5.2" r="2.4" /><path d="M3.5 13.5c.6-2.6 2.3-4 4.5-4s3.9 1.4 4.5 4" /><path d="M1.5 4V1.5H4M12 1.5h2.5V4M14.5 12v2.5H12M4 14.5H1.5V12" /></svg>
-                ＋ 사진 누끼 넣기</button>
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="5.2" r="2.4" /><path d="M3.5 13.5c.6-2.6 2.3-4 4.5-4s3.9 1.4 4.5 4" /><path d="M1.5 4V1.5H4M12 1.5h2.5V4M14.5 12v2.5H12M4 14.5H1.5V12" /></svg>
+                ＋ 사진 누끼</button>
+              <button className="cutout-open inset-open" aria-label="원형·액자 사진 넣기" disabled={busy || !scene.background} onClick={() => { commitLive(); setInsetOpen(true) }} title="다른 사진을 원형·둥근 사각·폴라로이드 액자로 만들어 썸네일에 넣습니다">
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="8" cy="8" r="5.5" /><path d="M5.5 10.2 7.2 8.2l1.6 1.6 1.7-2 1.5 2.4" /></svg>
+                ＋ 원형·액자</button>
             </div>
             <div className={`library-pane${dragging === 'stickers' ? ' drop-here' : ''}`} hidden={libraryOpen}><LibraryPanel {...libraryProps} mode="pick" onManage={() => setLibraryOpen(true)} /></div>
             <section className="placed thumb-placed" aria-label="올린 누끼·스티커">

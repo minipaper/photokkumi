@@ -4,6 +4,8 @@
 
 추가 요청(2026-11-10): `deco.zip`(768×768 투명 PNG 12장: 하트·하트 테두리·하트 두 개·반짝이·반짝이 묶음·별·데이지·분홍 꽃·잎사귀·곡선 화살표·물결 밑줄·마스킹 테이프)을 팩 2, 분류 `deco`로 추가(0.1.5). 역시 ChatGPT 이미지 생성 결과물이며 zip은 커밋하지 않는다.
 
+추가(2026-12-14, 썸네일 2차): 네이버 블로그 썸네일 표본에서 자주 쓰이는 손그림 장식 8종(512×512 투명 PNG: `강조선 3줄`·`지도 핀`·`체크 배지`·`작은 왕관`·`손그림 화살표`·`강조 따옴표`·`리본`·`강조 느낌표`)을 팩 3, 분류 `deco`로 추가했다. 기존 팩 2 `deco` 스티커와 같은 따뜻한 코코아 테두리·파스텔 채우기 스타일로 직접 생성했으며, 기존 사용자는 다음 실행 시 팩 3의 8장만 자동으로 추가된다(합계 48장).
+
 ## 구성
 - `resources/default-stickers/manifest.json`: `{ pack, stickers: [{ file, name, category, pack }] }`. 바깥 `pack`은 최신 팩 번호, 스티커별 `pack`은 그 스티커가 처음 들어간 팩. 이름은 한글(`고양이 정면`, `토끼 왼쪽 반측면` …), 분류는 `animal`.
 - 패키징: electron-builder `extraResources`로 `resources/default-stickers` → 설치 폴더 `resources/default-stickers`(asar 밖).

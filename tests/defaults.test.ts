@@ -74,10 +74,10 @@ it('경로 밖을 가리키거나 형식이 틀린 목록은 거부한다', asyn
 it('앱에 들어가는 기본 동물 스티커 목록이 실제 파일과 맞다', async () => {
   const bundle = resolve('resources/default-stickers')
   const { pack: number, stickers } = await readBundledPack(bundle)
-  expect(number).toBeGreaterThanOrEqual(1)
-  expect(stickers).toHaveLength(40)
+  expect(number).toBeGreaterThanOrEqual(3)
+  expect(stickers).toHaveLength(48)
   expect(stickers.filter(item => item.category === 'animal').every(item => item.pack === 1)).toBe(true)
-  expect(stickers.filter(item => item.category === 'deco').map(item => item.pack)).toEqual(Array(12).fill(2))
+  expect(stickers.filter(item => item.category === 'deco').map(item => item.pack)).toEqual([...Array(12).fill(2), ...Array(8).fill(3)])
   const files = [...(await fs.readdir(join(bundle, 'animal'))).map(name => `animal/${name}`), ...(await fs.readdir(join(bundle, 'deco'))).map(name => `deco/${name}`)].sort()
   expect(stickers.map(item => item.path.slice(bundle.length + 1).replace(/\\/g, '/')).sort()).toEqual(files)
 })

@@ -1,5 +1,5 @@
 {
-  "pack": 2,
+  "pack": 3,
   "stickers": [
     {
       "file": "animal/cat-front.png",
@@ -240,6 +240,54 @@
       "name": "마스킹 테이프",
       "category": "deco",
       "pack": 2
+    },
+    {
+      "file": "deco/accent-burst.png",
+      "name": "강조선 3줄",
+      "category": "deco",
+      "pack": 3
+    },
+    {
+      "file": "deco/map-pin.png",
+      "name": "지도 핀",
+      "category": "deco",
+      "pack": 3
+    },
+    {
+      "file": "deco/check-badge.png",
+      "name": "체크 배지",
+      "category": "deco",
+      "pack": 3
+    },
+    {
+      "file": "deco/crown-mini.png",
+      "name": "작은 왕관",
+      "category": "deco",
+      "pack": 3
+    },
+    {
+      "file": "deco/arrow-straight.png",
+      "name": "손그림 화살표",
+      "category": "deco",
+      "pack": 3
+    },
+    {
+      "file": "deco/quote-marks.png",
+      "name": "강조 따옴표",
+      "category": "deco",
+      "pack": 3
+    },
+    {
+      "file": "deco/ribbon-tag.png",
+      "name": "리본",
+      "category": "deco",
+      "pack": 3
+    },
+    {
+      "file": "deco/exclaim-mark.png",
+      "name": "강조 느낌표",
+      "category": "deco",
+      "pack": 3
     }
   ]
 }

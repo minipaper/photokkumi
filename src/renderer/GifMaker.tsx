@@ -11,9 +11,9 @@ import { EditorCanvas } from './EditorCanvas'
 import { LibraryPanel } from './LibraryPanel'
 import { addInstance, addRegion, clearRegions, commitScene, emptyHistory, redoScene, removeSelected, undoScene, updateSelected, updateSelectedRegion, type Scene, type SceneHistory } from '../shared/scene'
 import { validPlacement, type ExtractedFrameResult, type Placement, type RegionShape, type RegionStyle } from '../shared/model'
-import { MAX_VIDEO_REGIONS } from '../shared/video-overlay'
+import { MAX_MOVING_STICKERS, MAX_VIDEO_REGIONS } from '../shared/video-overlay'
 import { keyNear, placementAt, removeKey, sceneAt, setKey, startMotion, type Motion } from '../shared/motion'
-import { faceAt, followFace, linkFaces, trackRegion, type FaceSample } from '../shared/face-track'
+import { FOLLOW_SCORE, coverFace, faceAt, followFace, followLook, linkFaces, trackRegion, type FaceSample, type FaceTrack, type GrayFrame } from '../shared/face-track'
 import { detectFaces } from './face-detect'
 import { drawOverlayPreview, overlayRequest, sceneForFrame } from './video-overlay'
 
@@ -23,6 +23,24 @@ interface RegionEffect { shape: RegionShape; style: RegionStyle; strength: numbe
 const DEFAULT_EFFECT: RegionEffect = { shape: 'ellipse', style: 'mosaic', strength: 50 }
 const validEffect = (value: unknown): value is RegionEffect => !!value && typeof value === 'object' && ['ellipse', 'rect'].includes((value as RegionEffect).shape)
   && ['blur', 'mosaic'].includes((value as RegionEffect).style) && Number.isInteger((value as RegionEffect).strength) && (value as RegionEffect).strength >= 1 && (value as RegionEffect).strength <= 100
+/** 방식 '스티커': faces are covered with this library sticker instead of an effect; size in % of the hidden area. */
+interface Cover { on: boolean; id: string | null; size: number }
+const DEFAULT_COVER: Cover = { on: false, id: null, size: 130 }
+const COVER_SIZE = { min: 80, max: 300 }
+const validCover = (value: unknown): value is Cover => !!value && typeof value === 'object' && typeof (value as Cover).on === 'boolean'
+  && ((value as Cover).id === null || typeof (value as Cover).id === 'string') && Number.isInteger((value as Cover).size) && (value as Cover).size >= COVER_SIZE.min && (value as Cover).size <= COVER_SIZE.max
+/** A preview JPEG as brightness at the preview frame's size. */
+async function grayFrame(bytes: Uint8Array, size: { width: number; height: number }): Promise<GrayFrame> {
+  const bitmap = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: 'image/jpeg' }))
+  try {
+    const context = new OffscreenCanvas(size.width, size.height).getContext('2d', { willReadFrequently: true })
+    if (!context) throw new Error('얼굴을 따라갈 Canvas를 만들 수 없습니다.')
+    context.drawImage(bitmap, 0, 0, size.width, size.height)
+    const rgba = context.getImageData(0, 0, size.width, size.height).data, data = new Uint8Array(size.width * size.height)
+    for (let i = 0; i < data.length; i++) data[i] = (rgba[i * 4] * 77 + rgba[i * 4 + 1] * 150 + rgba[i * 4 + 2] * 29) >> 8
+    return { ...size, data }
+  } finally { bitmap.close() }
+}
 /** A sticker from the library, decoded once (src.tsx shares its cache with the photo editor). */
 export interface VideoSticker { id: string; width: number; height: number; bitmap: ImageBitmap }
 type Format = 'gif' | 'mp4'
@@ -91,6 +109,7 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
   const [panel, setPanel] = useState<Panel>('save')
   const [overlay, setOverlay] = useState<SceneHistory>(emptyHistory)
   const [effect, setEffect] = useState<RegionEffect>(() => loadPref('pk.videoRegion', DEFAULT_EFFECT, validEffect))
+  const [cover, setCover] = useState<Cover>(() => loadPref('pk.videoCover', DEFAULT_COVER, validCover))
   const [frameBitmap, setFrameBitmap] = useState<ImageBitmap | null>(null)
   const [found, setFound] = useState<FoundFaces | null>(null)
   const stopTracking = useRef(false)
@@ -345,9 +364,11 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
       catch (error) { onError(error instanceof Error ? error.message : '움직임을 기록하지 못했습니다.') }
     } else edit(updateSelected({ ...scene, selectedId: id }, value))
   }
-  const startMoving = () => { if (selectedItem && !selectedItem.motion) { edit(withMotion(scene, selectedItem.id, startMotion(selectedItem, frameTime, video.duration), frameTime)); onStatus('움직이기: 다른 시점으로 옮긴 뒤 끌면 그 시점의 위치가 기록되고, 그 사이는 부드럽게 이어집니다.') } }
-  const stopMoving = () => { if (selectedItem?.motion) { edit(withMotion(scene, selectedItem.id, undefined, frameTime)); onStatus('움직임을 없애고 지금 위치에 고정했습니다.') } }
-  const deleteKey = () => { if (selectedItem?.motion) edit(withMotion(scene, selectedItem.id, removeKey(selectedItem.motion, frameTime, keyTolerance) ?? undefined, frameTime)) }
+  // These buttons disappear or turn off when used, which drops the focus: keep it here so Ctrl+Z still works.
+  const keepFocus = () => root.current?.focus({ preventScroll: true })
+  const startMoving = () => { keepFocus(); if (selectedItem && !selectedItem.motion) { edit(withMotion(scene, selectedItem.id, startMotion(selectedItem, frameTime, video.duration), frameTime)); onStatus('움직이기: 다른 시점으로 옮긴 뒤 끌면 그 시점의 위치가 기록되고, 그 사이는 부드럽게 이어집니다.') } }
+  const stopMoving = () => { keepFocus(); if (selectedItem?.motion) { edit(withMotion(scene, selectedItem.id, undefined, frameTime)); onStatus('움직임을 없애고 지금 위치에 고정했습니다.') } }
+  const deleteKey = () => { keepFocus(); if (selectedItem?.motion) edit(withMotion(scene, selectedItem.id, removeKey(selectedItem.motion, frameTime, keyTolerance) ?? undefined, frameTime)) }
   /**
    * Finds faces on frames of the chosen range (YuNet, on this PC) and links them per person. Faces of the same
    * range are reused. Cancel stops between frames (and ffmpeg while it is still reading).
@@ -357,18 +378,32 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
     stopTracking.current = false; setProgress(0)
     onStatus('얼굴을 찾을 프레임을 읽는 중…')
     const result = unwrap(await api.trackFrames(video!.id, range.start, range.end))
-    const samples: FaceSample[] = []
+    const samples: FaceSample[] = [], frame = video!.frame
     for (let k = 0; k < result.frames.length; k++) {
       if (stopTracking.current) throw new Error('얼굴 찾기를 취소했습니다.')
       const bitmap = await createImageBitmap(new Blob([new Uint8Array(result.frames[k])], { type: 'image/jpeg' }))
       try {
-        const { faces, scale } = await detectFaces(bitmap)
-        samples.push({ t: result.start + k / result.fps, faces: faces.map(face => ({ ...face, x: face.x / scale, y: face.y / scale, width: face.width / scale, height: face.height / scale })) })
+        const { faces, scale } = await detectFaces(bitmap, FOLLOW_SCORE)
+        // Analysed frames are larger than the preview; tracks are kept in preview pixels.
+        const kx = frame.width / bitmap.width / scale, ky = frame.height / bitmap.height / scale
+        samples.push({ t: result.start + k / result.fps, faces: faces.map(face => ({ ...face, x: face.x * kx, y: face.y * ky, width: face.width * kx, height: face.height * ky })) })
       } finally { bitmap.close() }
       setProgress((k + 1) / result.frames.length)
       if (k % 10 === 0) onStatus(`얼굴을 찾는 중… ${k + 1}/${result.frames.length}프레임`)
     }
-    const tracks = linkFaces(samples).map(track => trackRegion(track, 1 / result.fps, video!.duration))
+    // Where a face turns away or blurs, the head is followed by its looks from the last found frame outwards.
+    const linked = linkFaces(samples), complete: FaceTrack[] = []
+    const outwards = (from: number, direction: 1 | -1) => async (step: number) => {
+      if (stopTracking.current) throw new Error('얼굴 찾기를 취소했습니다.')
+      const k = Math.round((from - result.start) * result.fps) + direction * step
+      return k < 0 || k >= result.frames.length ? null : { t: samples[k].t, frame: await grayFrame(result.frames[k], frame) }
+    }
+    for (const track of linked) {
+      const after = await followLook(track, 'last', outwards(track.boxes[track.boxes.length - 1].t, 1), linked)
+      const before = await followLook(track, 'first', outwards(track.boxes[0].t, -1), linked)
+      complete.push({ boxes: [...before.reverse(), ...track.boxes, ...after] })
+    }
+    const tracks = complete.map(track => trackRegion(track, 1 / result.fps, video!.duration))
     setFound({ start: range.start, end: range.end, tracks })
     return tracks
   }
@@ -391,6 +426,65 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
       ? `얼굴 ${added}개를 ${name}로 따라가며 가립니다.${skipped ? ` 이미 가린 ${skipped}개는 건너뛰었습니다.` : ''}${over ? ` 최대 ${MAX_VIDEO_REGIONS}개라 ${over}개는 넣지 못했습니다.` : ''} 어긋난 시점에서 영역을 끌면 그 시점이 고쳐집니다.`
       : skipped ? `찾은 얼굴 ${skipped}개는 이미 가려져 있습니다.` : '이 구간에서 얼굴을 찾지 못했습니다. 작거나 옆을 본 얼굴은 놓칠 수 있으니 직접 그린 뒤 움직이기로 맞춰 주세요.')
   })
+  const coverId = library.items.some(item => item.id === cover.id) ? cover.id : null
+  const loadCover = async (id: string) => {
+    const sticker = assets.current.get(id) ?? await loadSticker(id)
+    assets.current.set(id, sticker)
+    return sticker
+  }
+  const changeCover = (next: Cover) => { setCover(next); savePref('pk.videoCover', next) }
+  /** 얼굴 따라 스티커: one riding sticker per face. A face hidden by a region gets the sticker instead of it. */
+  const coverFaces = () => act('track', async () => {
+    if (!coverId) return
+    const sticker = await loadCover(coverId), tracks = await findFaces()
+    let next = scene, added = 0, skipped = 0, over = 0
+    for (const track of [...tracks].sort((a, b) => (b.to - b.from) - (a.to - a.from))) {
+      const middle = track.keys[track.keys.length >> 1], now = sceneAt(next, middle.t)
+      const inside = (item: Placement) => ((middle.x - item.x) / (item.width / 2)) ** 2 + ((middle.y - item.y) / (item.height / 2)) ** 2 <= 1
+      if (now.stickers.some(inside)) { skipped++; continue }
+      if (next.stickers.filter(item => item.motion).length >= MAX_MOVING_STICKERS) { over++; continue }
+      const old = now.regions.find(item => item.motion && inside(item))
+      const motion = coverFace(old?.motion ?? track, sticker, cover.size / 100)
+      if (old) next = { ...next, regions: next.regions.filter(item => item.id !== old.id) }
+      next = addInstance(next, { id: crypto.randomUUID(), assetId: coverId, ...placementAt(motion, middle.t), zOrder: 0, motion })
+      added++
+    }
+    if (added) edit({ ...next, selectedId: null })
+    onStatus(added
+      ? `얼굴 ${added}개에 스티커를 붙여 따라가며 가립니다.${skipped ? ` 이미 붙은 ${skipped}개는 건너뛰었습니다.` : ''}${over ? ` 최대 ${MAX_MOVING_STICKERS}개라 ${over}개는 넣지 못했습니다.` : ''} 필요 없는 것은 선택한 뒤 Delete로 지우세요.`
+      : skipped ? `찾은 얼굴 ${skipped}개에는 이미 스티커가 있습니다.` : '이 구간에서 얼굴을 찾지 못했습니다. 영상 위를 끌어 스티커를 직접 올린 뒤 움직이기로 맞춰 주세요.')
+  })
+  /** Choosing a sticker also swaps it into the selected region or sticker, keeping its path. */
+  const chooseCover = (id: string) => act('tool', async () => {
+    const sticker = await loadCover(id)
+    changeCover({ ...cover, id })
+    if (!selectedItem) return
+    const fit = (item: Placement, size: number) => coverFace({ keys: [{ ...item, t: 0 }], from: 0, to: 0 }, sticker, size).keys[0]
+    if (selectedSticker) {
+      // Same area as before, in the new sticker's proportions.
+      const reshape = <T extends Placement>(item: T): T => { const width = Math.sqrt(item.width * item.height * sticker.width / sticker.height); return { ...item, width, height: width * sticker.height / sticker.width } }
+      edit({ ...scene, stickers: scene.stickers.map(item => item.id !== selectedSticker.id ? item
+        : { ...reshape(item), assetId: id, ...(item.motion ? { motion: { ...item.motion, keys: item.motion.keys.map(reshape) } } : {}) }) })
+    } else if (selectedRegion) {
+      const { width, height } = fit(selectedRegion, cover.size / 100), itemId = crypto.randomUUID()
+      const motion = selectedRegion.motion && coverFace(selectedRegion.motion, sticker, cover.size / 100)
+      edit({ ...addInstance({ ...scene, regions: scene.regions.filter(item => item.id !== selectedRegion.id) },
+        { id: itemId, assetId: id, x: selectedRegion.x, y: selectedRegion.y, width, height, rotation: 0, zOrder: 0, ...(motion ? { motion } : {}) }), selectedId: itemId })
+      onStatus('선택한 가림을 스티커로 바꿨습니다.')
+    }
+  })
+  /** 크기 of new face stickers; with a sticker selected it also resizes that one along its whole path. */
+  function changeCoverSize(size: number, live = false) {
+    if (!Number.isInteger(size) || size < COVER_SIZE.min || size > COVER_SIZE.max) return
+    const ratio = size / cover.size
+    changeCover({ ...cover, size })
+    if (!selectedSticker) return
+    const grow = <T extends Placement>(item: T): T => ({ ...item, width: item.width * ratio, height: item.height * ratio })
+    const resize = (value: Scene): Scene => ({ ...value, stickers: value.stickers.map(item => item.id !== selectedSticker.id ? item
+      : { ...grow(item), ...(item.motion ? { motion: { ...item.motion, keys: item.motion.keys.map(grow) } } : {}) }) })
+    if (!live) { edit(resize(scene)); return }
+    setOverlay(history => { liveBase.current ??= history; return { ...history, present: resize(history.present) } })
+  }
   /** 얼굴 따라가기 for the selected sticker: it rides the face nearest to it at the frame on screen. */
   const followSelectedFace = () => act('track', async () => {
     const sticker = selectedSticker
@@ -403,6 +497,14 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
     onStatus('스티커가 얼굴을 따라갑니다. 얼굴이 안 보이는 동안은 숨겨지고, 어긋난 시점에서 끌면 그 시점이 고쳐집니다.')
   })
   function drawRegion(value: Placement) {
+    if (cover.on) {
+      if (!coverId) { onStatus('먼저 오른쪽에서 스티커를 고르세요.'); return }
+      void act('tool', async () => {
+        const sticker = await loadCover(coverId), { width, height } = coverFace({ keys: [{ ...value, t: 0 }], from: 0, to: 0 }, sticker, 1).keys[0]
+        edit(addInstance(scene, { id: crypto.randomUUID(), assetId: coverId, x: value.x, y: value.y, width, height, rotation: 0, zOrder: 0 }))
+      })
+      return
+    }
     if (scene.regions.length >= MAX_VIDEO_REGIONS) { onError(`동영상에는 가림 영역을 ${MAX_VIDEO_REGIONS}개까지 넣을 수 있습니다.`); return }
     edit(addRegion(scene, { id: crypto.randomUUID(), ...value, ...effect }))
   }
@@ -530,28 +632,39 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
       />}
       {panel === 'hide' && <section className="region-panel video-region-panel" aria-label="동영상 가리기">
         <div className="region-fields" role="group" aria-label="가림 효과">
-          <div className="field-row"><span>모양</span><div className="segmented" role="radiogroup" aria-label="가림 모양">
+          {!cover.on && <div className="field-row"><span>모양</span><div className="segmented" role="radiogroup" aria-label="가림 모양">
             {(['ellipse', 'rect'] as RegionShape[]).map(shape => <button key={shape} role="radio" aria-checked={effect.shape === shape} disabled={busy}
               onClick={() => changeEffect({ ...effect, shape })}>{shape === 'ellipse' ? '◯ 원형' : '▭ 사각형'}</button>)}
+          </div></div>}
+          <div className="field-row"><span>방식</span><div className="segmented" role="radiogroup" aria-label="가림 방식" data-count="3">
+            {(['blur', 'mosaic'] as RegionStyle[]).map(style => <button key={style} role="radio" aria-checked={!cover.on && effect.style === style} disabled={busy}
+              onClick={() => { if (cover.on) changeCover({ ...cover, on: false }); changeEffect({ ...effect, style }) }}>{style === 'blur' ? '블러' : '모자이크'}</button>)}
+            <button role="radio" aria-checked={cover.on} disabled={busy} title="모자이크 대신 스티커로 얼굴을 가립니다" onClick={() => changeCover({ ...cover, on: true })}>스티커</button>
           </div></div>
-          <div className="field-row"><span>방식</span><div className="segmented" role="radiogroup" aria-label="가림 방식">
-            {(['blur', 'mosaic'] as RegionStyle[]).map(style => <button key={style} role="radio" aria-checked={effect.style === style} disabled={busy}
-              onClick={() => changeEffect({ ...effect, style })}>{style === 'blur' ? '블러' : '모자이크'}</button>)}
-          </div></div>
-          <label>강도
+          {cover.on ? <label>크기
+            <input type="range" aria-label="스티커 크기 슬라이더" min={COVER_SIZE.min} max={COVER_SIZE.max} step="1" disabled={busy} value={cover.size}
+              onChange={e => changeCoverSize(e.target.valueAsNumber, true)} onPointerUp={commitLive} onKeyUp={commitLive} onBlur={commitLive} />
+            <input type="number" aria-label="스티커 크기" min={COVER_SIZE.min} max={COVER_SIZE.max} step="1" disabled={busy} value={cover.size}
+              onChange={e => changeCoverSize(e.target.valueAsNumber)} />
+          </label> : <><label>강도
             <input type="range" aria-label="가림 강도 슬라이더" min="1" max="100" step="1" disabled={busy} value={effect.strength}
               onChange={e => changeEffect({ ...effect, strength: e.target.valueAsNumber }, true)} onPointerUp={commitLive} onKeyUp={commitLive} onBlur={commitLive} />
             <input type="number" aria-label="가림 강도" min="1" max="100" step="1" disabled={busy} value={effect.strength}
               onChange={e => changeEffect({ ...effect, strength: e.target.valueAsNumber })} />
           </label>
-          <p className="hint">{selectedRegion ? '선택한 영역에 적용됩니다.' : '영상 위를 끌어서 그리면 이 효과로 가립니다.'} 움직이는 것은 선택한 뒤 <b>↝ 움직이기</b>로 시점마다 위치를 맞추세요.</p>
+          <p className="hint">{selectedRegion ? '선택한 영역에 적용됩니다.' : '영상 위를 끌어서 그리면 이 효과로 가립니다.'} 움직이는 것은 선택한 뒤 <b>↝ 움직이기</b>로 시점마다 위치를 맞추세요.</p></>}
         </div>
+        {cover.on ? <>
+          <button className="face-auto" disabled={busy || !coverId} onClick={() => { void coverFaces() }}
+            title={coverId ? '선택한 구간에서 얼굴을 찾아 스티커를 붙이고 따라다니게 합니다 (이 PC에서만 처리)' : '아래에서 스티커를 먼저 고르세요'}>☺ 얼굴에 스티커 붙이기</button>
+          <div className="library-pane video-library"><LibraryPanel {...library} mode="pick" canUse chosenId={coverId} disabled={library.disabled || busy} onUse={id => { void chooseCover(id) }} /></div>
+        </> : <>
         <button className="face-auto" disabled={busy || scene.regions.length >= MAX_VIDEO_REGIONS} onClick={() => { void autoHideFaces() }}
           title="선택한 구간에서 얼굴을 찾아 움직임을 따라 가립니다 (이 PC에서만 처리)">☺ 얼굴 따라 가리기</button>
         <div className="pane-heading">
           <h2>가림 <small><span data-testid="video-region-count">{scene.regions.length}</span>/{MAX_VIDEO_REGIONS}</small></h2>
           <button className="link" disabled={busy || !scene.regions.length} onClick={() => edit(clearRegions(scene))}>모두 지우기</button>
-        </div>
+        </div></>}
       </section>}
       {panel === 'sticker' && <div className="library-pane video-library">
         <p className="hint">올린 스티커를 선택하고 <b>☺ 얼굴 따라가기</b>를 누르면 가까운 얼굴을 따라다닙니다.</p>

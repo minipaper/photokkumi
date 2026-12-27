@@ -9,6 +9,8 @@ interface Props {
   onUpdate(id: string, metadata: StickerMetadata): Promise<boolean>
   onDelete(id: string): Promise<boolean>
   onManage?(): void
+  /** Pick mode as a choice: the chosen sticker is marked, and buttons say 선택 instead of 배치. */
+  chosenId?: string | null
   /** 그림 가져오기 (manage mode): white-background drawings or sticker sheets → transparent stickers. */
   onPicture?(): void
 }
@@ -45,7 +47,7 @@ export function LibraryPanel(props: Props) {
     {!!props.items.length && !filtered.length && <p>조건에 맞는 스티커가 없습니다.</p>}
     <div className="sticker-grid">
       {filtered.map(item => <article key={item.id} aria-label={`스티커 ${item.name}`}>
-        {props.mode === 'pick' ? <button className="sticker-use" aria-label={`${item.name} 배치`} disabled={props.disabled || !props.canUse} onClick={() => props.onUse(item.id)}>
+        {props.mode === 'pick' ? <button className="sticker-use" aria-label={`${item.name} ${props.chosenId === undefined ? '배치' : '선택'}`} aria-pressed={props.chosenId === undefined ? undefined : props.chosenId === item.id} disabled={props.disabled || !props.canUse} onClick={() => props.onUse(item.id)}>
           <img loading="lazy" src={`app://bundle/stickers/${item.id}.png`} alt={item.name} width="56" height="56" />
           <span title={item.name}>{item.name}</span>
         </button> : <div className="sticker-use"><img src={`app://bundle/stickers/${item.id}.png`} alt={item.name} width="64" height="64" /><span>{item.name}</span></div>}

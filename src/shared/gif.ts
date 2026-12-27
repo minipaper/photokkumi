@@ -101,16 +101,16 @@ export function previewArgs(input: string, fps: number, color: VideoColor = 'sdr
   return ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', input, '-an', '-sn', '-dn',
     '-vf', chain(`fps=${fps},scale=640:-2`, toneMapFilter(color)), '-frames:v', String(MAX_PREVIEW_FRAMES), '-q:v', '6', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1']
 }
-/** Frames of the chosen range for 얼굴 따라가기, sampled like the preview (640px wide, SDR) from `start`. */
+/** Frames of the chosen range for 얼굴 따라가기 (SDR, larger than the preview so small faces are found) from `start`. */
 export interface TrackFrames { start: number; fps: number; frames: Uint8Array[] }
 export function validTrackRange(start: unknown, end: unknown, duration = Infinity): boolean {
   return typeof start === 'number' && typeof end === 'number' && Number.isFinite(start) && Number.isFinite(end)
     && start >= 0 && end - start >= 0.1 && end - start <= 600 && end <= duration + 0.05
 }
 /** Frame k is the source at start + k / fps (`-ss` before `-i` starts the clip at 0). */
-export function trackArgs(input: string, start: number, end: number, fps: number, color: VideoColor = 'sdr'): string[] {
+export function trackArgs(input: string, start: number, end: number, fps: number, color: VideoColor = 'sdr', side = 640): string[] {
   return ['-hide_banner', '-nostdin', '-loglevel', 'error', '-ss', seconds(start), '-t', seconds(end - start), '-i', input, '-an', '-sn', '-dn',
-    '-vf', chain(`fps=${fps}`, 'scale=640:-2', toneMapFilter(color)), '-frames:v', String(Math.ceil((end - start) * fps) + 1), '-q:v', '4', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1']
+    '-vf', chain(`fps=${fps}`, `scale='min(${side},iw)':'min(${side},ih)':force_original_aspect_ratio=decrease`, toneMapFilter(color)), '-frames:v', String(Math.ceil((end - start) * fps) + 1), '-q:v', '4', '-f', 'image2pipe', '-c:v', 'mjpeg', 'pipe:1']
 }
 /**
  * The frame part of the filter graph, from [0:v] to the end of a chain the caller continues (`…,split` or `…[vout]`).

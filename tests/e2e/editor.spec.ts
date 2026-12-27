@@ -2392,6 +2392,8 @@ test('동영상 따라가기: 움직이는 그린 얼굴을 찾아 모자이크�
   await expect(page.locator('.motion-key')).toHaveCount(2)
   await page.getByRole('button', { name: '◆ 지점 삭제', exact: true }).click()
   await expect(page.locator('.motion-key')).toHaveCount(1)
+  // The button turned off under the focus; the shortcut must still reach the editor.
+  await expect(page.locator('.gif-workspace')).toBeFocused()
   await page.keyboard.press('ControlOrMeta+z')
   await expect(page.locator('.motion-key')).toHaveCount(2)
   await page.screenshot({ path: test.info().outputPath('video-follow.png') })
@@ -2427,6 +2429,71 @@ test('동영상 따라가기: 움직이는 그린 얼굴을 찾아 모자이크�
   expect(red(rgbAt(0.3)(312, 192))).toBe(true)
   expect(red(rgbAt(1.85)(503, 304))).toBe(true)
   expect(createHash('sha256').update(await readFile(clip)).digest('hex')).toBe(original)
+  expect(errors).toEqual([])
+})
+
+test('동영상 얼굴 스티커: 모자이크를 스티커로 바꾸고 크기를 조절해 GIF로 저장하면 얼굴을 따라 덮는다, 760×580 레이아웃', async () => {
+  const ffmpeg = findFfmpeg()
+  test.skip(!ffmpeg, 'ffmpeg가 설치되지 않은 환경')
+  const { spawnSync } = process.getBuiltinModule('node:child_process') as typeof import('node:child_process')
+  await register(stickerPath)
+  const frames = join(directory, '스티커 프레임'); await mkdir(frames, { recursive: true })
+  const faceX = (k: number) => 140 + 360 * k / 19
+  for (let k = 0; k < 20; k++) await writeFile(join(frames, `f${String(k).padStart(2, '0')}.png`), drawnFaces(640, 360, [{ cx: faceX(k), cy: 140, r: 50 }]))
+  const clip = join(directory, '스티커 영상.mp4')
+  expect(spawnSync(ffmpeg!, ['-hide_banner', '-loglevel', 'error', '-framerate', '10', '-i', join(frames, 'f%02d.png'), '-c:v', 'mpeg4', '-q:v', '2', '-pix_fmt', 'yuv420p', clip]).status).toBe(0)
+  await drop([clip])
+  await expect(page.getByTestId('gif-frame')).toBeVisible({ timeout: 20_000 })
+  const hideTab = page.getByRole('tab', { name: /^가리기/ }), stickerTab = page.getByRole('tab', { name: /^스티커\s*\d*$/ }).last()
+  await hideTab.click()
+  await page.getByRole('radio', { name: '모자이크' }).click()
+  await page.getByRole('button', { name: '☺ 얼굴 따라 가리기', exact: true }).click()
+  await expect(page.getByTestId('video-region-count')).toHaveText('1', { timeout: 60_000 })
+
+  // 방식 → 스티커: a sticker must be chosen first; the mosaic on the face is then replaced, not doubled.
+  await page.getByRole('radio', { name: '스티커', exact: true }).click()
+  const wear = page.getByRole('button', { name: '☺ 얼굴에 스티커 붙이기', exact: true })
+  await expect(wear).toBeDisabled()
+  await page.getByRole('button', { name: '투명 스티커 선택', exact: true }).click()
+  await expect(page.getByRole('button', { name: '투명 스티커 선택', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await page.getByLabel('스티커 크기', { exact: true }).fill('200')
+  await wear.click()
+  await expect(page.getByRole('status')).toContainText('얼굴 1개에 스티커를 붙여', { timeout: 60_000 })
+  await expect(stickerTab).toContainText('1')
+  await expect(hideTab).not.toContainText('1')
+  await wear.click()
+  await expect(page.getByRole('status')).toContainText('이미 스티커가 있습니다')
+  await page.keyboard.press('ControlOrMeta+z')
+  await expect(hideTab).toContainText('1')
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  await expect(hideTab).not.toContainText('1')
+
+  // Smallest window: the sticker list scrolls inside the panel, nothing sticks out.
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(760, 580))
+  const side = page.locator('.gif-side')
+  await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThanOrEqual(760)
+  expect(await side.evaluate(node => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0])
+  const edge = (await side.boundingBox())!
+  for (const item of [page.getByRole('radio', { name: '스티커', exact: true }), page.getByLabel('스티커 크기', { exact: true }), wear]) {
+    const box = (await item.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(edge.x + edge.width - 8)
+  }
+  await expect(page.getByRole('button', { name: '투명 스티커 선택', exact: true })).toBeInViewport({ ratio: 1 })
+  await page.screenshot({ path: test.info().outputPath('video-face-sticker-small.png') })
+
+  await page.getByRole('tab', { name: /^저장/ }).click()
+  await page.getByRole('radio', { name: /^GIF/ }).click()
+  await select(directory)
+  await page.getByRole('button', { name: 'GIF로 저장' }).click()
+  await expect(page.getByRole('status')).toContainText('GIF 저장 완료 · 스티커 영상_kkumi.gif', { timeout: 60_000 })
+  for (const [time, index] of [[0.35, 3], [1.75, 17]]) {
+    const rgb = spawnSync(ffmpeg!, ['-hide_banner', '-loglevel', 'error', '-ss', String(time), '-i', join(directory, '스티커 영상_kkumi.gif'), '-frames:v', '1', '-vf', 'scale=640:360:flags=neighbor,format=rgb24', '-f', 'rawvideo', 'pipe:1'], { maxBuffer: 16 << 20 }).stdout
+    const pixel = (x: number, y: number) => [0, 1, 2].map(c => rgb[(Math.round(y) * 640 + Math.round(x)) * 3 + c])
+    // The two-colour sticker (red left, green right) lies over both eyes wherever the face is.
+    const left = pixel(faceX(index) - 25, 136), right = pixel(faceX(index) + 25, 136)
+    expect(left[0], `${time}s left ${left}`).toBeGreaterThan(170); expect(left[1]).toBeLessThan(90)
+    expect(right[1], `${time}s right ${right}`).toBeGreaterThan(150); expect(right[0]).toBeLessThan(110)
+  }
   expect(errors).toEqual([])
 })
 

@@ -14,8 +14,10 @@ function startWorker() {
   created.onerror = () => stopWorker()
   return created
 }
-/** Faces in the photo as shown (turned/tilted), in detection pixels; `scale` maps them back to photo pixels. */
-export async function detectFaces(photo: ImageBitmap): Promise<{ faces: FaceBox[]; scale: number }> {
+/**
+ * Faces in the photo as shown (turned/tilted), in detection pixels; `scale` maps them back to photo pixels. A lower
+ * `threshold` than the default also returns unsure faces. */
+export async function detectFaces(photo: ImageBitmap, threshold?: number): Promise<{ faces: FaceBox[]; scale: number }> {
   const size = detectionSize(photo)
   const small = await createImageBitmap(photo, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: 'high' })
   window.clearTimeout(idle)
@@ -24,7 +26,7 @@ export async function detectFaces(photo: ImageBitmap): Promise<{ faces: FaceBox[
   try {
     const faces = await new Promise<FaceBox[]>((resolve, reject) => {
       pending.set(id, { resolve, reject })
-      worker!.postMessage({ id, bitmap: small, padWidth: size.padWidth, padHeight: size.padHeight }, [small])
+      worker!.postMessage({ id, bitmap: small, padWidth: size.padWidth, padHeight: size.padHeight, threshold }, [small])
     })
     return { faces, scale: size.scale }
   } finally { idle = window.setTimeout(stopWorker, 60_000) }

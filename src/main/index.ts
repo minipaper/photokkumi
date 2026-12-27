@@ -25,7 +25,7 @@ import { MAX_GIF_BYTES, ToolStore, VideoStore, encodeGifWithCap, extractVideoFra
 import { VIDEO_EXTENSIONS, cropFits, validCropShape, validGifOptions, previewArgs, previewFps, parseProbe, splitJpegs, parseProgress, trackArgs, validTrackRange, type GifOptions, type GifReceipt, type TrackFrames, type VideoCrop, type VideoInfo, type VideoRef } from '../shared/gif'
 import { ffmpegMajor, graphFromFile, hasMotion, maskSize, pngSize, validOverlayRequest, type OverlayFiles, type VideoOverlayRequest } from '../shared/video-overlay'
 import { motionImageSize } from '../shared/motion'
-import { trackFps } from '../shared/face-track'
+import { trackFps, trackSide } from '../shared/face-track'
 import { isMp4, mp4Args, pickH264Encoder, validMp4Options, type H264Encoder, type Mp4Options } from '../shared/video'
 import { hasSpeedChange, speedOutputDuration } from '../shared/video-speed'
 import type { ChildProcess } from 'node:child_process'
@@ -192,12 +192,12 @@ async function loadVideo(id: string): Promise<VideoInfo> {
   Object.assign(record, { width: info.width, height: info.height, duration: info.duration, hasAudio: info.hasAudio, color: info.color })
   return { ...record.ref, ...info, previewFps: fps, frames }
 }
-/** Analysis frames of the chosen range for 얼굴 따라가기 (640px wide like the preview, at most 1200). */
+/** Analysis frames of the chosen range for 얼굴 따라가기 (long side by trackSide, at most 1200 frames). */
 async function trackFrames(id: string, start: number, end: number): Promise<TrackFrames> {
   const ffmpeg = tools.require(), record = videos.get(id)
   if (!record.duration || !validTrackRange(start, end, record.duration)) throw new Error('분석할 구간을 확인하세요.')
   const fps = trackFps(end - start)
-  const result = await runTool(ffmpeg, trackArgs(record.path, start, end, fps, record.color ?? 'sdr'), { timeoutMs: 600_000, maxStdout: 160 * 1024 * 1024, signal: gifJob = {} })
+  const result = await runTool(ffmpeg, trackArgs(record.path, start, end, fps, record.color ?? 'sdr', trackSide(Math.ceil((end - start) * fps))), { timeoutMs: 600_000, maxStdout: 256 * 1024 * 1024, signal: gifJob = {} })
   gifJob = null
   const frames = splitJpegs(result.stdout)
   if (result.code !== 0 || !frames.length) throw new Error('분석할 프레임을 읽지 못했습니다.')

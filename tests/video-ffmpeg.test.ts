@@ -263,6 +263,39 @@ describe.skipIf(!ffmpeg)('실제 ffmpeg로 동영상 색·자르기·소리 확�
     } finally { await rm(dir, { recursive: true, force: true }) }
   }, 60_000)
 
+  it('GIF: 잔디·벽이 화면 대부분이어도 작은 얼굴의 살색이 회색으로 죽지 않는다', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'pk-gif-skin-'))
+    try {
+      // Grey wall over green grass with slowly moving shading and grain (hundreds of near-equal shades), and a small shaded face in the last fifth.
+      const w = 240, h = 160, count = 20, face = { x: 100, y: 40, size: 14 }, clip = join(dir, 'clip.mkv'), gif = join(dir, 'o.gif')
+      const raw = Buffer.alloc(w * h * 3 * count)
+      let seed = 7
+      for (let f = 0, at = 0; f < count; f++) for (let y = 0; y < h; y++) for (let x = 0; x < w; x++, at += 3) {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        const grain = (seed / 2147483648 - 0.5) * 14, shade = 1 + 0.35 * Math.sin((x + f * 5) / 45) * Math.cos(y / 30)
+        const inFace = f >= 16 && x >= face.x && x < face.x + face.size && y >= face.y && y < face.y + face.size
+        const base = inFace ? [168, 118, 92] : y < 100 ? [150, 149, 145] : [82, 104, 58]
+        const k = inFace ? 0.75 + 0.5 * (x - face.x) / face.size : shade
+        base.forEach((value, c) => { raw[at + c] = Math.max(0, Math.min(255, Math.round(value * k + (inFace ? 0 : grain)))) })
+      }
+      run(['-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', `${w}x${h}`, '-r', '10', '-i', 'pipe:0', '-pix_fmt', 'bgr0', '-c:v', 'ffv1', '-y', clip], raw)
+      /** Mean colourfulness (Lab chroma) of the face in the last frame; dithering averages out. */
+      const chroma = (path: string) => {
+        const rgb = run(['-i', path, '-vf', `crop=${face.size}:${face.size}:${face.x}:${face.y},format=rgb24`, '-fps_mode', 'passthrough', '-f', 'rawvideo', 'pipe:1'])
+        const last = rgb.subarray(rgb.length - face.size ** 2 * 3), mean = [0, 0, 0]
+        last.forEach((value, i) => { mean[i % 3] += value / face.size ** 2 })
+        const lab = srgbToLab(...mean.map(Math.round) as [number, number, number])
+        return Math.hypot(lab[1], lab[2])
+      }
+      const original = chroma(clip)
+      exec(gifArgs(clip, gif, { start: 0, end: 2, width: 240, fps: 10 }, { width: w, height: h, color: 'sdr' }))
+      expect(chroma(gif) / original).toBeGreaterThan(0.85)
+      // The old single palette for the whole clip loses it (the reported problem).
+      run(['-i', clip, '-filter_complex', 'split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle', '-y', gif])
+      expect(chroma(gif) / original).toBeLessThan(0.7)
+    } finally { await rm(dir, { recursive: true, force: true }) }
+  }, 60_000)
+
   it('목표 용량 자동 맞춤 GIF: 한도 이내면 1차 유지, 초과 시 단계 축소해 한도 맞춤·초과 시 최소 결과 반환', async () => {
     const encoder = pickH264Encoder(spawnSync(ffmpeg!, ['-hide_banner', '-encoders'], { encoding: 'utf8' }).stdout)
     if (!encoder) return

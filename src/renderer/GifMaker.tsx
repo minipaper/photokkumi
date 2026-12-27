@@ -574,7 +574,7 @@ export function GifMaker({ incoming, outputFolder, onSaved, onStatus, onError, o
           <label>FPS<select aria-label="GIF FPS" disabled={busy} value={fps} onChange={e => { const v = Number(e.target.value); setFps(v); savePref('pk.gifFps', v) }}>
             {GIF_FPS.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
           <label className="wide">목표 용량<select aria-label="목표 용량" disabled={busy} value={maxSizeMB}
-            title="네이버 블로그 업로드 용량에 맞춰 색상·FPS·크기를 자동 조절합니다"
+            title="네이버 블로그 업로드 용량에 맞춰 FPS·크기를 자동 조절합니다"
             onChange={e => { const v = Number(e.target.value); setMaxSizeMB(v); savePref('pk.gifMaxSizeMB', v) }}>
             <option value={0}>제한 없음</option>
             {GIF_MAX_SIZES.map(item => <option key={item} value={item}>{item}MB 이하</option>)}

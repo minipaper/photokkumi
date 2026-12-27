@@ -68,7 +68,7 @@ it('GIF 목표 용량(maxSizeMB) 검증, 단계적 축소 후보, maxColors 팔�
   expect(gifCapAttempts(640, 15)).toEqual([{ width: 640, fps: 15, maxColors: 256 }])
   const steps = gifCapAttempts(640, 15, 5)
   expect(steps.length).toBeGreaterThanOrEqual(2)
-  expect(steps.length).toBeLessThanOrEqual(5)
+  expect(steps.length).toBeLessThanOrEqual(7)
   expect(steps[0]).toEqual({ width: 640, fps: 15, maxColors: 256 })
   expect(steps.at(-1)).toEqual({ width: 320, fps: 6, maxColors: 64 })
   for (const step of steps) {
@@ -77,6 +77,8 @@ it('GIF 목표 용량(maxSizeMB) 검증, 단계적 축소 후보, maxColors 팔�
     expect(step.fps).toBeGreaterThanOrEqual(5)
     expect([64, 128, 256]).toContain(step.maxColors)
   }
+  // Colours are only reduced once size and frame rate are at their smallest (fewer colours turn faces grey).
+  for (const step of steps) if (step.maxColors < 256) expect(step).toMatchObject({ width: 320, fps: 6 })
   // Small source (< 240px) is never upscaled and duplicate steps are collapsed.
   const tiny = gifCapAttempts(160, 5, 5)
   expect(tiny).toEqual([
@@ -86,10 +88,10 @@ it('GIF 목표 용량(maxSizeMB) 검증, 단계적 축소 후보, maxColors 팔�
   ])
 
   const src = { width: 1280, height: 720, color: 'sdr' as const }
-  expect(gifFilterGraph(src, { width: 480, fps: 12 }, undefined, 256).graph).toContain('palettegen=stats_mode=diff[p]')
-  expect(gifFilterGraph(src, { width: 480, fps: 12 }, undefined, 128).graph).toContain('palettegen=max_colors=128:stats_mode=diff[p]')
-  expect(gifFilterGraph(src, { width: 480, fps: 12 }, undefined, 64).graph).toContain('palettegen=max_colors=64:stats_mode=diff[p]')
-  expect(gifFilterGraph(src, { width: 480, fps: 12 }, undefined, 8).graph).toContain('palettegen=max_colors=32:stats_mode=diff[p]')
+  expect(gifFilterGraph(src, { width: 480, fps: 12 }, undefined, 256).graph).toContain(',palettegen=stats_mode=single,')
+  expect(gifFilterGraph(src, { width: 480, fps: 12 }, undefined, 128).graph).toContain(',palettegen=max_colors=128:stats_mode=single,')
+  expect(gifFilterGraph(src, { width: 480, fps: 12 }, undefined, 64).graph).toContain(',palettegen=max_colors=64:stats_mode=single,')
+  expect(gifFilterGraph(src, { width: 480, fps: 12 }, undefined, 8).graph).toContain(',palettegen=max_colors=32:stats_mode=single,')
   expect(gifArgs('in.mp4', 'out.gif', ok, src, undefined, 128)[gifArgs('in.mp4', 'out.gif', ok, src, undefined, 128).indexOf('-filter_complex') + 1]).toContain('palettegen=max_colors=128')
 })
 

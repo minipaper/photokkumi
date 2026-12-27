@@ -45,7 +45,7 @@ export function validGifOptions(value: unknown, duration = Infinity): value is G
     && (GIF_WIDTHS as readonly number[]).includes(options.width) && (GIF_FPS as readonly number[]).includes(options.fps)
     && gifFrameCount(options) <= MAX_GIF_FRAMES
 }
-/** Progressive quality/size steps when fitting a GIF under a target MB limit (first is always the user's choice, up to 4 fallbacks). */
+/** Progressive quality/size steps when fitting a GIF under a target MB limit (first is always the user's choice, up to 6 fallbacks). */
 export function gifCapAttempts(width: number, fps: number, maxSizeMB?: number): GifCapAttempt[] {
   const initial: GifCapAttempt = { width, fps, maxColors: 256 }
   if (maxSizeMB === undefined) return [initial]
@@ -53,12 +53,16 @@ export function gifCapAttempts(width: number, fps: number, maxSizeMB?: number): 
   const minFps = Math.min(fps, 5)
   const shrinkW = (ratio: number) => Math.min(width, Math.max(minWidth, Math.floor((width * ratio) / 2) * 2))
   const shrinkFps = (ratio: number) => Math.min(fps, Math.max(minFps, Math.floor(fps * ratio)))
+  // Size and frame rate go first: below 256 colours small areas such as faces lose their colour (docs/gif.md).
+  const smallest = { width: shrinkW(0.5), fps: shrinkFps(0.4) }
   const candidates: GifCapAttempt[] = [
     initial,
-    { width, fps: shrinkFps(0.8), maxColors: 128 },
-    { width: shrinkW(0.8), fps: shrinkFps(0.7), maxColors: 128 },
-    { width: shrinkW(0.65), fps: shrinkFps(0.55), maxColors: 64 },
-    { width: shrinkW(0.5), fps: shrinkFps(0.4), maxColors: 64 }
+    { width, fps: shrinkFps(0.8), maxColors: 256 },
+    { width: shrinkW(0.8), fps: shrinkFps(0.7), maxColors: 256 },
+    { width: shrinkW(0.65), fps: shrinkFps(0.55), maxColors: 256 },
+    { ...smallest, maxColors: 256 },
+    { ...smallest, maxColors: 128 },
+    { ...smallest, maxColors: 64 }
   ]
   const unique: GifCapAttempt[] = []
   for (const step of candidates) {
@@ -121,6 +125,22 @@ export function frameGraph(source: VideoSource, crop: VideoCrop | undefined, rat
     inputs: inputs.args
   }
 }
+/** Luma/chroma gains and offset of the space the palette is chosen in: colour differences count 3x brightness, nothing clips. */
+const PALETTE_LUMA = 0.23, PALETTE_CHROMA = 0.7, PALETTE_OFFSET = 0.36
+const RGB = ['r', 'g', 'b'] as const, LUMA_601 = [0.299, 0.587, 0.114]
+/**
+ * RGB frames → GIF colours. One palette for the whole clip gave nearly all 256 entries to large grass/wall/ceiling
+ * areas, so small faces turned grey. Each frame gets its own palette, chosen with brightness compressed
+ * (colorchannelmixer; the opaque alpha carries the offset) and mapped back to real colours (geq, 256 pixels only).
+ */
+export function paletteGraph(maxColors = 256): string {
+  const emphasize = RGB.map((out, i) => RGB.map((from, j) => `${out}${from}=${((PALETTE_LUMA - PALETTE_CHROMA) * LUMA_601[j] + (i === j ? PALETTE_CHROMA : 0)).toFixed(5)}`).join(':') + `:${out}a=${PALETTE_OFFSET}`).join(':')
+  const value = (channel: string) => `(${channel}(X,Y)-${(PALETTE_OFFSET * 255).toFixed(2)})`
+  const luma = `(${RGB.map((channel, i) => `${LUMA_601[i]}*${value(channel)}`).join('+')})`
+  const restore = RGB.map(channel => `${channel}='clip(${value(channel)}/${PALETTE_CHROMA}+${luma}*${(1 / PALETTE_LUMA - 1 / PALETTE_CHROMA).toFixed(5)},0,255)'`).join(':')
+  return `split[a][b];[a]format=rgba,colorchannelmixer=${emphasize},palettegen=${maxColors < 256 ? `max_colors=${maxColors}:` : ''}stats_mode=single,`
+    + `format=gbrap,geq=${restore}:a='alpha(X,Y)',format=bgra[p];[b][p]paletteuse=new=1:dither=bayer:bayer_scale=5:diff_mode=rectangle`
+}
 export function gifFilterGraph(
   source: VideoSource,
   options: Pick<GifOptions, 'width' | 'fps' | 'crop' | 'speed' | 'speedSegments'> & Partial<Pick<GifOptions, 'start' | 'end'>>,
@@ -133,19 +153,17 @@ export function gifFilterGraph(
     ? buildSpeedPieces(options.start, options.end, options.speed, options.speedSegments)
     : options.speed && options.speed !== 1 ? [{ from: 0, to: 1, speed: options.speed }] : []
   const speedGraph = speedFilterGraph('sp_in', 'sp_out', pieces)
-  const palette = colors < 256 ? `palettegen=max_colors=${colors}:stats_mode=diff` : 'palettegen=stats_mode=diff'
   if (speedGraph) {
     // Apply speed ramp BEFORE target fps sampling so output GIF keeps exact requested fps and frame count.
     const frames = frameGraph(source, options.crop, [], `scale=${width}:-1:flags=lanczos`, [], overlays)
     return {
-      graph: `${frames.graph}[sp_in];${speedGraph};[sp_out]fps=${options.fps},format=rgb24,split[a][b];[a]${palette}[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`,
+      graph: `${frames.graph}[sp_in];${speedGraph};[sp_out]fps=${options.fps},format=rgb24,${paletteGraph(colors)}`,
       inputs: frames.inputs
     }
   }
-  // Two-pass palette in one graph keeps colours far better than ffmpeg's default GIF palette.
   const frames = frameGraph(source, options.crop, [`fps=${options.fps}`], `scale=${width}:-1:flags=lanczos`, ['format=rgb24'], overlays)
   return {
-    graph: `${frames.graph},split[a][b];[a]${palette}[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`,
+    graph: `${frames.graph},${paletteGraph(colors)}`,
     inputs: frames.inputs
   }
 }
